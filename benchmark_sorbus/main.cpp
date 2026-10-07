@@ -29,6 +29,8 @@ void genBlock(vector<double> &block, int logicalW, int logicalH, int physicalW, 
     {
         for (size_t j = 0; j < (size_t)logicalH; ++j)
         {
+            // Symmetry of the matrix is not retained here, because the only purpose of this test now is benchmarking
+            // the performance.
             block[i * (size_t)physicalH + j] = (double)(rand() % 10000) / 10000.0;
         }
     }

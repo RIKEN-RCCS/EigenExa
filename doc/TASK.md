@@ -75,6 +75,8 @@ as it tells how much padding should be reserved to avoid cache thrashing.
 For testing, it seems to be a good idea to compare the eigenproblem solution (eigenvalues and eigenvectors) with the
 ones calculated in Python using `numpy.linalg.eigh` (for small cases).
 
+For benchmark and smoke tests, something similar to `benchmark_sorbus/main.cpp` can be used.
+
 # Code of Conduct
 
 1. All the architectural decisions should be dicussed with Kon and documented in `docs/C++PORT.md`.
