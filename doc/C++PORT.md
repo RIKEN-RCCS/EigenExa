@@ -341,7 +341,7 @@ ends with a test Kon can run.
 **Phase 0: baseline and harness**
 
 - 0.1 This document.
-- 0.2 *(done, waiting for review)* CMake skeleton in `cpp/`: finds MPI, OpenMP, BLAS/LAPACK/ScaLAPACK for
+- 0.2 *(done; tests pass on macOS and Linux/oneAPI)* CMake skeleton in `cpp/`: finds MPI, OpenMP, BLAS/LAPACK/ScaLAPACK for
   the two toolchains (macOS: Homebrew GCC/gfortran + libomp + Open MPI +
   Accelerate + ScaLAPACK, LP64; Linux: ICPX + Intel MPI + MKL, LP64/ILP64
   switch), imports the Fortran reference library, builds an empty library and

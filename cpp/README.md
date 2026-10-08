@@ -117,8 +117,9 @@ Tests run with `OMP_NUM_THREADS=1` per process.
 |----------|-----------|-----|------|--------|
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | OpenBLAS + ScaLAPACK 2.2.1 | passes |
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | MKL 2026.1, LP64 and ILP64 | passes |
-| macOS (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | to be checked |
-| Linux cluster (Kon) | ICPX, ifx | Intel MPI | MKL, LP64 and ILP64 | to be checked |
+| macOS 14, Xcode 15.0 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | passes (with `-Wl,-ld_classic`) |
+| Linux (Kon) | ICPX, ifx (oneAPI) | Intel MPI | MKL 2026.1, LP64 | passes |
+| Linux (Kon) | ICPX (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | to be checked |
 
 The reference's C++ part calls LAPACK's `dlanst`/`slanst` by their C names
 (no trailing underscore), which MKL exports but OpenBLAS does not. CMake
