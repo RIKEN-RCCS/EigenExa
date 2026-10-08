@@ -69,9 +69,9 @@ int main(int argc, char **argv)
     auto timeStart = chrono::high_resolution_clock::now();
 
     eigen_sx(n, n,
-             matrixBlock.data(), physicalH,
+             matrixBlock.data(), physicalW,
              eigenValus.data(),
-             eigenVectorsBlock.data(), physicalH,
+             eigenVectorsBlock.data(), physicalW,
              48, 128, 'A');
 
     auto timeEnd = chrono::high_resolution_clock::now();
