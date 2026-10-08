@@ -43,7 +43,15 @@ For the target `n = 575000`:
 | 616 | 2.15e9        | barely      | about 26 GB                            |
 
 With 64-bit sizes, 256 processes are enough, as long as each rank has
-about 62 GB of memory (plus smaller workspaces of the other stages).
+about 62 GB (= 57.7 GiB) of memory, plus the much smaller workspaces of the
+other stages.
+
+The cluster nodes have 256 GiB (two NUMA domains of 128 GiB), run as 4 ranks
+per node with 64 GiB each, 2 ranks per NUMA domain. So the target fits on
+paper, but with only a few GiB to spare per rank. Peak memory per rank is
+measured in Phase 0.5 (Fortran baseline) and Phase 6 (real run). Reducing the
+D&C workspace without losing performance is a possible later topic, not part
+of the port itself.
 
 ---
 
@@ -90,11 +98,11 @@ EigenExa's element-cyclic layout with `pdgemr2d`. In the port this
 redistribution becomes an explicit step between stages, so a future
 eigensolver for `T` only has to deliver its own layout.
 
-**Open (Q4):** plain functions per stage, or a runtime-polymorphic interface
-for the pentadiagonal eigensolver right away? Proposal: plain functions now;
-introduce an interface when a second algorithm actually appears.
+Stages are plain functions. An abstract interface for the pentadiagonal
+eigensolver is introduced only when a second algorithm actually appears.
+**Agreed**
 
-### D5. Index types. **Proposed**
+### D5. Index types. **Agreed**
 
 Two integer types, and nothing else for sizes and indices:
 
@@ -108,22 +116,22 @@ Two integer types, and nothing else for sizes and indices:
   that fails loudly if the value does not fit. So on macOS a too-large problem
   gives a clear error instead of silent overflow.
 
-### D6. MPI. **Proposed**
+### D6. MPI. **Agreed**
 
 - The solver works on the communicator given by the caller. Internally it
   duplicates it (`MPI_Comm_dup`, as the Fortran does) so that its messages
   never mix with the caller's.
 - MPI counts are `int` in the classic API. All MPI calls go through a small
   set of wrappers that take `Index` counts. They use the MPI-4 large-count
-  functions (`MPI_Bcast_c`, ...) when available, and split large messages into
-  chunks otherwise.
+  functions (`MPI_Bcast_c`, ...) when the MPI library provides them (checked
+  at configure time), and split large messages into chunks otherwise.
 - Index arrays are sent as `MPI_INT64_T`.
 - The Fortran sets `I_MPI_CBWR=2` (Intel MPI reproducible collectives) on its
   communicator. The port keeps this for Intel MPI.
 
 ### D7. Dependencies: BLAS, LAPACK, ScaLAPACK, BLACS stay. **Agreed**
 
-- Linux (target): Intel oneAPI MKL, ILP64 variants
+- Linux (target): Intel oneAPI (ICPX, Intel MPI, MKL), ILP64 variants
   (`mkl_intel_ilp64`, `mkl_scalapack_ilp64`, `mkl_blacs_intelmpi_ilp64`).
 - macOS (development, smoke tests): Accelerate + reference ScaLAPACK, LP64
   (`int32` mode, see D5).
@@ -139,7 +147,7 @@ Only the routines actually used are declared, in one header.
   `||A Z - Z diag(w)||_F / ||A||_F`, orthogonality `||Z^T Z - I||_F / n`.
   Eigenvectors are not compared element-wise (signs, degenerate subspaces).
 
-### D9. Public interface. **Proposed**
+### D9. Public interface. **Agreed**
 
 RAII instead of `eigen_init` / `eigen_free`, and one object that owns all
 the tuning parameters, so `layout()` and `solve()` can never disagree about
@@ -153,7 +161,7 @@ public:
     struct Options {
         Index reductionBlockSize        = 48;    // was m_forward
         Index backTransformBlockSize    = 128;   // was m_backward
-        GridOrder gridOrder             = GridOrder::ColumnMajor;  // was 'C'
+        GridOrder gridOrder             = GridOrder::ColumnMajor;  // was 'C' (see D12)
     };
 
     explicit PentaSolver(MPI_Comm comm, Options options = {});
@@ -180,18 +188,19 @@ mapping, so user code does not have to reimplement it.
 
 The current defaults (48, 128) are exactly what the benchmark passes today.
 
-### D10. Language, build, layout of the code. **Proposed**
+### D10. Language, build, layout of the code. **Agreed**
 
-- C++20, OpenMP, MPI.
+- C++20, OpenMP, MPI. Main compiler: Intel oneAPI ICPX.
 - CMake for the new library and tests (works on macOS and Linux, and can
   switch between LP64 and ILP64). The Fortran reference keeps its autotools
   build and is linked only into tests and benchmarks.
-- **Open (Q1):** where the new code lives (proposal: top-level `cpp/` with
-  `include/EigenExa/`, `src/`, `tests/`, `benchmarks/`).
-- **Open (Q3):** test framework (proposal: plain test executables driven by
-  CTest and `mpirun`; no external framework).
+- The new code lives in the top-level `cpp/` directory (`include/EigenExa/`,
+  `src/`, `tests/`, `benchmarks/`). The location may change when the work is
+  proposed upstream.
+- Tests are plain executables driven by CTest (and `mpirun`); no external
+  test framework.
 
-### D11. Code conventions. **Proposed**
+### D11. Code conventions. **Agreed**
 
 - 0-based indices everywhere in C++. Conversions from the 1-based Fortran
   formulas are done once, carefully, and covered by tests.
@@ -200,14 +209,72 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
   offset arithmetic.
 - Descriptive names. A glossary (section 4) maps Fortran names to C++ names,
   so the Fortran can still be read side by side.
-- Every function has a comment stating: what it computes (in math), the
-  distribution of its inputs and outputs, and which Fortran routine (file and
-  lines) it replaces.
+- Every function has a Doxygen comment (`/** ... */`, `@brief`, `@param`,
+  `@return`) stating: what it computes (in math), the distribution of its
+  inputs and outputs, and which Fortran routine (file and lines) it replaces.
+  Documentation is generated with Doxygen later.
 - Performance-critical loops: `__restrict` where the Fortran relied on
   no-aliasing, same OpenMP structure as the Fortran, same BLAS calls.
-- **Open (Q7):** error handling. Proposal: argument checks that all ranks
-  evaluate identically throw an exception (no deadlock possible); internal
-  failures call `MPI_Abort` with a message, as the Fortran does.
+- Error handling and all output go through the `Log` class (D13).
+
+### D12. Process grid order. **Agreed**
+
+The production code uses `'C'` (column-major grid) only. Whether to keep
+`'R'` for other users depends on how much code it costs. Findings in the
+reference:
+
+- The order is used in exactly two places: mapping `rank -> (grid row, grid
+  column)` in `eigen_init_cartesian_check` (`eigen_libs0.F`, 2 branches of 2
+  lines each), and building the BLACS grid map in `eigen_blacs.F` (the same
+  formula again).
+- Everything else (all three stages, all communication) works with grid
+  coordinates and the row/column communicators, and never looks at the order.
+
+So in the port, `'R'` costs one `switch` in one function
+(`ProcessGrid`: rank -> coordinates), which the BLACS map reuses, plus one
+test. Decision: **keep** `GridOrder::RowMajor` and `GridOrder::ColumnMajor`
+(default).
+
+Related: if the caller's communicator has a 2D Cartesian topology
+(`MPI_Cart_create`), the Fortran silently takes the grid shape from it and
+forces `'R'`. Decision: **drop** this. The grid shape is always chosen by the
+solver (largest divisor of `p` not above `sqrt(p)` as the number of grid rows,
+as in the Fortran), and the order comes only from `Options`.
+
+### D13. Logging and error handling. **Agreed**
+
+All solver output and all failures go through one small class, so that the
+format and the error strategy can change later in one place:
+
+```cpp
+namespace EigenExa {
+
+class Log {
+public:
+    /// Informational message from the calling rank (e.g. stage timings).
+    static void info(std::string_view message, MPI_Comm comm);
+
+    /// Non-fatal problem.
+    static void warning(std::string_view message, MPI_Comm comm);
+
+    /// Fatal error: writes the message, then calls the fail handler.
+    [[noreturn]] static void fail(std::string_view message, MPI_Comm comm, int code);
+
+    /// Replaces the default fail handler (default: MPI_Abort(comm, code)).
+    using FailHandler = void (*)(std::string_view message, MPI_Comm comm, int code);
+    static void setFailHandler(FailHandler handler);
+};
+
+}
+```
+
+- Line format: `2026-10-08 10:56:12.345 [EigenExa rank 3/256] FAIL: message (code 2)`,
+  written to `stderr`; rank and size refer to `comm`.
+- `info` prints on rank 0 of `comm` only (default); `warning` and `fail`
+  print on the rank that calls them.
+- Solver code never calls `MPI_Abort`, `exit` or prints directly.
+- The Fortran's `TIMER_PRINT` stage timings become `Log::info` calls,
+  enabled by an option.
 
 ---
 
@@ -227,7 +294,12 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
    stays Fortran (strangler approach, see section 5).
 5. **Performance:** per-stage timings of C++ vs Fortran on the same machine,
    same `n`, same `p`, same threads.
-6. **64-bit paths without huge memory:** pass a small matrix with a huge
+6. **Reference and ILP64:** the reference uses the LP64 MKL libraries, and
+   LP64 and ILP64 MKL cannot be linked into one executable. So direct A/B
+   comparison with the reference runs in LP64 builds (macOS and cluster).
+   ILP64 builds are verified with residual/orthogonality checks and against
+   reference results saved to files by an LP64 run.
+7. **64-bit paths without huge memory:** pass a small matrix with a huge
    leading dimension (e.g. `n = 1000`, `lda = 3e6`, so `lda * n > 2^31`). On
    Linux, untouched pages of a large allocation cost no physical memory, so
    this exercises all offset arithmetic cheaply. The final proof is a real run
@@ -249,6 +321,7 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
 | `eigen_NB` (64)            | ScaLAPACK block size inside D&C                   | `dcBlockSize`             |
 | `MBAND` (2)                | half-bandwidth of `T` (pentadiagonal)             | `kHalfBandwidth`          |
 | `SIGMA`                    | scaling factor                                    | `scale`                   |
+| `GRID_major` (`'C'`/`'R'`) | rank order in the process grid                    | `GridOrder`               |
 
 ---
 
@@ -264,9 +337,13 @@ ends with a test Kon can run.
 **Phase 0: baseline and harness**
 
 - 0.1 This document.
-- 0.2 CMake skeleton: finds MPI, OpenMP, BLAS/LAPACK/ScaLAPACK on macOS and
-  Linux (LP64/ILP64 switch), imports the Fortran reference library, builds an
-  empty library and one trivial MPI test.
+- 0.2 *(done, waiting for review)* CMake skeleton in `cpp/`: finds MPI, OpenMP, BLAS/LAPACK/ScaLAPACK for
+  the two toolchains (macOS: Homebrew GCC/gfortran + libomp + Open MPI +
+  Accelerate + ScaLAPACK, LP64; Linux: ICPX + Intel MPI + MKL, LP64/ILP64
+  switch), imports the Fortran reference library, builds an empty library and
+  one trivial MPI test run by CTest. Also: C-callable wrappers around the
+  reference (`cpp/tests/reference/`), so tests do not depend on the Fortran
+  compiler's symbol names. Build instructions: `cpp/README.md`.
 - 0.3 Deterministic test-matrix generator (C++ and the identical Python).
 - 0.4 Verification tools: residual, orthogonality, numpy comparison script.
 - 0.5 Run the Fortran reference through the harness; record baseline accuracy
@@ -274,10 +351,10 @@ ends with a test Kon can run.
 
 **Phase 1: foundations**
 
-- 1.1 `Index`, `LapackInt`, checked narrowing; declarations of the used
-  BLAS/LAPACK/ScaLAPACK/BLACS routines.
-- 1.2 Process grid: communicator duplication, 2D grid, row/column
-  communicators, BLACS context. Test: same grid as the Fortran.
+- 1.1 `Index`, `LapackInt`, checked narrowing, `Log`; declarations of the
+  used BLAS/LAPACK/ScaLAPACK/BLACS routines.
+- 1.2 Process grid: communicator duplication, 2D grid (both orders, D12),
+  row/column communicators, BLACS context. Test: same grid as the Fortran.
 - 1.3 `LocalLayout`: the `'O'` padding (`CSTAB_get_optdim`) and the cyclic
   mapping. Test: identical `nx`, `ny` to Fortran for a sweep of `n` and `p`.
 - 1.4 MPI wrappers with 64-bit counts. Tests for each.
@@ -307,14 +384,16 @@ reading the Fortran in detail.
 
 ## 6. Open questions
 
-- **Q1** Location of the new code in the repository (D10).
-- **Q2** CMake: OK?
-- **Q3** Test framework (D10).
-- **Q4** Stage abstraction: plain functions vs interface (D4).
-- **Q5** Grid order: does production code rely on `'C'`? Keep `'R'` as an option?
-- **Q6** Cluster MPI: Intel MPI (as in `benchmark_sorbus/Makefile`)? This
-  decides the BLACS library (`mkl_blacs_intelmpi_ilp64`).
-- **Q7** Error handling (D11).
-- **Q8** Memory: is about 62 GB per rank at `n = 575000`, `p = 256` available
-  on the cluster nodes? If not, reducing the D&C workspace (currently about 4
-  local blocks) becomes a goal for a later phase.
+None at the moment.
+
+## 7. Resolved questions
+
+- **Q1** Code location: `cpp/` (D10).
+- **Q2** Build system: CMake (D10).
+- **Q3** Tests: plain executables + CTest (D10).
+- **Q4** Stages: plain functions for now (D4).
+- **Q5** Grid order: keep `'R'`, drop Cartesian topology detection (D12).
+- **Q7** `Log`: structure as in D13, `info` from rank 0 only (D13).
+- **Q6** Cluster toolchain: Intel oneAPI (ICPX, Intel MPI, MKL) (D7).
+- **Q8** Memory: 64 GiB per rank available; D&C workspace taken as is for
+  now (section 1).

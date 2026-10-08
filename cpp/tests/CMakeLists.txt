@@ -1,0 +1,38 @@
+# Tests are plain executables that return 0 on success (doc/C++PORT.md, D10).
+# MPI tests are registered once per entry of EIGENEXA_TEST_NPROCS.
+
+#[[
+eigenexa_add_mpi_test(<name> <target>)
+
+Registers <target> as the CTest tests <name>.np<p> for every p in
+EIGENEXA_TEST_NPROCS, launched through mpiexec. Each process runs with one
+OpenMP thread unless the environment of the test is changed.
+]]
+function(eigenexa_add_mpi_test name target)
+    foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
+        add_test(NAME ${name}.np${np}
+                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                         ${MPIEXEC_PREFLAGS} $<TARGET_FILE:${target}> ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(${name}.np${np} PROPERTIES
+            PROCESSORS ${np}
+            ENVIRONMENT "OMP_NUM_THREADS=1"
+            TIMEOUT 300)
+    endforeach()
+endfunction()
+
+# --- Toolchain smoke test: MPI, OpenMP and the library link and run.
+add_executable(test_mpi_smoke test_mpi_smoke.cpp)
+target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
+eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
+
+# --- Fortran reference: C-callable wrappers and a smoke test.
+if(EIGENEXA_WITH_REFERENCE)
+    add_library(eigenexa_reference_shim STATIC reference/ReferenceShim.f90)
+    target_include_directories(eigenexa_reference_shim PRIVATE "${EIGENEXA_REFERENCE_MODULE_DIR}")
+    target_include_directories(eigenexa_reference_shim INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/reference")
+    target_link_libraries(eigenexa_reference_shim PUBLIC EigenExa::FortranReference)
+
+    add_executable(test_reference_smoke test_reference_smoke.cpp)
+    target_link_libraries(test_reference_smoke PRIVATE eigenexa_reference_shim MPI::MPI_CXX)
+    eigenexa_add_mpi_test(reference_smoke test_reference_smoke)
+endif()

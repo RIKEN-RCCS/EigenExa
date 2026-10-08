@@ -1,0 +1,64 @@
+# Defines the interface target EigenExa::Math: BLAS + LAPACK + ScaLAPACK + BLACS.
+#
+# EIGENEXA_MATH_BACKEND = MKL
+#     Uses oneMKL's own CMake configuration (MKLConfig.cmake). The BLACS
+#     flavour is chosen from the MPI library found by FindMPI, unless MKL_MPI
+#     is set explicitly. Threading follows MKLConfig's default (intel_thread)
+#     unless MKL_THREADING is set (e.g. gnu_thread for GCC builds).
+#
+# EIGENEXA_MATH_BACKEND = Generic
+#     FindBLAS / FindLAPACK (on macOS: Accelerate) and a ScaLAPACK library
+#     found by name, or given explicitly as EIGENEXA_SCALAPACK_LIBRARY.
+
+add_library(EigenExa_Math INTERFACE)
+add_library(EigenExa::Math ALIAS EigenExa_Math)
+
+if(EIGENEXA_MATH_BACKEND STREQUAL "MKL")
+
+    if(EIGENEXA_ILP64)
+        set(MKL_INTERFACE ilp64)
+    else()
+        set(MKL_INTERFACE lp64)
+    endif()
+
+    if(NOT DEFINED MKL_MPI)
+        if(MPI_CXX_LIBRARY_VERSION_STRING MATCHES "Open MPI")
+            set(MKL_MPI openmpi)
+        elseif(MPI_CXX_LIBRARY_VERSION_STRING MATCHES "Intel")
+            set(MKL_MPI intelmpi)
+        else()
+            set(MKL_MPI mpich)
+        endif()
+    endif()
+
+    set(ENABLE_BLACS ON)
+    set(ENABLE_SCALAPACK ON)
+    find_package(MKL CONFIG REQUIRED)
+
+    target_link_libraries(EigenExa_Math INTERFACE MKL::MKL_SCALAPACK)
+    message(STATUS "EigenExa: MKL interface = ${MKL_INTERFACE}, BLACS for ${MKL_MPI}")
+
+elseif(EIGENEXA_MATH_BACKEND STREQUAL "Generic")
+
+    if(APPLE AND NOT DEFINED BLA_VENDOR)
+        set(BLA_VENDOR Apple)
+    endif()
+    find_package(BLAS REQUIRED)
+    find_package(LAPACK REQUIRED)
+
+    find_library(EIGENEXA_SCALAPACK_LIBRARY
+        NAMES scalapack scalapack-openmpi scalapack-mpich scalapack-apple
+        DOC "ScaLAPACK library (built for the same MPI as this project)"
+        REQUIRED)
+
+    target_link_libraries(EigenExa_Math INTERFACE
+        ${EIGENEXA_SCALAPACK_LIBRARY}
+        LAPACK::LAPACK
+        BLAS::BLAS)
+    message(STATUS "EigenExa: ScaLAPACK = ${EIGENEXA_SCALAPACK_LIBRARY}")
+
+else()
+    message(FATAL_ERROR "Unknown EIGENEXA_MATH_BACKEND '${EIGENEXA_MATH_BACKEND}' (expected MKL or Generic).")
+endif()
+
+target_link_libraries(EigenExa_Math INTERFACE MPI::MPI_CXX)
