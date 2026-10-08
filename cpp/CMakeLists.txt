@@ -99,7 +99,11 @@ if(BUILD_TESTING)
     if(EIGENEXA_WITH_REFERENCE)
         include(EigenExaReference)   # defines EigenExa::FortranReference
     endif()
+    if(EIGENEXA_PYTHON_TESTS)
+        include(EigenExaPython)      # Python 3 with numpy
+    endif()
     add_subdirectory(tests)
+    add_subdirectory(benchmarks)
 endif()
 
 message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")

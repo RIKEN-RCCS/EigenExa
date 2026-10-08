@@ -9,8 +9,8 @@
 !>
 !> Later steps add wrappers for eigen_sx and for the individual stages.
 module eigenexa_reference_shim
-    use, intrinsic :: iso_c_binding, only : c_int, c_char
-    use eigen_libs_mod, only : eigen_init, eigen_free, eigen_get_matdims
+    use, intrinsic :: iso_c_binding, only : c_int, c_char, c_double
+    use eigen_libs_mod, only : eigen_init, eigen_free, eigen_get_matdims, eigen_sx
     use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id
     implicit none
     private
@@ -62,6 +62,26 @@ contains
         my_row = my_row - 1
         my_col = my_col - 1
     end subroutine reference_get_grid
+
+    !> Calls eigen_sx(n, n, a, lda, w, z, ldz, m_forward, m_backward, 'A'):
+    !> all eigenvalues and eigenvectors (doc/C++PORT.md, D1).
+    !> @param n           Matrix size.
+    !> @param a           Local part of A (input; destroyed on output).
+    !> @param lda         Leading dimension of a (nx from eigen_get_matdims).
+    !> @param w           All n eigenvalues, ascending (output, on every process).
+    !> @param z           Local part of the eigenvectors (output).
+    !> @param ldz         Leading dimension of z.
+    !> @param m_forward   Block size of the reduction (default 48).
+    !> @param m_backward  Block size of the back-transformation (default 128).
+    subroutine reference_sx(n, a, lda, w, z, ldz, m_forward, m_backward) &
+            bind(C, name="eigenexa_reference_sx")
+        integer(c_int), value, intent(in) :: n, lda, ldz, m_forward, m_backward
+        real(c_double), intent(inout) :: a(lda, *)
+        real(c_double), intent(out) :: w(n)
+        real(c_double), intent(out) :: z(ldz, *)
+        call eigen_sx(int(n), int(n), a, int(lda), w, z, int(ldz), &
+                      int(m_forward), int(m_backward), 'A')
+    end subroutine reference_sx
 
     !> Calls eigen_free().
     subroutine reference_free() bind(C, name="eigenexa_reference_free")

@@ -150,6 +150,12 @@ Only the routines actually used are declared, in one header.
 - Metrics: eigenvalue differences (relative to `||A||`), residual
   `||A Z - Z diag(w)||_F / ||A||_F`, orthogonality `||Z^T Z - I||_F / n`.
   Eigenvectors are not compared element-wise (signs, degenerate subspaces).
+- **Proposed** (from the baseline, section 6): the eigenvalue error against
+  numpy, `max |w_i - lambda_i| / max |lambda_i|`, is not below 1e-14 even for
+  the reference itself (1.8e-14 at n = 2000): two correct solvers differ by
+  a few tens of `eps`, growing with n. Tolerance for it: `n * eps`
+  (2.2e-13 at n = 1000). Residual and orthogonality: 1e-12 for now (the
+  reference reaches about 3e-15 and 1e-16), to be revisited with large n.
 
 ### D9. Public interface. **Agreed**
 
@@ -388,8 +394,11 @@ ends with a test Kon can run.
   eigendecomposition; both grid orders, padded local arrays, 1, 2 and 4
   processes (grids 1x1, 1x2, 2x2). TestGrid equals the reference's grid. The
   numpy comparison agrees with LAPACK DSYEVD to 0 - 6e-15 for n <= 500.
-- 0.5 Run the Fortran reference through the harness; record baseline accuracy
-  and per-stage timings on macOS and on the cluster.
+- 0.5 *(done in Claude's sandbox; macOS and cluster numbers to be added)*
+  Run the Fortran reference through the harness with
+  `cpp/benchmarks/benchmark_reference` (time, peak memory, residual,
+  orthogonality, eigenvalues for the numpy check); small runs are tests
+  (`reference_accuracy.*`). Results: section 6.
 
 **Phase 1: foundations**
 
@@ -424,11 +433,67 @@ reading the Fortran in detail.
 
 ---
 
-## 6. Open questions
+## 6. Baseline of the reference
 
-None at the moment.
+Measured with `cpp/benchmarks/benchmark_reference` (see `cpp/README.md`,
+"Benchmarks"). Per-stage times come from a reference built with
+`./configure --enable-timer=1` (lines `TRD-BLK`, `D&C`, `TRDBAK`), installed
+to a separate prefix and selected with `-DEIGENEXA_REFERENCE_PREFIX`.
 
-## 7. Resolved questions
+### Claude's sandbox (2 cores; times only indicative)
+
+GCC 13, Open MPI 4.1, MKL 2026.1 (sequential, `OMP_NUM_THREADS=1`).
+
+Accuracy and memory (seed 1, order 'C'):
+
+| n    | p | grid | residual | orthogonality | eigenvalue error vs numpy | peak RSS / process |
+|------|---|------|----------|---------------|---------------------------|--------------------|
+| 1000 | 1 | 1x1  | 3.2e-15  | 1.3e-16       | 8.0e-15                   | 68 MiB             |
+| 1000 | 4 | 2x2  | 2.7e-15  | 1.2e-16       | 7.8e-15                   | 44 MiB             |
+| 2000 | 2 | 1x2  | 3.5e-15  | 1.1e-16       | 1.8e-14                   | 98 MiB             |
+| 3000 | 4 | 2x2  | 3.5e-15  | 1.0e-16       | 8.1e-15                   | 106 MiB            |
+
+Peak memory agrees with section 1: A and Z plus the D&C workspace of about
+4 local blocks (n = 1000, p = 1: 8 + 8 + 32 MB, plus the process itself).
+
+Per-stage times in seconds, `src` (current, with Hayashi-san's C++ parts
+compiled at -O0) vs `src_213` (pure Fortran 2.13), best of 3:
+
+| n    | p | reference | reduction (TRD-BLK) | D&C   | back-transformation (TRDBAK) | total |
+|------|---|-----------|---------------------|-------|------------------------------|-------|
+| 2000 | 1 | src       | 0.696               | 0.761 | 0.330                        | 1.792 |
+| 2000 | 1 | src_213   | 0.716               | 0.769 | 0.329                        | 1.829 |
+| 2000 | 2 | src       | 0.416               | 0.504 | 0.176                        | 1.123 |
+| 2000 | 2 | src_213   | 0.410               | 0.492 | 0.171                        | 1.075 |
+| 3000 | 1 | src       | 2.283               | 1.980 | 1.099                        | 5.382 |
+| 3000 | 1 | src_213   | 2.255               | 1.994 | 1.084                        | 5.363 |
+| 3000 | 2 | src       | 1.282               | 1.466 | 0.574                        | 3.326 |
+| 3000 | 2 | src_213   | 1.210               | 1.419 | 0.553                        | 3.193 |
+
+The two references agree within a few percent per stage, so the -O0 C++ parts
+do not cost measurably (the work is in BLAS). With 2 processes `src_213` is
+3-5 % faster, which is within the noise of this machine; the cluster
+measurements decide which reference is the performance target.
+
+The accuracy check (`--check`) costs about twice the solve (two PDGEMMs);
+leave it off for large production-size runs.
+
+### macOS (Kon)
+
+*To be filled in.*
+
+### Cluster (Kon)
+
+*To be filled in:* production configuration (ranks per node, threads per
+rank), per-stage times for a few sizes up to the largest that fits, peak
+memory, and accuracy for at least one moderate size.
+
+## 7. Open questions
+
+- **Q9** Tolerances: eigenvalue error against numpy `n * eps` instead of
+  1e-14 (D8)?
+
+## 8. Resolved questions
 
 - **Q1** Code location: `cpp/` (D10).
 - **Q2** Build system: CMake (D10).

@@ -95,7 +95,37 @@ The BLACS library is chosen to match the MPI library found
 ILP64 builds cannot link the reference: the reference uses the LP64 MKL
 libraries, and LP64 and ILP64 MKL cannot be linked into one executable.
 
-## 3. Options
+## 3. Benchmarks
+
+`benchmarks/benchmark_reference` runs the Fortran reference `eigen_sx` on a
+test matrix and reports time, peak memory and (with `--check`) residual and
+orthogonality. The last output line is a machine-readable summary
+(`RESULT impl=reference n=... time=... peak_rss_mib=... residual=...`).
+
+```sh
+mpiexec -n 4 cpp/build/benchmarks/benchmark_reference --n 4000 --check
+mpiexec -n 4 cpp/build/benchmarks/benchmark_reference --n 20000 --repeat 3
+mpiexec -n 4 cpp/build/benchmarks/benchmark_reference --n 2000 --eigenvalues w.bin
+python3 cpp/tests/python/eigenexa_check.py eigenvalues --file w.bin --n 2000 --seed 1
+```
+
+Options: `--n` (default 1000), `--seed` (1), `--order C|R`, `--mf` / `--mb`
+(block sizes, 48 / 128), `--repeat`, `--check`, `--eigenvalues FILE`,
+`--tol-residual`, `--tol-orthogonality`. `--check` costs about twice the
+solve; leave it off for large runs.
+
+Per-stage times: build a second reference with timers and select it:
+
+```sh
+./configure --enable-timer=1 --prefix=$HOME/eigenexa-ref-timer [other options]
+make -C src && make -C src install
+cmake -S cpp -B cpp/build-timer ... -DEIGENEXA_REFERENCE_PREFIX=$HOME/eigenexa-ref-timer
+```
+
+The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
+(back-transformation) lines with times in seconds.
+
+## 4. Options
 
 | Option                               | Default                         | Meaning |
 |--------------------------------------|---------------------------------|---------|
@@ -118,7 +148,7 @@ numpy, configuring stops with an error. Point CMake to the right Python with
 `-DPython3_EXECUTABLE=$(which python3)`, or switch these tests off with
 `-DEIGENEXA_PYTHON_TESTS=OFF`.
 
-## 4. Tested configurations
+## 5. Tested configurations
 
 | Platform | Compilers | MPI | Math | Status |
 |----------|-----------|-----|------|--------|

@@ -47,22 +47,8 @@ add_executable(test_verification test_verification.cpp)
 target_link_libraries(test_verification PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(verification test_verification)
 
-# --- Tests that compare with Python/numpy. Required by default, so that the
-# same set of tests runs everywhere; a missing numpy is a configure error.
+# --- Tests that compare with Python/numpy (Python found in cmake/EigenExaPython.cmake).
 if(EIGENEXA_PYTHON_TESTS)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy"
-                    RESULT_VARIABLE _eigenexa_numpy_missing OUTPUT_QUIET ERROR_QUIET)
-    if(_eigenexa_numpy_missing)
-        message(FATAL_ERROR
-            "The Python found (${Python3_EXECUTABLE}) has no numpy, which the "
-            "comparison tests need. Either install numpy for it, or point CMake "
-            "to a Python that has numpy: -DPython3_EXECUTABLE=/path/to/python3 "
-            "(reconfigure with cmake --fresh), or disable these tests with "
-            "-DEIGENEXA_PYTHON_TESTS=OFF.")
-    endif()
-    message(STATUS "EigenExa: Python = ${Python3_EXECUTABLE}")
-
     # Bit-for-bit comparison of the test-matrix generator with its Python twin.
     add_test(NAME matrix_generator_python
              COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/python/eigenexa_test_matrix.py"

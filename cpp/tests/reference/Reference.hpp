@@ -40,6 +40,26 @@ void eigenexa_reference_get_matdims(int n, int* nx, int* ny, int mForward, int m
  */
 void eigenexa_reference_get_grid(int* rows, int* cols, int* myRow, int* myCol);
 
+/**
+ * @brief All eigenvalues and eigenvectors (eigen_sx with mode 'A', nvec = n).
+ *
+ * The local arrays are in the reference's element-cyclic layout; their
+ * dimensions come from eigenexa_reference_get_matdims() with the same block
+ * sizes. A is destroyed (eigen_sx even stores timing information in its
+ * first local entries).
+ *
+ * @param n          Matrix size.
+ * @param a          Local part of the symmetric matrix A (destroyed).
+ * @param lda        Leading dimension of @p a (nx).
+ * @param w          Output: all n eigenvalues in ascending order, on every process.
+ * @param z          Output: local part of the eigenvectors.
+ * @param ldz        Leading dimension of @p z (nx).
+ * @param mForward   Block size of the reduction (default 48).
+ * @param mBackward  Block size of the back-transformation (default 128).
+ */
+void eigenexa_reference_sx(int n, double* a, int lda, double* w, double* z, int ldz, int mForward,
+                           int mBackward);
+
 /// @brief Releases the reference's resources (eigen_free).
 void eigenexa_reference_free();
 
