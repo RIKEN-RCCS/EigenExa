@@ -25,6 +25,28 @@ add_executable(test_mpi_smoke test_mpi_smoke.cpp)
 target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
 eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
+# --- Test support: deterministic test matrices (support/TestMatrix.hpp).
+add_library(eigenexa_test_support STATIC support/TestMatrix.cpp)
+target_include_directories(eigenexa_test_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
+
+add_executable(test_matrix_generator test_matrix_generator.cpp)
+target_link_libraries(test_matrix_generator PRIVATE eigenexa_test_support)
+add_test(NAME matrix_generator COMMAND test_matrix_generator)
+
+# Bit-for-bit comparison with the Python twin (needs Python 3 with numpy).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy"
+                    RESULT_VARIABLE _eigenexa_numpy_missing OUTPUT_QUIET ERROR_QUIET)
+endif()
+if(Python3_Interpreter_FOUND AND NOT _eigenexa_numpy_missing)
+    add_test(NAME matrix_generator_python
+             COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/python/eigenexa_test_matrix.py"
+                     compare --exe $<TARGET_FILE:test_matrix_generator>)
+else()
+    message(STATUS "EigenExa: Python 3 with numpy not found; Python comparison tests are skipped")
+endif()
+
 # --- Fortran reference: C-callable wrappers and a smoke test.
 if(EIGENEXA_WITH_REFERENCE)
     # OBJECT library: its object files go directly into each test executable,

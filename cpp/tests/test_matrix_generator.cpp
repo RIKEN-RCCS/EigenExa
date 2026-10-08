@@ -1,0 +1,180 @@
+/**
+ * @file test_matrix_generator.cpp
+ * @brief Tests of the deterministic test-matrix generator (support/TestMatrix.hpp).
+ *
+ * Without arguments, checks:
+ *  - SplitMix64 against its published reference outputs;
+ *  - a few elements against fixed values (guards against accidental changes
+ *    of the definition, which would invalidate stored reference results);
+ *  - symmetry and the value range [-1, 1);
+ *  - fillLocalTestMatrix: for several matrix sizes and process grids, the
+ *    local parts of all grid positions together reproduce the full matrix
+ *    exactly, and padding rows are left untouched.
+ * Returns 0 if all checks pass.
+ *
+ * With `--dump <n> <seed> <file>`, writes the full n x n matrix to <file> as
+ * raw little-endian doubles in column-major order. Used by
+ * tests/python/eigenexa_test_matrix.py for the bit-for-bit comparison with
+ * the Python twin.
+ */
+#include "TestMatrix.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <vector>
+
+using namespace EigenExa::Testing;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const std::string& what)
+{
+    if (!condition) {
+        std::fprintf(stderr, "FAILED: %s\n", what.c_str());
+        ++failures;
+    }
+}
+
+void checkSplitMix64()
+{
+    // First two outputs of the SplitMix64 generator with state 0.
+    check(splitMix64(0) == 0xE220A8397B1DCDAFULL, "splitMix64(0)");
+    check(splitMix64(0x9E3779B97F4A7C15ULL) == 0x6E789E6AA1B965F4ULL, "splitMix64(gamma)");
+}
+
+void checkFixedValues()
+{
+    struct Case {
+        std::uint64_t seed;
+        std::int64_t i, j;
+        double value;
+    };
+    const Case cases[] = {
+        {42, 0, 0, -0x1.cef40fb27df88p-3},
+        {42, 0, 1, 0x1.b417712e71208p-2},
+        {42, 5, 3, 0x1.55cdc782ca328p-2},
+        {0, 0, 0, -0x1.71f6290f1c0d2p-1},
+        {2026, 123, 456, -0x1.61ad3ab533440p-5},
+    };
+    for (const Case& c : cases) {
+        check(testMatrixElement(c.seed, c.i, c.j) == c.value,
+              "fixed value seed " + std::to_string(c.seed) + " (" + std::to_string(c.i) + ", " +
+                  std::to_string(c.j) + ")");
+    }
+}
+
+void checkSymmetryAndRange()
+{
+    const std::int64_t n = 200;
+    for (std::int64_t j = 0; j < n; ++j) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            const double a = testMatrixElement(7, i, j);
+            if (a != testMatrixElement(7, j, i) || !(a >= -1.0 && a < 1.0)) {
+                check(false, "symmetry/range at (" + std::to_string(i) + ", " + std::to_string(j) + ")");
+                return;
+            }
+        }
+    }
+}
+
+void checkLocalFill()
+{
+    const std::uint64_t seed = 3;
+    const std::int64_t sizes[] = {1, 2, 7, 10, 33};
+    const std::int64_t grids[][2] = {{1, 1}, {1, 3}, {2, 2}, {2, 3}, {3, 2}, {4, 4}};
+    const double sentinel = std::numeric_limits<double>::quiet_NaN();
+
+    for (const std::int64_t n : sizes) {
+        for (const auto& grid : grids) {
+            const std::int64_t gridRows = grid[0];
+            const std::int64_t gridCols = grid[1];
+            const std::string where = "n = " + std::to_string(n) + ", grid " +
+                                      std::to_string(gridRows) + " x " + std::to_string(gridCols);
+
+            std::vector<int> seen(static_cast<std::size_t>(n * n), 0);
+            for (std::int64_t r = 0; r < gridRows; ++r) {
+                for (std::int64_t c = 0; c < gridCols; ++c) {
+                    const std::int64_t localRows = cyclicLocalCount(n, gridRows, r);
+                    const std::int64_t localCols = cyclicLocalCount(n, gridCols, c);
+                    const std::int64_t ld = localRows + 3;  // with padding
+                    std::vector<double> local(static_cast<std::size_t>(ld * std::max<std::int64_t>(localCols, 1)),
+                                              sentinel);
+                    fillLocalTestMatrix(n, seed, gridRows, gridCols, r, c, local.data(), ld);
+
+                    for (std::int64_t lj = 0; lj < localCols; ++lj) {
+                        for (std::int64_t li = 0; li < ld; ++li) {
+                            const double v = local[static_cast<std::size_t>(li + lj * ld)];
+                            if (li >= localRows) {
+                                if (!std::isnan(v)) {
+                                    check(false, where + ": padding overwritten");
+                                }
+                                continue;
+                            }
+                            const std::int64_t i = li * gridRows + r;
+                            const std::int64_t j = lj * gridCols + c;
+                            if (v != testMatrixElement(seed, i, j)) {
+                                check(false, where + ": wrong value at (" + std::to_string(i) + ", " +
+                                                 std::to_string(j) + ")");
+                            }
+                            ++seen[static_cast<std::size_t>(i + j * n)];
+                        }
+                    }
+                }
+            }
+            for (const int count : seen) {
+                if (count != 1) {
+                    check(false, where + ": an element is owned by " + std::to_string(count) + " processes");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+int dump(std::int64_t n, std::uint64_t seed, const char* path)
+{
+    std::FILE* file = std::fopen(path, "wb");
+    if (file == nullptr) {
+        std::fprintf(stderr, "cannot open %s\n", path);
+        return 1;
+    }
+    std::vector<double> column(static_cast<std::size_t>(n));
+    for (std::int64_t j = 0; j < n; ++j) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            column[static_cast<std::size_t>(i)] = testMatrixElement(seed, i, j);
+        }
+        // Raw doubles in native byte order: little-endian on all supported platforms.
+        std::fwrite(column.data(), sizeof(double), column.size(), file);
+    }
+    return std::fclose(file) == 0 ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc == 5 && std::strcmp(argv[1], "--dump") == 0) {
+        return dump(std::strtoll(argv[2], nullptr, 10), std::strtoull(argv[3], nullptr, 10), argv[4]);
+    }
+    if (argc != 1) {
+        std::fprintf(stderr, "usage: %s [--dump <n> <seed> <file>]\n", argv[0]);
+        return 2;
+    }
+
+    checkSplitMix64();
+    checkFixedValues();
+    checkSymmetryAndRange();
+    checkLocalFill();
+
+    if (failures == 0) {
+        std::printf("test matrix generator: all checks passed\n");
+    }
+    return failures == 0 ? 0 : 1;
+}

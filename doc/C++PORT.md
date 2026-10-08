@@ -134,11 +134,11 @@ Two integer types, and nothing else for sizes and indices:
 - Linux (target): Intel oneAPI (ICPX, Intel MPI, MKL), ILP64 variants
   (`mkl_intel_ilp64`, `mkl_scalapack_ilp64`, `mkl_blacs_intelmpi_ilp64`).
 - macOS (development, smoke tests): Homebrew GCC (g++ and gfortran), Open MPI,
-  OpenBLAS and ScaLAPACK, LP64 (`int32` mode, see D5). **Proposed** change
-  from Accelerate: Apple clang has no OpenMP; the reference's C++ part needs
+  OpenBLAS and ScaLAPACK, LP64 (`int32` mode, see D5). **Agreed** (instead
+  of Accelerate): Apple clang has no OpenMP; the reference's C++ part needs
   LAPACKE, which Accelerate lacks; and Accelerate's legacy Fortran interface
   returns REAL functions as double (f2c convention), which gfortran code does
-  not expect.
+  not expect. Performance on macOS is not a concern.
 
 Only the routines actually used are declared, in one header.
 
@@ -284,12 +284,24 @@ public:
 
 ## 3. Testing strategy
 
-1. **Deterministic symmetric test matrices.** Element `(i, j)` is a hash of
-   `(seed, min(i,j), max(i,j))` (e.g. splitmix64). Any rank can compute its own
-   elements without communication, and a short Python function produces the
-   identical matrix for `numpy.linalg.eigh`. Later: matrices with a known
-   spectrum (`Q diag(lambda) Q^T`) and with clustered/degenerate eigenvalues,
-   which exercise deflation in D&C.
+1. **Deterministic symmetric test matrices** (step 0.3). For size `n` and
+   seed `s`, with 0-based `i, j`, `lo = min(i, j)`, `hi = max(i, j)` and the
+   SplitMix64 finaliser `sm`:
+
+   ```
+   h      = sm(sm(sm(s) xor lo) xor hi)
+   A[i,j] = ((h >> 11) - 2^52) * 2^-52        in [-1, 1)
+   ```
+
+   Every step is exact (64-bit integer arithmetic, then a 53-bit integer
+   scaled by a power of two), so C++ (`cpp/tests/support/TestMatrix.hpp`) and
+   Python (`cpp/tests/python/eigenexa_test_matrix.py`) produce bit-identical
+   matrices; a test checks this. Any rank computes its own elements without
+   communication. The entries are i.i.d. uniform, so for large `n` the
+   spectrum is Wigner's semicircle on `[-2 sqrt(n/3), 2 sqrt(n/3)]`, with
+   well-separated eigenvalues. Later: matrices with a prescribed spectrum
+   (`Q diag(lambda) Q^T`) and with clustered/degenerate eigenvalues, which
+   exercise deflation in D&C.
 2. **Small n:** compare with `numpy.linalg.eigh`.
 3. **Any n:** compare with the Fortran reference, and check residual and
    orthogonality (D8).
@@ -348,7 +360,11 @@ ends with a test Kon can run.
   one trivial MPI test run by CTest. Also: C-callable wrappers around the
   reference (`cpp/tests/reference/`), so tests do not depend on the Fortran
   compiler's symbol names. Build instructions: `cpp/README.md`.
-- 0.3 Deterministic test-matrix generator (C++ and the identical Python).
+- 0.3 *(done, waiting for review)* Deterministic test-matrix generator (C++
+  and the identical Python), with the element-cyclic local fill. Tests: fixed
+  values, symmetry and range, local fill for several sizes and grids (all
+  grid positions together give the full matrix, padding untouched), and
+  bit-for-bit comparison with Python.
 - 0.4 Verification tools: residual, orthogonality, numpy comparison script.
 - 0.5 Run the Fortran reference through the harness; record baseline accuracy
   and per-stage timings on macOS and on the cluster.

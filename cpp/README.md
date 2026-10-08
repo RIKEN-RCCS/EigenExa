@@ -109,7 +109,9 @@ libraries, and LP64 and ILP64 MKL cannot be linked into one executable.
 | `EIGENEXA_TEST_NPROCS`               | `1;4`                           | Process counts every MPI test runs with |
 | `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests, e.g. `--oversubscribe` |
 
-Tests run with `OMP_NUM_THREADS=1` per process.
+Tests run with `OMP_NUM_THREADS=1` per process. Tests that compare with
+Python (`tests/python/`) need Python 3 with numpy; without it they are
+skipped, with a note at configure time.
 
 ## 4. Tested configurations
 
@@ -119,7 +121,7 @@ Tests run with `OMP_NUM_THREADS=1` per process.
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | MKL 2026.1, LP64 and ILP64 | passes |
 | macOS 14, Xcode 15.0 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | passes (with `-Wl,-ld_classic`) |
 | Linux (Kon) | ICPX, ifx (oneAPI) | Intel MPI | MKL 2026.1, LP64 | passes |
-| Linux (Kon) | ICPX (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | to be checked |
+| Linux (Kon) | ICPX (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | passes |
 
 The reference's C++ part calls LAPACK's `dlanst`/`slanst` by their C names
 (no trailing underscore), which MKL exports but OpenBLAS does not. CMake
