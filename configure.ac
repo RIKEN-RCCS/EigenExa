@@ -562,6 +562,20 @@ if test x"${FC_ACT}" = x"gfortran"; then
     G_ARCH=" -march=skylake-avx512 "
   fi
   G_BASE=" -g -fopenmp -fbacktrace -rdynamic"
+
+  # gfortran >= 10 rejects the argument type mismatches in the Fortran
+  # sources (e.g. CSTAB.F) unless -fallow-argument-mismatch is given;
+  # older gfortran does not know the flag. Fortran-only (G_FONLY).
+  G_FONLY=""
+  AC_MSG_CHECKING([whether ${F77} accepts -fallow-argument-mismatch])
+  echo "      end" > conftest_am.f
+  if ${F77} -fallow-argument-mismatch -c conftest_am.f -o conftest_am.o >/dev/null 2>&1; then
+    G_FONLY=" -fallow-argument-mismatch"
+    AC_MSG_RESULT([yes])
+  else
+    AC_MSG_RESULT([no])
+  fi
+  rm -f conftest_am.f conftest_am.o
 fi
 
 ## For Fujitsu compiler architecture-oriented options
@@ -576,7 +590,7 @@ fi
 #
 
 # FFLAGS
-if test x"${ac_test_FFLAGS}" = x"set"; then
+if test -n "${ac_test_FFLAGS}"; then
   FFLAGS=${ac_save_FFLAGS}
 
 else
@@ -587,7 +601,7 @@ else
     FFLAGS=${I_BASE}" -O3 "${I_ARCH}
     
   elif test x"${FC_ACT}" = x"gfortran"; then
-    FFLAGS=${G_BASE}" -O3 "${G_ARCH}
+    FFLAGS=${G_BASE}" -O3 "${G_ARCH}${G_FONLY}
     
   elif test x"${FC_ACT}" = x"mpifrtpx"; then
     FFLAGS=${F_BASE}" -Kfast,ocl,simd,swp "${F_ARCH}
@@ -603,7 +617,7 @@ else
 fi
 
 # FCFLAGS
-if test x"${ac_test_FCFLAGS}" = x"set"; then
+if test -n "${ac_test_FCFLAGS}"; then
   FCFLAGS=${ac_save_FCFLAGS}
 
 else
@@ -614,7 +628,7 @@ else
     FCFLAGS=${I_BASE}" -O3 "${I_ARCH}
     
   elif test x"${FC_ACT}" = x"gfortran"; then
-    FCFLAGS=${G_BASE}" -O3 "${G_ARCH}
+    FCFLAGS=${G_BASE}" -O3 "${G_ARCH}${G_FONLY}
     
   elif test x"${FC_ACT}" = x"mpifrtpx"; then
     FCFLAGS=${F_BASE}" -Kfast,ocl,simd,swp "${F_ARCH}
@@ -637,7 +651,7 @@ if   test x"${FC_ACT}" = x"ifx"; then
   FFLAGS0=${I_BASE}" -O0 "
   
 elif test x"${FC_ACT}" = x"gfortran"; then
-  FFLAGS0=${G_BASE}" -O0"
+  FFLAGS0=${G_BASE}" -O0"${G_FONLY}
   
 elif test x"${FC_ACT}" = x"mpifrtpx"; then
   FFLAGS0="-Kopenmp,openmp_ordered_reduction -Cpp"
@@ -654,7 +668,7 @@ AC_SUBST(FFLAGS0)
 
 
 # CFLAGS
-if test x"${ac_test_CFLAGS}" = x"set"; then
+if test -n "${ac_test_CFLAGS}"; then
   CFLAGS=${ac_save_CFLAGS}
 
 else
