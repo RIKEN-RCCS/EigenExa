@@ -37,6 +37,11 @@ if(EIGENEXA_MATH_BACKEND STREQUAL "MKL")
 
     set(ENABLE_BLACS ON)
     set(ENABLE_SCALAPACK ON)
+    # We do not use oneMKL's SYCL (GPU) interfaces. With ICPX, MKLConfig would
+    # otherwise detect a SYCL compiler and require SYCL libraries (e.g.
+    # mkl_sycl_distributed_dft) that need not be installed. A normal variable
+    # overrides MKLConfig's cache entry (policy CMP0126, CMake >= 3.21).
+    set(ENABLE_SYCL_COMPILER OFF)
     find_package(MKL CONFIG REQUIRED)
 
     target_link_libraries(EigenExa_Math INTERFACE MKL::MKL_SCALAPACK)
