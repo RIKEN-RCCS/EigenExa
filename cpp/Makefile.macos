@@ -1,0 +1,13 @@
+
+all: config build
+
+config:
+	CC=gcc-16 CXX=g++-16 FC=$(mpifort --showme:command) cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix openblas);$(brew --prefix scalapack)"
+
+build:
+	cmake --build build -j
+
+test:
+	ctest --test-dir build --output-on-failure
+
+.PHONY: config build test
