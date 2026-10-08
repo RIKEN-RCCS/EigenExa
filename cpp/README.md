@@ -107,11 +107,16 @@ libraries, and LP64 and ILP64 MKL cannot be linked into one executable.
 | `EIGENEXA_SCALAPACK_LIBRARY`         | searched                        | ScaLAPACK library (Generic backend) |
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
 | `EIGENEXA_TEST_NPROCS`               | `1;4`                           | Process counts every MPI test runs with |
+| `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
+| `Python3_EXECUTABLE`                 | first `python3` found           | Python used by these tests |
 | `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests, e.g. `--oversubscribe` |
 
 Tests run with `OMP_NUM_THREADS=1` per process. Tests that compare with
-Python (`tests/python/`) need Python 3 with numpy; without it they are
-skipped, with a note at configure time.
+Python (`tests/python/`) need Python 3 with numpy. CMake uses the first
+`python3` on `PATH` (or the active virtual environment); if that one has no
+numpy, configuring stops with an error. Point CMake to the right Python with
+`-DPython3_EXECUTABLE=$(which python3)`, or switch these tests off with
+`-DEIGENEXA_PYTHON_TESTS=OFF`.
 
 ## 4. Tested configurations
 

@@ -33,18 +33,26 @@ add_executable(test_matrix_generator test_matrix_generator.cpp)
 target_link_libraries(test_matrix_generator PRIVATE eigenexa_test_support)
 add_test(NAME matrix_generator COMMAND test_matrix_generator)
 
-# Bit-for-bit comparison with the Python twin (needs Python 3 with numpy).
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
+# --- Tests that compare with Python/numpy. Required by default, so that the
+# same set of tests runs everywhere; a missing numpy is a configure error.
+if(EIGENEXA_PYTHON_TESTS)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy"
                     RESULT_VARIABLE _eigenexa_numpy_missing OUTPUT_QUIET ERROR_QUIET)
-endif()
-if(Python3_Interpreter_FOUND AND NOT _eigenexa_numpy_missing)
+    if(_eigenexa_numpy_missing)
+        message(FATAL_ERROR
+            "The Python found (${Python3_EXECUTABLE}) has no numpy, which the "
+            "comparison tests need. Either install numpy for it, or point CMake "
+            "to a Python that has numpy: -DPython3_EXECUTABLE=/path/to/python3 "
+            "(reconfigure with cmake --fresh), or disable these tests with "
+            "-DEIGENEXA_PYTHON_TESTS=OFF.")
+    endif()
+    message(STATUS "EigenExa: Python = ${Python3_EXECUTABLE}")
+
+    # Bit-for-bit comparison of the test-matrix generator with its Python twin.
     add_test(NAME matrix_generator_python
              COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/python/eigenexa_test_matrix.py"
                      compare --exe $<TARGET_FILE:test_matrix_generator>)
-else()
-    message(STATUS "EigenExa: Python 3 with numpy not found; Python comparison tests are skipped")
 endif()
 
 # --- Fortran reference: C-callable wrappers and a smoke test.

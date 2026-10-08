@@ -202,7 +202,10 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
   `src/`, `tests/`, `benchmarks/`). The location may change when the work is
   proposed upstream.
 - Tests are plain executables driven by CTest (and `mpirun`); no external
-  test framework.
+  test framework. Comparisons with numpy are Python scripts run by CTest.
+  Python 3 with numpy is required by default, so the same set of tests runs
+  on every platform; it can be switched off explicitly
+  (`EIGENEXA_PYTHON_TESTS=OFF`).
 
 ### D11. Code conventions. **Agreed**
 
@@ -360,7 +363,7 @@ ends with a test Kon can run.
   one trivial MPI test run by CTest. Also: C-callable wrappers around the
   reference (`cpp/tests/reference/`), so tests do not depend on the Fortran
   compiler's symbol names. Build instructions: `cpp/README.md`.
-- 0.3 *(done, waiting for review)* Deterministic test-matrix generator (C++
+- 0.3 *(done; tests pass on macOS and Linux/oneAPI)* Deterministic test-matrix generator (C++
   and the identical Python), with the element-cyclic local fill. Tests: fixed
   values, symmetry and range, local fill for several sizes and grids (all
   grid positions together give the full matrix, padding untouched), and

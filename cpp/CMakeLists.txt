@@ -47,6 +47,9 @@ set(EIGENEXA_REFERENCE_PREFIX "${PROJECT_SOURCE_DIR}/.." CACHE PATH
 set(EIGENEXA_TEST_NPROCS "1;4" CACHE STRING
     "Numbers of MPI processes each MPI test is run with")
 
+option(EIGENEXA_PYTHON_TESTS
+    "Build the tests that compare with Python/numpy (requires Python 3 with numpy)" ON)
+
 if(EIGENEXA_ILP64 AND NOT EIGENEXA_MATH_BACKEND STREQUAL "MKL")
     message(FATAL_ERROR "EIGENEXA_ILP64=ON requires EIGENEXA_MATH_BACKEND=MKL.")
 endif()
@@ -103,3 +106,4 @@ message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
 message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE}")
 message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS}")
+message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")
