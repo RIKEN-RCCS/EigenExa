@@ -27,7 +27,13 @@ eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
 # --- Fortran reference: C-callable wrappers and a smoke test.
 if(EIGENEXA_WITH_REFERENCE)
-    add_library(eigenexa_reference_shim STATIC reference/ReferenceShim.f90)
+    # OBJECT library: its object files go directly into each test executable,
+    # so the link order relative to libEigenExa.a does not matter (the LAPACK
+    # aliases are needed by the reference, which comes later on the link line).
+    add_library(eigenexa_reference_shim OBJECT reference/ReferenceShim.f90)
+    if(EIGENEXA_REFERENCE_NEEDS_LAPACK_ALIASES)
+        target_sources(eigenexa_reference_shim PRIVATE reference/ReferenceLapackAliases.f90)
+    endif()
     target_include_directories(eigenexa_reference_shim PRIVATE "${EIGENEXA_REFERENCE_MODULE_DIR}")
     target_include_directories(eigenexa_reference_shim INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/reference")
     target_link_libraries(eigenexa_reference_shim PUBLIC EigenExa::FortranReference)

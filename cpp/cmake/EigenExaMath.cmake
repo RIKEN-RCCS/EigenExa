@@ -7,8 +7,12 @@
 #     unless MKL_THREADING is set (e.g. gnu_thread for GCC builds).
 #
 # EIGENEXA_MATH_BACKEND = Generic
-#     FindBLAS / FindLAPACK (on macOS: Accelerate) and a ScaLAPACK library
-#     found by name, or given explicitly as EIGENEXA_SCALAPACK_LIBRARY.
+#     FindBLAS / FindLAPACK and a ScaLAPACK library found by name, or given
+#     explicitly as EIGENEXA_SCALAPACK_LIBRARY. On macOS the default vendor is
+#     OpenBLAS (Homebrew), not Accelerate: the Fortran reference needs LAPACKE,
+#     which Accelerate does not provide, and Accelerate's legacy Fortran
+#     interface returns REAL functions as double (f2c convention), which
+#     gfortran-compiled code does not expect. Pass -DBLA_VENDOR=... to override.
 
 add_library(EigenExa_Math INTERFACE)
 add_library(EigenExa::Math ALIAS EigenExa_Math)
@@ -41,7 +45,7 @@ if(EIGENEXA_MATH_BACKEND STREQUAL "MKL")
 elseif(EIGENEXA_MATH_BACKEND STREQUAL "Generic")
 
     if(APPLE AND NOT DEFINED BLA_VENDOR)
-        set(BLA_VENDOR Apple)
+        set(BLA_VENDOR OpenBLAS)
     endif()
     find_package(BLAS REQUIRED)
     find_package(LAPACK REQUIRED)

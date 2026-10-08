@@ -133,8 +133,12 @@ Two integer types, and nothing else for sizes and indices:
 
 - Linux (target): Intel oneAPI (ICPX, Intel MPI, MKL), ILP64 variants
   (`mkl_intel_ilp64`, `mkl_scalapack_ilp64`, `mkl_blacs_intelmpi_ilp64`).
-- macOS (development, smoke tests): Accelerate + reference ScaLAPACK, LP64
-  (`int32` mode, see D5).
+- macOS (development, smoke tests): Homebrew GCC (g++ and gfortran), Open MPI,
+  OpenBLAS and ScaLAPACK, LP64 (`int32` mode, see D5). **Proposed** change
+  from Accelerate: Apple clang has no OpenMP; the reference's C++ part needs
+  LAPACKE, which Accelerate lacks; and Accelerate's legacy Fortran interface
+  returns REAL functions as double (f2c convention), which gfortran code does
+  not expect.
 
 Only the routines actually used are declared, in one header.
 
