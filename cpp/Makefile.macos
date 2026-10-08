@@ -2,7 +2,7 @@
 all: config build
 
 config:
-	CC=gcc-16 CXX=g++-16 FC=$(mpifort --showme:command) cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix openblas);$(brew --prefix scalapack)"
+	CC=gcc-16 CXX=g++-16 FC=$(shell mpifort --showme:command) cmake -S . -B build -DCMAKE_PREFIX_PATH="$(shell brew --prefix openblas);$(shell brew --prefix scalapack)" -DCMAKE_EXE_LINKER_FLAGS=-Wl,-ld_classic
 
 build:
 	cmake --build build -j

@@ -16,7 +16,12 @@
  * raw little-endian doubles in column-major order. Used by
  * tests/python/eigenexa_test_matrix.py for the bit-for-bit comparison with
  * the Python twin.
+ *
+ * With `--eigenvalues <n> <seed> <file>`, writes the n eigenvalues of the
+ * matrix (ascending, from LAPACK DSYEVD) to <file> as raw little-endian
+ * doubles. Used by the self-test of tests/python/eigenexa_check.py.
  */
+#include "Lapack.hpp"
 #include "TestMatrix.hpp"
 
 #include <cmath>
@@ -156,6 +161,39 @@ int dump(std::int64_t n, std::uint64_t seed, const char* path)
     return std::fclose(file) == 0 ? 0 : 1;
 }
 
+int writeEigenvalues(std::int64_t n, std::uint64_t seed, const char* path)
+{
+    std::vector<double> a(static_cast<std::size_t>(n * n));
+    for (std::int64_t j = 0; j < n; ++j) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            a[static_cast<std::size_t>(i + j * n)] = testMatrixElement(seed, i, j);
+        }
+    }
+    const EigenExa::LapackInt nn = n;
+    std::vector<double> w(static_cast<std::size_t>(n));
+    EigenExa::LapackInt lwork = -1, liwork = -1, info = 0, iworkQuery = 0;
+    double workQuery = 0.0;
+    dsyevd_("N", "L", &nn, a.data(), &nn, w.data(), &workQuery, &lwork, &iworkQuery, &liwork,
+            &info, 1, 1);
+    lwork = static_cast<EigenExa::LapackInt>(workQuery);
+    liwork = iworkQuery;
+    std::vector<double> work(static_cast<std::size_t>(lwork));
+    std::vector<EigenExa::LapackInt> iwork(static_cast<std::size_t>(liwork));
+    dsyevd_("N", "L", &nn, a.data(), &nn, w.data(), work.data(), &lwork, iwork.data(), &liwork,
+            &info, 1, 1);
+    if (info != 0) {
+        std::fprintf(stderr, "dsyevd failed with info = %lld\n", static_cast<long long>(info));
+        return 1;
+    }
+    std::FILE* file = std::fopen(path, "wb");
+    if (file == nullptr) {
+        std::fprintf(stderr, "cannot open %s\n", path);
+        return 1;
+    }
+    std::fwrite(w.data(), sizeof(double), w.size(), file);
+    return std::fclose(file) == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -163,8 +201,13 @@ int main(int argc, char** argv)
     if (argc == 5 && std::strcmp(argv[1], "--dump") == 0) {
         return dump(std::strtoll(argv[2], nullptr, 10), std::strtoull(argv[3], nullptr, 10), argv[4]);
     }
+    if (argc == 5 && std::strcmp(argv[1], "--eigenvalues") == 0) {
+        return writeEigenvalues(std::strtoll(argv[2], nullptr, 10),
+                                std::strtoull(argv[3], nullptr, 10), argv[4]);
+    }
     if (argc != 1) {
-        std::fprintf(stderr, "usage: %s [--dump <n> <seed> <file>]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--dump <n> <seed> <file> | --eigenvalues <n> <seed> <file>]\n",
+                     argv[0]);
         return 2;
     }
 

@@ -106,7 +106,7 @@ libraries, and LP64 and ILP64 MKL cannot be linked into one executable.
 | `EIGENEXA_REFERENCE_EXTRA_LIBRARIES` | empty                           | Extra libraries the reference needs on some platforms (see below) |
 | `EIGENEXA_SCALAPACK_LIBRARY`         | searched                        | ScaLAPACK library (Generic backend) |
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
-| `EIGENEXA_TEST_NPROCS`               | `1;4`                           | Process counts every MPI test runs with |
+| `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids 1x1, 1x2, 2x2) |
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
 | `Python3_EXECUTABLE`                 | first `python3` found           | Python used by these tests |
 | `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests, e.g. `--oversubscribe` |

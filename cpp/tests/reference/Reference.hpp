@@ -31,6 +31,15 @@ void eigenexa_reference_init(int commF, char order);
 void eigenexa_reference_get_matdims(int n, int* nx, int* ny, int mForward, int mBackward,
                                     char mode);
 
+/**
+ * @brief Process grid of the reference (eigen_get_procs, eigen_get_id).
+ * @param rows   Output: number of grid rows.
+ * @param cols   Output: number of grid columns.
+ * @param myRow  Output: this process's grid row, 0-based.
+ * @param myCol  Output: this process's grid column, 0-based.
+ */
+void eigenexa_reference_get_grid(int* rows, int* cols, int* myRow, int* myCol);
+
 /// @brief Releases the reference's resources (eigen_free).
 void eigenexa_reference_free();
 

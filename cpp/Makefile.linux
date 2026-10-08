@@ -9,7 +9,7 @@ test-lp64:
 	ctest --test-dir build-lp64 --output-on-failure
 
 config-ilp64:
-	CXX=icpx cmake -S cpp -B build-ilp64 -DMPI_CXX_COMPILER=mpiicpx -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF
+	CXX=icpx cmake -S . -B build-ilp64 -DMPI_CXX_COMPILER=mpiicpx -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF
 
 build-ilp64:
 	cmake --build build-ilp64 -j

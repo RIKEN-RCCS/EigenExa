@@ -368,14 +368,33 @@ ends with a test Kon can run.
   values, symmetry and range, local fill for several sizes and grids (all
   grid positions together give the full matrix, padding untouched), and
   bit-for-bit comparison with Python.
-- 0.4 Verification tools: residual, orthogonality, numpy comparison script.
+- 0.4 *(done, waiting for review)* Verification tools:
+  - `cpp/tests/support/Verification.hpp`: distributed residual
+    `||A Z - Z diag(w)||_F / ||A||_F` and orthogonality `||Z^T Z - I||_F / n`,
+    computed with ScaLAPACK PDGEMM/PDLANGE on block-size-1 descriptors (which
+    describe exactly the element-cyclic layout);
+  - `cpp/tests/support/TestGrid.hpp`: the reference's process grid (shape and
+    rank order) with a BLACS context, created as in the reference (the Fortran
+    communicator handle serves as BLACS system context). Temporary, until the
+    library's ProcessGrid (1.2);
+  - `cpp/tests/python/eigenexa_check.py`: eigenvalue error
+    `max |w_i - lambda_i| / max |lambda_i|` against `numpy.linalg.eigvalsh`;
+  - `cpp/src/Lapack.hpp`: `LapackInt` and the declarations of the BLAS /
+    LAPACK / ScaLAPACK / BLACS routines used so far (part of 1.1, needed
+    here). Character arguments get explicit hidden-length arguments.
+
+  Tests: the measures agree with a direct serial computation for arbitrary
+  A, Z, w, and are at rounding level (about 1e-15) for an exact LAPACK
+  eigendecomposition; both grid orders, padded local arrays, 1, 2 and 4
+  processes (grids 1x1, 1x2, 2x2). TestGrid equals the reference's grid. The
+  numpy comparison agrees with LAPACK DSYEVD to 0 - 6e-15 for n <= 500.
 - 0.5 Run the Fortran reference through the harness; record baseline accuracy
   and per-stage timings on macOS and on the cluster.
 
 **Phase 1: foundations**
 
-- 1.1 `Index`, `LapackInt`, checked narrowing, `Log`; declarations of the
-  used BLAS/LAPACK/ScaLAPACK/BLACS routines.
+- 1.1 `Index`, checked narrowing `Index -> LapackInt`, `Log`. (`LapackInt`
+  and the first declarations came with 0.4.)
 - 1.2 Process grid: communicator duplication, 2D grid (both orders, D12),
   row/column communicators, BLACS context. Test: same grid as the Fortran.
 - 1.3 `LocalLayout`: the `'O'` padding (`CSTAB_get_optdim`) and the cyclic

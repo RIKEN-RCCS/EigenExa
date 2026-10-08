@@ -11,6 +11,7 @@
 module eigenexa_reference_shim
     use, intrinsic :: iso_c_binding, only : c_int, c_char
     use eigen_libs_mod, only : eigen_init, eigen_free, eigen_get_matdims
+    use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id
     implicit none
     private
 
@@ -45,6 +46,22 @@ contains
         nx = int(nx_, c_int)
         ny = int(ny_, c_int)
     end subroutine reference_get_matdims
+
+    !> Process grid of the reference (eigen_get_procs, eigen_get_id),
+    !> with 0-based coordinates.
+    !> @param rows   Number of grid rows (x_nnod).
+    !> @param cols   Number of grid columns (y_nnod).
+    !> @param my_row This process's grid row (x_inod - 1).
+    !> @param my_col This process's grid column (y_inod - 1).
+    subroutine reference_get_grid(rows, cols, my_row, my_col) &
+            bind(C, name="eigenexa_reference_get_grid")
+        integer(c_int), intent(out) :: rows, cols, my_row, my_col
+        integer(c_int) :: procs, id
+        call eigen_get_procs(procs, rows, cols)
+        call eigen_get_id(id, my_row, my_col)
+        my_row = my_row - 1
+        my_col = my_col - 1
+    end subroutine reference_get_grid
 
     !> Calls eigen_free().
     subroutine reference_free() bind(C, name="eigenexa_reference_free")

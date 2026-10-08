@@ -44,7 +44,7 @@ option(EIGENEXA_WITH_REFERENCE
 set(EIGENEXA_REFERENCE_PREFIX "${PROJECT_SOURCE_DIR}/.." CACHE PATH
     "Install prefix of the Fortran reference (contains lib/libEigenExa.a and include/*.mod)")
 
-set(EIGENEXA_TEST_NPROCS "1;4" CACHE STRING
+set(EIGENEXA_TEST_NPROCS "1;2;4" CACHE STRING
     "Numbers of MPI processes each MPI test is run with")
 
 option(EIGENEXA_PYTHON_TESTS

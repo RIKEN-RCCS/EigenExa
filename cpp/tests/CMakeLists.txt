@@ -25,13 +25,27 @@ add_executable(test_mpi_smoke test_mpi_smoke.cpp)
 target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
 eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
-# --- Test support: deterministic test matrices (support/TestMatrix.hpp).
-add_library(eigenexa_test_support STATIC support/TestMatrix.cpp)
-target_include_directories(eigenexa_test_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
+# --- Test support: deterministic test matrices (support/TestMatrix.hpp), a
+# process grid with BLACS context (support/TestGrid.hpp), and accuracy
+# measures (support/Verification.hpp). Tests may use library-internal headers
+# from ../src (e.g. Lapack.hpp).
+add_library(eigenexa_test_support STATIC
+    support/TestMatrix.cpp
+    support/TestGrid.cpp
+    support/Verification.cpp)
+target_include_directories(eigenexa_test_support PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/support"
+    "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(eigenexa_test_support PUBLIC EigenExa::PentaSolver)
 
 add_executable(test_matrix_generator test_matrix_generator.cpp)
 target_link_libraries(test_matrix_generator PRIVATE eigenexa_test_support)
 add_test(NAME matrix_generator COMMAND test_matrix_generator)
+
+# --- Accuracy measures: residual and orthogonality (support/Verification.hpp).
+add_executable(test_verification test_verification.cpp)
+target_link_libraries(test_verification PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(verification test_verification)
 
 # --- Tests that compare with Python/numpy. Required by default, so that the
 # same set of tests runs everywhere; a missing numpy is a configure error.
@@ -53,6 +67,11 @@ if(EIGENEXA_PYTHON_TESTS)
     add_test(NAME matrix_generator_python
              COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/python/eigenexa_test_matrix.py"
                      compare --exe $<TARGET_FILE:test_matrix_generator>)
+
+    # Eigenvalue comparison with numpy, checked against LAPACK DSYEVD.
+    add_test(NAME eigenvalue_check_python
+             COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/python/eigenexa_check.py"
+                     selftest --exe $<TARGET_FILE:test_matrix_generator>)
 endif()
 
 # --- Fortran reference: C-callable wrappers and a smoke test.
@@ -71,4 +90,9 @@ if(EIGENEXA_WITH_REFERENCE)
     add_executable(test_reference_smoke test_reference_smoke.cpp)
     target_link_libraries(test_reference_smoke PRIVATE eigenexa_reference_shim MPI::MPI_CXX)
     eigenexa_add_mpi_test(reference_smoke test_reference_smoke)
+
+    # TestGrid reproduces the reference's process grid.
+    add_executable(test_reference_grid test_reference_grid.cpp)
+    target_link_libraries(test_reference_grid PRIVATE eigenexa_reference_shim eigenexa_test_support)
+    eigenexa_add_mpi_test(reference_grid test_reference_grid)
 endif()
