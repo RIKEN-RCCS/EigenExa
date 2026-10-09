@@ -104,24 +104,34 @@ until all stages are ported, `PentaSolver::solve` works only in LP64 builds
 
 ## 3. Benchmarks
 
-`benchmarks/benchmark_reference` runs the Fortran reference `eigen_sx` on a
-test matrix and reports time, peak memory and (with `--check`) residual and
-orthogonality. The last output line is a machine-readable summary
-(`RESULT impl=reference n=... time=... peak_rss_mib=... residual=...`).
+`benchmarks/benchmark_solver` runs `PentaSolver` (`--impl penta`, default) or
+the Fortran reference `eigen_sx` (`--impl reference`) on a test matrix and
+reports time, peak memory and (with `--check`) residual and orthogonality.
+For `PentaSolver` it also reports the time of each stage. The last output
+line is a machine-readable summary (`RESULT impl=penta n=... time=...
+scaling=... reduction=... dc=... backtransform=... peak_rss_mib=...
+residual=...`; the stage times are -1 for the reference).
 
 ```sh
-mpiexec -n 4 cpp/build/benchmarks/benchmark_reference --n 4000 --check
-mpiexec -n 4 cpp/build/benchmarks/benchmark_reference --n 20000 --repeat 3
-mpiexec -n 4 cpp/build/benchmarks/benchmark_reference --n 2000 --eigenvalues w.bin
+mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check
+mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --impl reference --n 4000 --check
+mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 20000 --repeat 3
+mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 2000 --eigenvalues w.bin
 python3 cpp/tests/python/eigenexa_check.py eigenvalues --file w.bin --n 2000 --seed 1
 ```
 
-Options: `--n` (default 1000), `--seed` (1), `--order C|R`, `--mf` / `--mb`
-(block sizes, 48 / 128), `--repeat`, `--check`, `--eigenvalues FILE`,
-`--tol-residual`, `--tol-orthogonality`. `--check` costs about twice the
-solve; leave it off for large runs.
+Options: `--impl penta|reference`, `--n` (default 1000), `--seed` (1),
+`--order C|R`, `--mf` / `--mb` (block sizes, 48 / 128), `--repeat`, `--check`,
+`--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`. `--check`
+costs about twice the solve; leave it off for large runs. Compare the two
+solvers on the same machine, in the same session, with the same processes
+and threads.
 
-Per-stage times: build a second reference with timers and select it:
+In your own program, `PentaSolver::Options::logTimings = true` prints the
+stage times of every `solve()` (one `INFO` line from rank 0), and
+`PentaSolver::lastTimings()` returns them.
+
+Per-stage times of the reference: build a second reference with timers and select it:
 
 ```sh
 ./configure --enable-timer=1 --prefix=$HOME/eigenexa-ref-timer [other options]

@@ -343,7 +343,9 @@ public:
 - All levels go to `stderr`, which some cluster setups collect more reliably
   than `stdout`.
 - The Fortran's `TIMER_PRINT` stage timings become `Log::info` calls,
-  enabled by an option.
+  enabled by an option. Implemented in step 1.6: `PentaSolver::Options::
+  logTimings`; the numbers themselves are available as
+  `PentaSolver::lastTimings()`.
 
 ### D14. The Fortran stages inside the library during the port. **Agreed** (step 1.5)
 
@@ -505,7 +507,7 @@ ends with a test Kon can run.
   values, symmetry and range, local fill for several sizes and grids (all
   grid positions together give the full matrix, padding untouched), and
   bit-for-bit comparison with Python.
-- 0.4 *(done, waiting for review)* Verification tools:
+- 0.4 *(done)* Verification tools:
   - `cpp/tests/support/Verification.hpp`: distributed residual
     `||A Z - Z diag(w)||_F / ||A||_F` and orthogonality `||Z^T Z - I||_F / n`,
     computed with ScaLAPACK PDGEMM/PDLANGE on block-size-1 descriptors (which
@@ -527,13 +529,14 @@ ends with a test Kon can run.
   numpy comparison agrees with LAPACK DSYEVD to 0 - 6e-15 for n <= 500.
 - 0.5 *(done: Claude's sandbox, macOS, Linux workstation)*
   Run the Fortran reference through the harness with
-  `cpp/benchmarks/benchmark_reference` (time, peak memory, residual,
+  `cpp/benchmarks/benchmark_reference` (since 1.6: `benchmark_solver
+  --impl reference`; time, peak memory, residual,
   orthogonality, eigenvalues for the numpy check); small runs are tests
   (`reference_accuracy.*`). Results: section 6.
 
 **Phase 1: foundations**
 
-- 1.1 *(done, waiting for review)* `Index` (`include/EigenExa/Types.hpp`),
+- 1.1 *(done)* `Index` (`include/EigenExa/Types.hpp`),
   checked narrowing `Lapack::toInt` (`src/Lapack.hpp`), `Log`
   (`include/EigenExa/Log.hpp`, `src/Log.cpp`) as in D13. (`Lapack::Int` and the
   first declarations came with 0.4.) Test code switched from `std::int64_t`
@@ -542,7 +545,7 @@ ends with a test Kon can run.
   limits. Runs expected to abort (`log_fail.*`, `log_overflow`): the FAIL
   line of `Log::fail`, and of `Lapack::toInt(2^40)` in LP64 builds (exact
   conversion in ILP64 builds).
-- 1.2 *(done, waiting for review)* `ProcessGrid` (`src/ProcessGrid.hpp`):
+- 1.2 *(done)* `ProcessGrid` (`src/ProcessGrid.hpp`):
   duplicate of the caller's communicator (with `I_MPI_CBWR=2` under Intel
   MPI), grid shape and position for both orders (`GridOrder` in
   `include/EigenExa/Types.hpp`), column and row communicators, BLACS grid on
@@ -561,7 +564,7 @@ ends with a test Kon can run.
   `q0_`, `diag_0/1`, `z_/w_COMM_WORLD`; -> with that communication primitive);
   the measurement of collective-communication overheads and the
   reproducibility check (-> if the ported code turns out to use them).
-- 1.3 *(done, waiting for review)* `LocalLayout`
+- 1.3 *(done)* `LocalLayout`
   (`include/EigenExa/LocalLayout.hpp`, public): local row/column counts,
   leading dimension `ld()` (= `nx`), column capacity `colCapacity()` (= `ny`),
   `localSize()`, and the local <-> global index mapping. It reproduces
@@ -578,7 +581,7 @@ ends with a test Kon can run.
   `eigen_get_matdims0` for n = 1 .. 3000 and larger n, block sizes 32 .. 256,
   on grids 1x1, 1x2, 2x2; index mapping consistent for grids up to 4x4; a
   layout far beyond 2^31 elements.
-- 1.4 *(done, waiting for review)* MPI wrappers with 64-bit counts
+- 1.4 *(done)* MPI wrappers with 64-bit counts
   (`src/MPI.hpp`, class `EigenExa::MPI`): `barrier`, `bcast`,
   `allreduce`, `allreduceInPlace`, `send`, `recv`, `isend`, `irecv` (with a
   `Requests` object and `waitAll`) and `allgather`, for `double`, `float`,
@@ -615,7 +618,7 @@ ends with a test Kon can run.
   MPI declare the deprecated MPI C++ bindings as a global namespace `MPI`,
   and `MPI::bcast` after `using namespace EigenExa;` is ambiguous (checked
   with MPICH 4.2).
-- 1.5 *(done, waiting for review)* `PentaSolver` shell
+- 1.5 *(done)* `PentaSolver` shell
   (`include/EigenExa/PentaSolver.hpp`, `src/PentaSolver.cpp`): constructor,
   destructor, `layout()`, and `solve()` driving the Fortran stages through
   `FortranStages` (D14). Tests (`test_penta_solver`): bit-for-bit the
@@ -637,6 +640,27 @@ ends with a test Kon can run.
   may drop `mkl_core` before MKL's BLACS library, which needs it (seen with
   the ILP64 build of `test_penta_solver`, which calls no MKL routine but
   BLACS).
+
+- 1.6 *(done, waiting for review)* Measuring the port.
+  - `PentaSolver` measures its stages (`MPI_Wtime`, no extra
+    synchronisation): scaling (with the unscaling of the eigenvalues),
+    reduction, divide-and-conquer (with its input preparation),
+    back-transformation, total. `lastTimings()` returns them for the calling
+    process; with `Options::logTimings` each `solve()` prints them via
+    `Log::info` (rank 0), as D13 planned for the reference's `TIMER_PRINT`.
+  - `cpp/benchmarks/benchmark_solver` replaces `benchmark_reference`:
+    `--impl penta` (default) or `--impl reference`, same test matrices and
+    options. The `RESULT` line gains `scaling`, `reduction`, `dc`,
+    `backtransform` (PentaSolver: maximum over the processes in the
+    fastest repeat; reference: -1). Small runs are tests for both solvers
+    (`reference_accuracy.*`, `penta_accuracy.*`: residual, orthogonality,
+    eigenvalues against numpy).
+  - Tests: stage times non-negative and at most the total; the INFO line of
+    `logTimings` on rank 0 only.
+  - To do on Kon's Linux workstation (reference configuration p = 4,
+    `OMP_NUM_THREADS=2`, n = 10000, same session): `--impl reference` and
+    `--impl penta`, so that phase 2 starts from a measured baseline of the
+    port. Results go to section 6.
 
 **Phase 2: scaling** (warm-up; one step)
 
@@ -661,7 +685,8 @@ reading the Fortran in detail.
 
 ## 6. Baseline of the reference
 
-Measured with `cpp/benchmarks/benchmark_reference` (see `cpp/README.md`,
+Measured with `cpp/benchmarks/benchmark_reference` (now `benchmark_solver
+--impl reference`; see `cpp/README.md`,
 "Benchmarks"). Per-stage times come from a reference built with
 `./configure --enable-timer=1` (lines `TRD-BLK`, `D&C`, `TRDBAK`), installed
 to a separate prefix and selected with `-DEIGENEXA_REFERENCE_PREFIX`.

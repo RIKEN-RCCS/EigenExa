@@ -16,6 +16,7 @@
 #include <omp.h>
 
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -78,8 +79,21 @@ void PentaSolver::checkThreads() const
     }
 }
 
+void PentaSolver::logStageTimes(Index n) const
+{
+    char line[256];
+    std::snprintf(line, sizeof(line),
+                  "solve n = %lld: scaling %.3f s, reduction %.3f s, divide-and-conquer %.3f s, "
+                  "back-transformation %.3f s, total %.3f s",
+                  static_cast<long long>(n), m_timings.scaling, m_timings.reduction, m_timings.divideAndConquer,
+                  m_timings.backTransformation, m_timings.total);
+    Log::info(line, m_grid->comm());
+}
+
 void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Index ldz)
 {
+    const double start = MPI_Wtime();
+    m_timings = Timings{};
     const MPI_Comm comm = m_grid->comm();
     if (n < 0)
     {
@@ -102,6 +116,7 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     // The former body of eigen_sx (src/eigen_sx.F), mode 'A'.
 
     // Scaling: A := scale A.
+    double t0 = MPI_Wtime();
     const double scale = FortranStages::scaling(n, a, lda);
     if (std::isnan(scale))
     {
@@ -112,10 +127,14 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
 
     // Reduction to pentadiagonal form: diagonal d, subdiagonals in e (two
     // parts of length lde, a multiple of 4 as in the reference: nme).
+    double t1 = MPI_Wtime();
+    m_timings.scaling = t1 - t0;
     const Index lde = ((n - 1) / 4 + 1) * 4;
     std::vector<double> d(static_cast<std::size_t>(n));
     std::vector<double> e(static_cast<std::size_t>(2 * lde));
     FortranStages::reduction(n, a, lda, d.data(), e.data(), lde, m_options.reductionBlockSize);
+    t0 = MPI_Wtime();
+    m_timings.reduction = t0 - t1;
 
     // Subdiagonals as the divide-and-conquer expects them (e2 in eigen_sx):
     // first part e[1 .. n-1], second part e[lde+2 .. lde+n-1], zero-padded.
@@ -145,9 +164,14 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
                   2);
     }
 
+    t1 = MPI_Wtime();
+    m_timings.divideAndConquer = t1 - t0;
+
     // Back-transformation: Z := Q Z.
     FortranStages::backTransformation(n, a, lda, z, ldz, e.data() + lde, m_options.backTransformBlockSize,
                                       kHalfBandwidth);
+    t0 = MPI_Wtime();
+    m_timings.backTransformation = t0 - t1;
 
     // Undo the scaling of the eigenvalues (as DSCAL in the reference: one
     // multiplication by the reciprocal).
@@ -159,7 +183,14 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
             w[i] = inverse * w[i];
         }
     }
+    m_timings.scaling += MPI_Wtime() - t0;
+    m_timings.total = MPI_Wtime() - start;
+    if (m_options.logTimings)
+    {
+        logStageTimes(n);
+    }
 #else
+    (void)start;
     (void)a;
     (void)w;
     (void)z;

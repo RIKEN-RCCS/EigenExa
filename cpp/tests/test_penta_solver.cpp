@@ -9,8 +9,12 @@
  *  - PentaSolver::solve gives bit-for-bit the eigenvalues and eigenvectors
  *    of the reference's eigen_sx on the same input;
  *  - the residual and the orthogonality error are below 1e-12;
- *  - layout(n) equals a LocalLayout built from the solver's process grid.
+ *  - layout(n) equals a LocalLayout built from the solver's process grid;
+ *  - the stage times (lastTimings()) are non-negative and add up to at most
+ *    the total.
  * Without the Fortran stages (ILP64 builds): only the layout check.
+ *
+ * --log-timings: one solve with Options::logTimings (CTest checks the INFO line).
  *
  * Other modes end the job through Log::fail; CTest checks the message:
  *   --solve-unavailable  solve() in a build without the Fortran stages;
@@ -104,6 +108,12 @@ Solution solveWithPentaSolver(Index n, std::uint64_t seed, const PentaSolver::Op
     Solution s{std::vector<double>(static_cast<std::size_t>(n)),
                std::vector<double>(static_cast<std::size_t>(ld * layout.colCapacity()))};
     solver.solve(n, a.data(), ld, s.w.data(), s.z.data(), ld);
+
+    // Stage times: non-negative, and together not more than the total.
+    const PentaSolver::Timings& t = solver.lastTimings();
+    check(t.scaling >= 0.0 && t.reduction >= 0.0 && t.divideAndConquer >= 0.0 && t.backTransformation >= 0.0 &&
+              t.scaling + t.reduction + t.divideAndConquer + t.backTransformation <= t.total,
+          "stage times, n = " + std::to_string(n));
 
     const ProcessGrid grid(MPI_COMM_WORLD, options.gridOrder);
     a = testMatrix(n, seed, layout, ld);
@@ -261,7 +271,24 @@ int main(int argc, char** argv)
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-    if (argc > 1)
+    if (argc > 1 && std::strcmp(argv[1], "--log-timings") == 0)
+    {
+        // One solve with Options::logTimings; CTest checks the INFO line.
+        {
+            PentaSolver::Options options;
+            options.logTimings = true;
+            PentaSolver solver(MPI_COMM_WORLD, options);
+            const Index n = 100;
+            const LocalLayout layout = solver.layout(n);
+            std::vector<double> a = testMatrix(n, 1, layout, layout.ld());
+            std::vector<double> w(static_cast<std::size_t>(n));
+            std::vector<double> z(a.size());
+            solver.solve(n, a.data(), layout.ld(), w.data(), z.data(), layout.ld());
+        }
+        MPI_Finalize();
+        return 0;
+    }
+    else if (argc > 1)
     {
         runFailureMode(argv[1]);
         MPI_Finalize();

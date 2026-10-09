@@ -168,6 +168,14 @@ eigenexa_add_failure_test(penta_solver_small_lda 1 1 --small-lda
 eigenexa_add_failure_test(penta_solver_threads 2 2 --threads
     "PentaSolver: all processes must run the same number of OpenMP threads \\(between 1 and 2 found\\)")
 if(EIGENEXA_WITH_REFERENCE)
+    # Options::logTimings: the INFO line with the stage times (rank 0 only).
+    add_test(NAME penta_solver_log_timings
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} --log-timings)
+    set_tests_properties(penta_solver_log_timings PROPERTIES
+        PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
+        PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, divide-and-conquer [0-9.]+ s, back-transformation [0-9.]+ s, total [0-9.]+ s"
+        FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
     eigenexa_add_failure_test(penta_solver_nan 2 2 --nan
         "PentaSolver::solve: the matrix contains NaN or infinite elements")
 else()

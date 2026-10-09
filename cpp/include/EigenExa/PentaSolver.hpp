@@ -49,6 +49,23 @@ public:
         Index reductionBlockSize = 48;                 ///< Block size of the reduction (m_forward).
         Index backTransformBlockSize = 128;            ///< Block size of the back-transformation (m_backward).
         GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (D12).
+        bool logTimings = false;  ///< After each solve(), Log::info the stage times (lastTimings()).
+    };
+
+    /**
+     * @brief Wall-clock times of the stages of one solve() on the calling
+     *        process, in seconds (MPI_Wtime, no extra synchronisation).
+     *
+     * The stages are collective, so the times of different processes are
+     * similar but not equal; benchmarks take the maximum over the processes.
+     */
+    struct Timings
+    {
+        double scaling = 0.0;             ///< Scaling of A and unscaling of the eigenvalues.
+        double reduction = 0.0;           ///< Reduction to pentadiagonal form.
+        double divideAndConquer = 0.0;    ///< Divide-and-conquer (with its input preparation).
+        double backTransformation = 0.0;  ///< Back-transformation of the eigenvectors.
+        double total = 0.0;               ///< The whole solve(), including the argument checks.
     };
 
 private:
@@ -57,6 +74,10 @@ private:
 
     Options m_options;
     std::unique_ptr<ProcessGrid> m_grid;
+    Timings m_timings;
+
+    /// Log::info of m_timings for a solve of size @p n (rank 0 only).
+    void logStageTimes(Index n) const;
 
     /// Log::fail unless all processes run the same number of OpenMP threads. Collective.
     void checkThreads() const;
@@ -86,6 +107,9 @@ public:
 
     /// The options given at construction.
     const Options& options() const { return m_options; }
+
+    /// Stage times of the last solve() on this process (all zero before the first).
+    const Timings& lastTimings() const { return m_timings; }
 
     /**
      * @brief Local storage this process provides for an n x n matrix, and the
