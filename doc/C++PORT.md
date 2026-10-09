@@ -390,6 +390,15 @@ disappear with the bridge.
 2. Only one `PentaSolver` at a time per process (one Fortran state).
 3. Local arrays up to 2^31 - 1 elements (the reference's 32-bit sizes;
    `FortranStages` only checks the sizes and leading dimensions it passes).
+4. Leading dimensions `lda`, `ldz` must be multiples of 8 (64 bytes).
+   Compiled with Intel compilers, the reference's inner loops carry
+   `!DIR$ VECTOR ALIGNED` (e.g. `eigen_prd_t2.F`), i.e. promise aligned
+   columns; with an odd leading dimension the reduction crashes (found on
+   Kon's Linux workstation with `lda = ld() + 5`; gfortran ignores the
+   directive). `layout(n).ld()` is always a multiple of 32 (an odd multiple
+   of the 256-byte cache line, `CachePadding`), so only callers that pad
+   further are affected. Whether the C++ port keeps such a requirement
+   is decided when the reduction is ported (phase 4).
 
 Behaviour compared with `eigen_sx` (mode `'A'`):
 
@@ -614,7 +623,9 @@ ends with a test Kon can run.
   both grid orders, block sizes 48/128 and 32/64, and leading dimensions
   larger than `ld()`, on 1, 2 and 4 processes (in the sandbox also with 2
   and 4 OpenMP threads); residual and orthogonality below 1e-12;
-  `layout()`. Runs expected to fail with a `Log::fail` message: `lda` too
+  `layout()`. (The larger leading dimension is `ld() + 32`; `ld() + 5`
+  crashed the reference's Intel-compiled reduction, see D14, limitation 4.)
+  Runs expected to fail with a `Log::fail` message: `lda` too
   small, different numbers of OpenMP threads, a NaN in the matrix, and
   (ILP64) `solve()` without Fortran stages.
 

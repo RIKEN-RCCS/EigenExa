@@ -19,9 +19,11 @@
  * During the port, solve() calls the stages of the Fortran reference that are
  * not ported yet (doc/C++PORT.md, D14), with their limitations: only one
  * PentaSolver at a time, a communicator with all processes of MPI_COMM_WORLD
- * in the same order, local arrays below 2^31 elements, and no solve() in
- * builds without the reference (ILP64). These are not checked: the
- * intermediate library is for testing only.
+ * in the same order, local arrays below 2^31 elements, leading dimensions
+ * that are multiples of 8 (the reference's code compiled with Intel
+ * compilers assumes aligned columns; layout(n).ld() always is one), and no
+ * solve() in builds without the reference (ILP64). These are not checked:
+ * the intermediate library is for testing only.
  */
 #pragma once
 

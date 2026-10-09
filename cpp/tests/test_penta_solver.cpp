@@ -143,7 +143,9 @@ void compareWithReference()
         {GridOrder::ColumnMajor, 48, 128, 0},
         {GridOrder::RowMajor, 48, 128, 0},
         {GridOrder::ColumnMajor, 32, 64, 0},
-        {GridOrder::ColumnMajor, 48, 128, 5},
+        // Extra padding by a multiple of 8: the reference's Intel-compiled
+        // code assumes 64-byte aligned columns (doc/C++PORT.md, D14).
+        {GridOrder::ColumnMajor, 48, 128, 32},
     };
     int compared = 0;
     for (const Case& c : cases)
@@ -160,12 +162,23 @@ void compareWithReference()
                                       std::to_string(c.backTransformBlockSize) + ", ld + " +
                                       std::to_string(c.extraLd) + ", n = " + std::to_string(n);
 
+            // Progress, so that the output of a crashed run shows the case.
+            if (rank == 0)
+            {
+                std::printf("%s: PentaSolver\n", where.c_str());
+                std::fflush(stdout);
+            }
             double residual = 0.0, orthogonality = 0.0;
             const Solution port = solveWithPentaSolver(n, seed, options, c.extraLd, residual, orthogonality);
 
             const ProcessGrid grid(MPI_COMM_WORLD, c.order);
             const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(),
                                      c.backTransformBlockSize);
+            if (rank == 0)
+            {
+                std::printf("%s: eigen_sx\n", where.c_str());
+                std::fflush(stdout);
+            }
             const Solution reference = solveWithReference(n, seed, options, c.extraLd, layout);
 
             // Bit-for-bit comparison; the largest difference is reported if any.
