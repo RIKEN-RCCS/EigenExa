@@ -32,6 +32,21 @@ void eigenexa_reference_get_matdims(int n, int* nx, int* ny, int mForward, int m
                                     char mode);
 
 /**
+ * @brief Local array dimensions eigen_sx requires (eigen_get_matdims0, mode 'O').
+ *
+ * Unlike eigenexa_reference_get_matdims(), without the maximum with the FS
+ * solver's requirement. nx = ny = -1 if the reference refuses n because of
+ * its 32-bit size limit.
+ */
+void eigenexa_reference_get_matdims0(int n, int* nx, int* ny, int mForward, int mBackward);
+
+/**
+ * @brief The reference's padding search for leading dimensions
+ *        (C++ implementation of CSTAB_get_optdim, src/CSTAB/CSTAB_C.cpp).
+ */
+void CSTAB_get_optdim_c(int nMin, int nUnroll, int deltaL1, int deltaL2, int* nOpt);
+
+/**
  * @brief Process grid of the reference (eigen_get_procs, eigen_get_id).
  * @param rows   Output: number of grid rows.
  * @param cols   Output: number of grid columns.

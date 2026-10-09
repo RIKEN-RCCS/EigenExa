@@ -11,7 +11,7 @@
 module eigenexa_reference_shim
     use, intrinsic :: iso_c_binding, only : c_int, c_char, c_double
     use eigen_libs_mod, only : eigen_init, eigen_free, eigen_get_matdims, eigen_sx
-    use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id
+    use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id, eigen_get_matdims0
     implicit none
     private
 
@@ -46,6 +46,20 @@ contains
         nx = int(nx_, c_int)
         ny = int(ny_, c_int)
     end subroutine reference_get_matdims
+
+    !> Calls eigen_get_matdims0(n, nx, ny, m_forward, m_backward, 'O'): the
+    !> local array dimensions that eigen_sx itself requires (without the
+    !> maximum with the FS solver's requirement that eigen_get_matdims adds).
+    !> nx = ny = -1 if the reference refuses n (32-bit size limit).
+    subroutine reference_get_matdims0(n, nx, ny, m_forward, m_backward) &
+            bind(C, name="eigenexa_reference_get_matdims0")
+        integer(c_int), value, intent(in) :: n, m_forward, m_backward
+        integer(c_int), intent(out) :: nx, ny
+        integer :: nx_, ny_
+        call eigen_get_matdims0(int(n), nx_, ny_, int(m_forward), int(m_backward), 'O')
+        nx = int(nx_, c_int)
+        ny = int(ny_, c_int)
+    end subroutine reference_get_matdims0
 
     !> Process grid of the reference (eigen_get_procs, eigen_get_id),
     !> with 0-based coordinates.

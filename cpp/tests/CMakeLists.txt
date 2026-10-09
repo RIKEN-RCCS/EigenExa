@@ -25,6 +25,12 @@ add_executable(test_mpi_smoke test_mpi_smoke.cpp)
 target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
 eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
+# --- LocalLayout (include/EigenExa/LocalLayout.hpp) and the cache padding.
+add_executable(test_local_layout test_local_layout.cpp)
+target_include_directories(test_local_layout PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(test_local_layout PRIVATE EigenExa::PentaSolver)
+add_test(NAME local_layout COMMAND test_local_layout)
+
 # --- ProcessGrid (src/ProcessGrid.hpp), also on sub-communicators.
 add_executable(test_process_grid test_process_grid.cpp)
 target_link_libraries(test_process_grid PRIVATE eigenexa_test_support)
@@ -110,6 +116,11 @@ if(EIGENEXA_WITH_REFERENCE)
     add_executable(test_reference_smoke test_reference_smoke.cpp)
     target_link_libraries(test_reference_smoke PRIVATE eigenexa_reference_shim MPI::MPI_CXX)
     eigenexa_add_mpi_test(reference_smoke test_reference_smoke)
+
+    # LocalLayout and the cache padding equal the reference's.
+    add_executable(test_reference_layout test_reference_layout.cpp)
+    target_link_libraries(test_reference_layout PRIVATE eigenexa_reference_shim eigenexa_test_support)
+    eigenexa_add_mpi_test(reference_layout test_reference_layout)
 
     # ProcessGrid reproduces the reference's process grid.
     add_executable(test_reference_grid test_reference_grid.cpp)

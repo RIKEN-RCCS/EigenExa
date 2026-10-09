@@ -442,8 +442,23 @@ ends with a test Kon can run.
   `q0_`, `diag_0/1`, `z_/w_COMM_WORLD`; -> with that communication primitive);
   the measurement of collective-communication overheads and the
   reproducibility check (-> if the ported code turns out to use them).
-- 1.3 `LocalLayout`: the `'O'` padding (`CSTAB_get_optdim`) and the cyclic
-  mapping. Test: identical `nx`, `ny` to Fortran for a sweep of `n` and `p`.
+- 1.3 *(done, waiting for review)* `LocalLayout`
+  (`include/EigenExa/LocalLayout.hpp`, public): local row/column counts,
+  leading dimension `ld()` (= `nx`), column capacity `colCapacity()` (= `ny`),
+  `localSize()`, and the local <-> global index mapping. It reproduces
+  `eigen_get_matdims0` in mode `'O'`, the layout `eigen_sx` itself requires;
+  the public `eigen_get_matdims` adds the maximum with the FS solver's
+  requirement (`eigen_s`, not ported), which made no difference for any of
+  the 3011 sizes tested. No 32-bit limit (the reference refuses e.g.
+  n >= 46341 on one process). The padding search `CSTAB_get_optdim` is
+  `cachePaddedLeadingDimension` (`src/CachePadding.hpp`), with the
+  reference's cache parameters (256-byte lines, 64 KiB 4-way L1, 8 MiB 16-way
+  L2: apparently tuned for Fujitsu processors; candidate for tuning on x86
+  later). Tests: padding identical to the reference for 1 .. 50000 (and for
+  unroll factors 1 .. 16); `ld`, `colCapacity` identical to
+  `eigen_get_matdims0` for n = 1 .. 3000 and larger n, block sizes 32 .. 256,
+  on grids 1x1, 1x2, 2x2; index mapping consistent for grids up to 4x4; a
+  layout far beyond 2^31 elements.
 - 1.4 MPI wrappers with 64-bit counts. Tests for each.
 - 1.5 `PentaSolver` shell: constructor, destructor, `layout()`, and `solve()`
   calling the Fortran stages. Test: identical results to `eigen_sx`.

@@ -79,6 +79,8 @@ configure_file(include/EigenExa/Config.hpp.in
                "${PROJECT_BINARY_DIR}/include/EigenExa/Config.hpp" @ONLY)
 
 add_library(EigenExaPenta
+    src/CachePadding.cpp
+    src/LocalLayout.cpp
     src/Log.cpp
     src/ProcessGrid.cpp
     src/Version.cpp)
