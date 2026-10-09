@@ -46,6 +46,12 @@ With 64-bit sizes, 256 processes are enough, as long as each rank has
 about 62 GB (= 57.7 GiB) of memory, plus the much smaller workspaces of the
 other stages.
 
+Measured (section 6): the peak *resident* memory of the reference is lower,
+about 4.3 local blocks in total at n = 20000 (A, Z and about 2.3 blocks of
+the D&C workspace actually touched), i.e. about 44 GB (41 GiB) per rank for
+the target. The allocated (virtual) size is still about 6 blocks; on Linux,
+pages that are never touched do not take physical memory.
+
 The cluster nodes have 256 GiB (two NUMA domains of 128 GiB), run as 4 ranks
 per node with 64 GiB each, 2 ranks per NUMA domain. So the target fits on
 paper, but with only a few GiB to spare per rank. Peak memory per rank is
@@ -150,12 +156,13 @@ Only the routines actually used are declared, in one header.
 - Metrics: eigenvalue differences (relative to `||A||`), residual
   `||A Z - Z diag(w)||_F / ||A||_F`, orthogonality `||Z^T Z - I||_F / n`.
   Eigenvectors are not compared element-wise (signs, degenerate subspaces).
-- **Proposed** (from the baseline, section 6): the eigenvalue error against
+- **Agreed** (from the baseline, section 6): the eigenvalue error against
   numpy, `max |w_i - lambda_i| / max |lambda_i|`, is not below 1e-14 even for
   the reference itself (1.8e-14 at n = 2000): two correct solvers differ by
   a few tens of `eps`, growing with n. Tolerance for it: `n * eps`
   (2.2e-13 at n = 1000). Residual and orthogonality: 1e-12 for now (the
-  reference reaches about 3e-15 and 1e-16), to be revisited with large n.
+  reference reaches about 4e-15 and 1e-16 up to n = 5000), to be revisited
+  with large n.
 
 ### D9. Public interface. **Agreed**
 
@@ -394,7 +401,7 @@ ends with a test Kon can run.
   eigendecomposition; both grid orders, padded local arrays, 1, 2 and 4
   processes (grids 1x1, 1x2, 2x2). TestGrid equals the reference's grid. The
   numpy comparison agrees with LAPACK DSYEVD to 0 - 6e-15 for n <= 500.
-- 0.5 *(done in Claude's sandbox; macOS and cluster numbers to be added)*
+- 0.5 *(done: Claude's sandbox, macOS, Linux workstation)*
   Run the Fortran reference through the harness with
   `cpp/benchmarks/benchmark_reference` (time, peak memory, residual,
   orthogonality, eigenvalues for the numpy check); small runs are tests
@@ -402,8 +409,14 @@ ends with a test Kon can run.
 
 **Phase 1: foundations**
 
-- 1.1 `Index`, checked narrowing `Index -> LapackInt`, `Log`. (`LapackInt`
-  and the first declarations came with 0.4.)
+- 1.1 *(done, waiting for review)* `Index` (`include/EigenExa/Types.hpp`),
+  checked narrowing `toLapackInt` (`src/Lapack.hpp`), `Log`
+  (`include/EigenExa/Log.hpp`, `src/Log.cpp`) as in D13. (`LapackInt` and the
+  first declarations came with 0.4.) Test code switched from `std::int64_t`
+  to `Index`. Tests: line format and rank/size on `MPI_COMM_WORLD` and on a
+  split communicator, `info` only on rank 0, fail handler called and
+  replaceable, `toLapackInt` at the int range limits and failing beyond them
+  in LP64 builds.
 - 1.2 Process grid: communicator duplication, 2D grid (both orders, D12),
   row/column communicators, BLACS context. Test: same grid as the Fortran.
 - 1.3 `LocalLayout`: the `'O'` padding (`CSTAB_get_optdim`) and the cyclic
@@ -478,20 +491,53 @@ measurements decide which reference is the performance target.
 The accuracy check (`--check`) costs about twice the solve (two PDGEMMs);
 leave it off for large production-size runs.
 
+### Linux workstation (Kon): the performance target
+
+Intel Core i9, 8 cores, 3.5 GHz, 128 GiB; Intel oneAPI (ICPX, ifx, Intel MPI,
+MKL). It stands in for the cluster during development; cluster runs follow
+when the port is well tested locally. p = 4 (grid 2x2, order 'C'),
+`OMP_NUM_THREADS=4`, seed 1, best of the repeats:
+
+| n     | `src` time [s] | `src_213` time [s] | nominal GFLOP/s (`src`) | peak RSS / process (`src`) |
+|-------|----------------|--------------------|-------------------------|----------------------------|
+| 1000  | 0.095          | 0.087              | 35.0                    | 132 MiB                    |
+| 2000  | 0.474          | 0.480              | 56.2                    | 175 MiB                    |
+| 3000  | 1.448          | 1.430              | 62.1                    | 221 MiB                    |
+| 10000 | 44.38          | 44.04              | 75.1                    | 993 MiB                    |
+| 20000 | 346.7          | 343.3              | 76.9                    | 3379 MiB                   |
+
+- `src` and `src_213` perform the same (within 1 % for n >= 2000). `src`
+  stays the reference, and these `src` times are the performance target for
+  the port, on this machine and in this configuration.
+- Time scales as n^3 (n = 10000 -> 20000: factor 7.8).
+- 4 processes x 2 threads (no hyperthreading) is faster: n = 10000 in
+  42.11 s (79.2 nominal GFLOP/s, 919 MiB), 5 % less than with 4 threads.
+  **Reference configuration from now on: p = 4, `OMP_NUM_THREADS=2`.**
+  Port and reference are always compared in the same configuration, on the
+  same machine, in the same session; the table above is for orientation.
+- Peak memory: about 130 MiB per process for MPI/MKL, plus about 4.3 local
+  blocks (n^2/p doubles) at n = 20000; see section 1.
+- Accuracy, n = 5000: residual 4.0e-15, orthogonality 9.4e-17, eigenvalue
+  error against numpy 3.2e-14 (tolerance n eps = 1.1e-12).
+
 ### macOS (Kon)
 
-*To be filled in.*
+p = 4, `OMP_NUM_THREADS` not set (16 threads per process):
 
-### Cluster (Kon)
+| n    | time [s] | peak RSS / process |
+|------|----------|--------------------|
+| 1000 | 6.29     | 44 MiB             |
+| 2000 | 30.96    | 74 MiB             |
+| 3000 | 77.49    | 120 MiB            |
 
-*To be filled in:* production configuration (ranks per node, threads per
-rank), per-stage times for a few sizes up to the largest that fits, peak
-memory, and accuracy for at least one moderate size.
+These times are dominated by oversubscription (4 processes x 16 OpenMP
+threads, plus OpenBLAS's own threads, on one laptop) and are not meaningful
+for performance, which is not a concern on macOS (D7). For quicker test runs
+there: `OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1`.
 
 ## 7. Open questions
 
-- **Q9** Tolerances: eigenvalue error against numpy `n * eps` instead of
-  1e-14 (D8)?
+None at the moment.
 
 ## 8. Resolved questions
 
@@ -504,3 +550,4 @@ memory, and accuracy for at least one moderate size.
 - **Q6** Cluster toolchain: Intel oneAPI (ICPX, Intel MPI, MKL) (D7).
 - **Q8** Memory: 64 GiB per rank available; D&C workspace taken as is for
   now (section 1).
+- **Q9** Eigenvalue tolerance against numpy: `n * eps` (D8).
