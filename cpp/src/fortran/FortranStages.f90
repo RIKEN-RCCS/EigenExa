@@ -16,6 +16,8 @@
 module eigenexa_fortran_stages
     use, intrinsic :: iso_c_binding, only : c_int, c_char, c_double
     use eigen_libs_mod, only : eigen_init, eigen_free
+    use eigen_libs0_mod, only : eigen_free0
+    use eigen_blacs_mod, only : eigen_blacs_exit
     use eigen_scaling_mod, only : eigen_scaling
     use eigen_prd_mod, only : eigen_prd
     use dcx_mod, only : eigen_dcx
@@ -33,9 +35,17 @@ contains
         call eigen_init(int(comm), order)
     end subroutine fortran_init
 
-    !> eigen_free(): releases the reference's global state.
+    !> Releases the reference's global state completely. eigen_free() alone
+    !> does not (reference bugs): it releases only the part of the C++
+    !> initialisation (FS_free); the Fortran state is checked against a
+    !> separate C++ copy of the "initialised" flag and stays, so the next
+    !> eigen_init prints a CAUTION and frees it itself; and the BLACS grid of
+    !> eigen_init is never released (call Eigen_BLACS_Exit commented out in
+    !> eigen_free0), one leaked grid with its communicators per eigen_init.
     subroutine fortran_free() bind(C, name="eigenexa_fortran_free")
         call eigen_free()
+        call eigen_blacs_exit()
+        call eigen_free0()
     end subroutine fortran_free
 
     !> eigen_scaling(n, a, lda, sigma) (src/eigen_scaling.F): scales A so that

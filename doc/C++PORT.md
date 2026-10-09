@@ -723,6 +723,25 @@ world ranks call it. Consequences: comparisons with the reference run on
 reversed). Worth knowing before using the current upstream EigenExa in
 production inside a dedicated communicator.
 
+### Other reference bugs (found in step 1.5)
+
+- **`eigen_free` releases only part of the state.** It calls `FS_free`
+  (C++), which calls the C++ `eigen_free0`. That one checks a C++ copy of
+  the "initialised" flag, which `eigen_init` never set (it initialised the
+  Fortran state), so the Fortran communicators stay; the next `eigen_init`
+  prints "CAUTION ... EigenExa was not freed at last call" and frees them
+  itself. Also, the BLACS grid created by every `eigen_init` is never
+  released (`call Eigen_BLACS_Exit()` is commented out in `eigen_free0`).
+  Our wrappers (`FortranStages::free`, the test shim) therefore call
+  `eigen_blacs_exit` and the Fortran `eigen_free0` after `eigen_free`.
+- **D&C for n = 2** (`my_pdsxedc.F`, scaling of the second subdiagonal):
+  `DLASCL` is called with `M = 0` and `LDA = 0`, which LAPACK rejects
+  (`On entry to DLASCL parameter number 9 had an illegal value`; with MKL:
+  `Intel oneMKL ERROR: Parameter 9 was incorrect on entry to DLASCL`).
+  Harmless: the call has nothing to do, LAPACK only prints the message and
+  returns, and the results are correct. The tests include n = 2, so the
+  message appears in their output.
+
 ### Linux workstation (Kon): the performance target
 
 Intel Core i9, 8 cores, 3.5 GHz, 128 GiB; Intel oneAPI (ICPX, ifx, Intel MPI,

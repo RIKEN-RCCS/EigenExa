@@ -34,6 +34,7 @@
 #include <mpi.h>
 #include <omp.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -167,16 +168,35 @@ void compareWithReference()
                                      c.backTransformBlockSize);
             const Solution reference = solveWithReference(n, seed, options, c.extraLd, layout);
 
-            check(std::memcmp(port.w.data(), reference.w.data(), port.w.size() * sizeof(double)) == 0,
-                  where + ": eigenvalues differ from eigen_sx");
-            const Index ld = layout.ld() + c.extraLd;
-            bool same = true;
-            for (Index j = 0; j < layout.localCols() && same; ++j)
+            // Bit-for-bit comparison; the largest difference is reported if any.
+            double maxDiffW = 0.0;
+            for (std::size_t i = 0; i < port.w.size(); ++i)
             {
-                same = std::memcmp(port.z.data() + j * ld, reference.z.data() + j * ld,
-                                   static_cast<std::size_t>(layout.localRows()) * sizeof(double)) == 0;
+                if (std::memcmp(&port.w[i], &reference.w[i], sizeof(double)) != 0)
+                {
+                    maxDiffW = std::max(maxDiffW, std::isnan(port.w[i] - reference.w[i])
+                                                      ? HUGE_VAL
+                                                      : std::abs(port.w[i] - reference.w[i]));
+                }
             }
-            check(same, where + ": eigenvectors differ from eigen_sx");
+            const Index ld = layout.ld() + c.extraLd;
+            double maxDiffZ = 0.0;
+            for (Index j = 0; j < layout.localCols(); ++j)
+            {
+                for (Index i = 0; i < layout.localRows(); ++i)
+                {
+                    const double p = port.z[static_cast<std::size_t>(i + j * ld)];
+                    const double r = reference.z[static_cast<std::size_t>(i + j * ld)];
+                    if (std::memcmp(&p, &r, sizeof(double)) != 0)
+                    {
+                        maxDiffZ = std::max(maxDiffZ, std::isnan(p - r) ? HUGE_VAL : std::abs(p - r));
+                    }
+                }
+            }
+            check(maxDiffW == 0.0, where + ": eigenvalues differ from eigen_sx (max difference " +
+                                       std::to_string(maxDiffW) + ")");
+            check(maxDiffZ == 0.0, where + ": eigenvectors differ from eigen_sx (max difference " +
+                                       std::to_string(maxDiffZ) + ")");
             check(residual < 1e-12, where + ": residual " + std::to_string(residual));
             check(orthogonality < 1e-12, where + ": orthogonality " + std::to_string(orthogonality));
             ++compared;

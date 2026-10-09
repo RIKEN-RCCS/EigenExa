@@ -11,7 +11,8 @@
 module eigenexa_reference_shim
     use, intrinsic :: iso_c_binding, only : c_int, c_char, c_double
     use eigen_libs_mod, only : eigen_init, eigen_free, eigen_get_matdims, eigen_sx
-    use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id, eigen_get_matdims0
+    use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id, eigen_get_matdims0, eigen_free0
+    use eigen_blacs_mod, only : eigen_blacs_exit
     implicit none
     private
 
@@ -97,9 +98,13 @@ contains
                       int(m_forward), int(m_backward), 'A')
     end subroutine reference_sx
 
-    !> Calls eigen_free().
+    !> Calls eigen_free(), then releases what it leaves behind (reference
+    !> bugs, see src/fortran/FortranStages.f90): the BLACS grid and the
+    !> Fortran state.
     subroutine reference_free() bind(C, name="eigenexa_reference_free")
         call eigen_free()
+        call eigen_blacs_exit()
+        call eigen_free0()
     end subroutine reference_free
 
 end module eigenexa_reference_shim
