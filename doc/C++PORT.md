@@ -534,7 +534,9 @@ ends with a test Kon can run.
   orthogonality, eigenvalues for the numpy check); small runs are tests
   (`reference_accuracy.*`). Results: section 6.
 
-**Phase 1: foundations**
+**Phase 1: foundations** *(complete: the C++ `PentaSolver` runs end to end on
+the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
+"Baseline of the port")*
 
 - 1.1 *(done)* `Index` (`include/EigenExa/Types.hpp`),
   checked narrowing `Lapack::toInt` (`src/Lapack.hpp`), `Log`
@@ -641,7 +643,7 @@ ends with a test Kon can run.
   the ILP64 build of `test_penta_solver`, which calls no MKL routine but
   BLACS).
 
-- 1.6 *(done, waiting for review)* Measuring the port.
+- 1.6 *(done)* Measuring the port.
   - `PentaSolver` measures its stages (`MPI_Wtime`, no extra
     synchronisation): scaling (with the unscaling of the eigenvalues),
     reduction, divide-and-conquer (with its input preparation),
@@ -657,10 +659,8 @@ ends with a test Kon can run.
     eigenvalues against numpy).
   - Tests: stage times non-negative and at most the total; the INFO line of
     `logTimings` on rank 0 only.
-  - To do on Kon's Linux workstation (reference configuration p = 4,
-    `OMP_NUM_THREADS=2`, n = 10000, same session): `--impl reference` and
-    `--impl penta`, so that phase 2 starts from a measured baseline of the
-    port. Results go to section 6.
+  - Measured on Kon's Linux workstation in the reference configuration:
+    port and reference equally fast; section 6, "Baseline of the port".
 
 **Phase 2: scaling** (warm-up; one step)
 
@@ -806,6 +806,34 @@ when the port is well tested locally. p = 4 (grid 2x2, order 'C'),
   blocks (n^2/p doubles) at n = 20000; see section 1.
 - Accuracy, n = 5000: residual 4.0e-15, orthogonality 9.4e-17, eigenvalue
   error against numpy 3.2e-14 (tolerance n eps = 1.1e-12).
+
+### Baseline of the port (step 1.6, end of phase 1)
+
+`PentaSolver` with all stages still Fortran (D14) against the reference's
+`eigen_sx`, `benchmark_solver --impl penta|reference --n 10000 --repeat 2`,
+Kon's Linux workstation, p = 4 (grid 2x2), `OMP_NUM_THREADS=2`, one session,
+runs interleaved in this order:
+
+| run | impl      | time [s] (best of 2) | mean [s] | peak RSS / process |
+|-----|-----------|----------------------|----------|--------------------|
+| 1   | penta     | 42.069               | 42.088   | 960 MiB            |
+| 2   | reference | 42.145               | 42.180   | 963 MiB            |
+| 3   | penta     | 42.144               | 42.157   | 960 MiB            |
+| 4   | reference | 42.250               | 42.256   | 965 MiB            |
+
+- Port and reference are equally fast. Each run is about 0.06 s slower
+  than the one before, whichever solver it is (the machine warms up during
+  the session), and the port is never slower than the reference run after
+  it. A first measurement with the reference run first had shown the port
+  0.1 % behind (42.160 s against 42.109 s): the same drift, in the other
+  order. So comparisons are made in interleaved runs, in both orders.
+- The C++ driver costs nothing measurable: the four stage times add up to
+  the total within a millisecond.
+- Stages of the port (best run): scaling 0.029 s (0.1 %), reduction
+  20.71 s (49 %), divide-and-conquer 14.66 s (35 %), back-transformation
+  6.67 s (16 %). These per-stage times are the targets for phases 2-5.
+- Residual and orthogonality: identical to the reference (bit-for-bit equal
+  results, step 1.5).
 
 ### macOS (Kon)
 
