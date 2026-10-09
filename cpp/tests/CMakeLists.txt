@@ -25,6 +25,11 @@ add_executable(test_mpi_smoke test_mpi_smoke.cpp)
 target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
 eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
+# --- ProcessGrid (src/ProcessGrid.hpp), also on sub-communicators.
+add_executable(test_process_grid test_process_grid.cpp)
+target_link_libraries(test_process_grid PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(process_grid test_process_grid)
+
 # --- Log and the checked conversion Index -> LapackInt (src/Lapack.hpp).
 add_executable(test_log test_log.cpp)
 target_include_directories(test_log PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -56,13 +61,11 @@ else()
         PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}1\\] FAIL: n = 1099511627776 does not fit")
 endif()
 
-# --- Test support: deterministic test matrices (support/TestMatrix.hpp), a
-# process grid with BLACS context (support/TestGrid.hpp), and accuracy
-# measures (support/Verification.hpp). Tests may use library-internal headers
-# from ../src (e.g. Lapack.hpp).
+# --- Test support: deterministic test matrices (support/TestMatrix.hpp) and
+# accuracy measures (support/Verification.hpp). Tests may use
+# library-internal headers from ../src (e.g. Lapack.hpp, ProcessGrid.hpp).
 add_library(eigenexa_test_support STATIC
     support/TestMatrix.cpp
-    support/TestGrid.cpp
     support/Verification.cpp)
 target_include_directories(eigenexa_test_support PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/support"
@@ -108,7 +111,7 @@ if(EIGENEXA_WITH_REFERENCE)
     target_link_libraries(test_reference_smoke PRIVATE eigenexa_reference_shim MPI::MPI_CXX)
     eigenexa_add_mpi_test(reference_smoke test_reference_smoke)
 
-    # TestGrid reproduces the reference's process grid.
+    # ProcessGrid reproduces the reference's process grid.
     add_executable(test_reference_grid test_reference_grid.cpp)
     target_link_libraries(test_reference_grid PRIVATE eigenexa_reference_shim eigenexa_test_support)
     eigenexa_add_mpi_test(reference_grid test_reference_grid)

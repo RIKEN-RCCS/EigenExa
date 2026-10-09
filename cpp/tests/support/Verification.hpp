@@ -3,7 +3,7 @@
  * @brief Accuracy measures of a computed eigendecomposition (doc/C++PORT.md, D8).
  *
  * For a symmetric n x n matrix A with computed eigenvalues w and eigenvectors
- * Z (columns), distributed element-cyclically over a TestGrid:
+ * Z (columns), distributed element-cyclically over a ProcessGrid:
  * @f[
  *   \mathrm{residual} = \frac{\| A Z - Z \,\mathrm{diag}(w) \|_F}{\| A \|_F},
  *   \qquad
@@ -16,7 +16,7 @@
  */
 #pragma once
 
-#include "TestGrid.hpp"
+#include "ProcessGrid.hpp"
 
 #include "EigenExa/Types.hpp"
 
@@ -33,7 +33,7 @@ namespace EigenExa::Testing {
  * @param ldz  Leading dimension of @p z, at least max(1, local rows).
  * @return The relative residual (0 for n = 0 or A = 0).
  */
-double relativeResidual(const TestGrid& grid, Index n, const double* a, Index lda,
+double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
                         const double* w, const double* z, Index ldz);
 
 /**
@@ -44,6 +44,6 @@ double relativeResidual(const TestGrid& grid, Index n, const double* a, Index ld
  * @param ldz  Leading dimension of @p z, at least max(1, local rows).
  * @return The orthogonality error (0 for n = 0).
  */
-double orthogonalityError(const TestGrid& grid, Index n, const double* z, Index ldz);
+double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz);
 
 }  // namespace EigenExa::Testing

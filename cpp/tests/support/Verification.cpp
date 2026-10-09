@@ -18,7 +18,7 @@ namespace {
 struct CyclicDescriptor {
     LapackInt desc[kDescriptorLength];
 
-    CyclicDescriptor(const TestGrid& grid, Index n, Index ld)
+    CyclicDescriptor(const ProcessGrid& grid, Index n, Index ld)
     {
         const LapackInt m = n;
         const LapackInt one = 1;
@@ -45,7 +45,7 @@ double frobeniusNorm(Index n, const double* a, const CyclicDescriptor& desc)
 
 }  // namespace
 
-double relativeResidual(const TestGrid& grid, Index n, const double* a, Index lda,
+double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
                         const double* w, const double* z, Index ldz)
 {
     if (n == 0) {
@@ -81,7 +81,7 @@ double relativeResidual(const TestGrid& grid, Index n, const double* a, Index ld
     return normA > 0.0 ? normR / normA : normR;
 }
 
-double orthogonalityError(const TestGrid& grid, Index n, const double* z, Index ldz)
+double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz)
 {
     if (n == 0) {
         return 0.0;

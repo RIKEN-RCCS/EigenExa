@@ -17,4 +17,18 @@ namespace EigenExa {
  */
 using Index = std::int64_t;
 
+/**
+ * @brief Order in which the processes of a communicator fill the 2D process
+ *        grid (doc/C++PORT.md, D12).
+ *
+ * With p processes on a gridRows x gridCols grid, the process of rank r sits at
+ *  - ColumnMajor (EigenExa's 'C', the default): row r mod gridRows,
+ *    column r div gridRows;
+ *  - RowMajor ('R'): row r div gridCols, column r mod gridCols.
+ */
+enum class GridOrder {
+    ColumnMajor,
+    RowMajor,
+};
+
 }  // namespace EigenExa

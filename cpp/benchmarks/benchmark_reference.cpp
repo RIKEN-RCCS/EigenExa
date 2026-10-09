@@ -27,7 +27,7 @@
  * (before the accuracy check).
  */
 #include "Reference.hpp"
-#include "TestGrid.hpp"
+#include "ProcessGrid.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
 
@@ -176,10 +176,11 @@ int main(int argc, char** argv)
     double residual = -1.0, orthogonality = -1.0;
     bool passed = true;
     if (o.check) {
-        const TestGrid grid(MPI_COMM_WORLD, o.order);
+        const EigenExa::ProcessGrid grid(MPI_COMM_WORLD, o.order == 'R' ? EigenExa::GridOrder::RowMajor
+                                                                       : EigenExa::GridOrder::ColumnMajor);
         if (grid.rows() != gridRows || grid.cols() != gridCols || grid.myRow() != myRow ||
             grid.myCol() != myCol) {
-            std::fprintf(stderr, "rank %d: TestGrid differs from the reference grid\n", rank);
+            std::fprintf(stderr, "rank %d: ProcessGrid differs from the reference grid\n", rank);
             MPI_Abort(MPI_COMM_WORLD, 1);
         }
         fillLocalTestMatrix(o.n, o.seed, gridRows, gridCols, myRow, myCol, a.data(), nx);  // A was destroyed

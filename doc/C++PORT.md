@@ -229,6 +229,10 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
   offset arithmetic.
 - Descriptive names. A glossary (section 4) maps Fortran names to C++ names,
   so the Fortran can still be read side by side.
+- Classes: private and protected data members are named `m_` + camelCase
+  (`m_size`, `m_blacsContext`); the `private` section comes before the
+  `public` one (Kon, step 1.2 review). Plain data structs with public fields
+  keep plain names.
 - Every function has a Doxygen comment (`/** ... */`, `@brief`, `@param`,
   `@return`) stating: what it computes (in math), the distribution of its
   inputs and outputs, and which Fortran routine (file and lines) it replaces.
@@ -419,8 +423,25 @@ ends with a test Kon can run.
   limits. Runs expected to abort (`log_fail.*`, `log_overflow`): the FAIL
   line of `Log::fail`, and of `toLapackInt(2^40)` in LP64 builds (exact
   conversion in ILP64 builds).
-- 1.2 Process grid: communicator duplication, 2D grid (both orders, D12),
-  row/column communicators, BLACS context. Test: same grid as the Fortran.
+- 1.2 *(done, waiting for review)* `ProcessGrid` (`src/ProcessGrid.hpp`):
+  duplicate of the caller's communicator (with `I_MPI_CBWR=2` under Intel
+  MPI), grid shape and position for both orders (`GridOrder` in
+  `include/EigenExa/Types.hpp`), column and row communicators, BLACS grid on
+  the duplicate itself. Replaces the temporary `TestGrid` in the tests and
+  the benchmark. Tests: on `MPI_COMM_WORLD`, on all ranks in reversed order
+  and on the even/odd halves (sub-communicators that do not start at world
+  rank 0): duplicate, shape, positions, `rankOf`, row/column communicators,
+  and a ScaLAPACK computation on the grid equal to the single-process
+  result; `rowsFor` table. `ProcessGrid` equals the reference's grid on
+  `MPI_COMM_WORLD`.
+
+  Not taken over from the reference's `eigen_init` (each comes with the code
+  that needs it): the check that all processes use the same number of OpenMP
+  threads (-> `PentaSolver`, 1.5); the tables and extra communicators for
+  row/column vector redistribution on non-square grids (`n_common`, `p0_`,
+  `q0_`, `diag_0/1`, `z_/w_COMM_WORLD`; -> with that communication primitive);
+  the measurement of collective-communication overheads and the
+  reproducibility check (-> if the ported code turns out to use them).
 - 1.3 `LocalLayout`: the `'O'` padding (`CSTAB_get_optdim`) and the cyclic
   mapping. Test: identical `nx`, `ny` to Fortran for a sweep of `n` and `p`.
 - 1.4 MPI wrappers with 64-bit counts. Tests for each.
@@ -492,6 +513,36 @@ measurements decide which reference is the performance target.
 
 The accuracy check (`--check`) costs about twice the solve (two PDGEMMs);
 leave it off for large production-size runs.
+
+### The reference on a sub-communicator
+
+Found while writing `ProcessGrid` (step 1.2), tested in Claude's sandbox
+(Open MPI, reference ScaLAPACK) with 4 processes, of which only 2 call
+`eigen_init` on a sub-communicator:
+
+| sub-communicator   | result                                   |
+|--------------------|------------------------------------------|
+| world ranks {0, 1} | hangs in `eigen_init`                    |
+| world ranks {0, 2} | `MPI_ERR_RANK` in `MPI_Group_incl`       |
+| world ranks {1, 3} | `MPI_ERR_RANK` in `MPI_Group_incl`       |
+
+Two causes in `eigen_init`:
+1. The C++ initialisation (`src/eigen/eigen_blacs.hpp`, reached through
+   `FS_init`) creates a second BLACS grid in the default system context,
+   i.e. on `MPI_COMM_WORLD`; `BLACS_GRIDMAP` is collective over it, so it
+   waits for world ranks that never call it.
+2. The Fortran grid (`src/eigen_blacs.F`) creates the BLACS grid on the
+   solver's communicator but maps ranks of `MPI_COMM_WORLD` into it; that
+   is only right when the communicator's ranks equal the world ranks. This
+   is an old bug: Kon proposed a fix to Imamura-san for an older EigenExa
+   version, but it did not make it into the upstream code, and it travelled
+   into the C++ refactoring as well.
+
+So with this `src`, `eigen_init` on a sub-communicator works only if all
+world ranks call it. Consequences: comparisons with the reference run on
+`MPI_COMM_WORLD`; `ProcessGrid` is tested on sub-communicators (even/odd,
+reversed). Worth knowing before using the current upstream EigenExa in
+production inside a dedicated communicator.
 
 ### Linux workstation (Kon): the performance target
 

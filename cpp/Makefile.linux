@@ -1,4 +1,6 @@
 
+all: config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 test-ilp64
+
 config-lp64:
 	CXX=icpx FC=ifx cmake -S . -B build-lp64 -DMPI_CXX_COMPILER=mpiicpx -DMPI_Fortran_COMPILER=mpiifx
 

@@ -13,7 +13,7 @@
  * Returns 0 on every rank if all checks pass.
  */
 #include "Lapack.hpp"
-#include "TestGrid.hpp"
+#include "ProcessGrid.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
 
@@ -41,7 +41,7 @@ void check(bool condition, const std::string& what, int rank)
 }
 
 /// Local part of a full column-major n x n matrix, with leading dimension ld.
-std::vector<double> localPart(const TestGrid& grid, Index n, const std::vector<double>& full,
+std::vector<double> localPart(const ProcessGrid& grid, Index n, const std::vector<double>& full,
                               Index ld)
 {
     const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
@@ -115,10 +115,11 @@ void eigendecomposition(Index n, std::vector<double> a, std::vector<double>& w,
     z = std::move(a);
 }
 
-void runCases(char order, int rank)
+void runCases(GridOrder order, int rank)
 {
-    const TestGrid grid(MPI_COMM_WORLD, order);
-    const std::string where0 = std::string("order ") + order + ", grid " +
+    const ProcessGrid grid(MPI_COMM_WORLD, order);
+    const std::string where0 = std::string("order ") + (order == GridOrder::RowMajor ? 'R' : 'C') +
+                               ", grid " +
                                std::to_string(grid.rows()) + " x " + std::to_string(grid.cols());
 
     for (const Index n : {1, 7, 37, 100}) {
@@ -180,8 +181,8 @@ int main(int argc, char** argv)
     int rank = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-    runCases('C', rank);
-    runCases('R', rank);
+    runCases(GridOrder::ColumnMajor, rank);
+    runCases(GridOrder::RowMajor, rank);
 
     int totalFailures = 0;
     MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);

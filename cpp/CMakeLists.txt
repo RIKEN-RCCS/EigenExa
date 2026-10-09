@@ -80,6 +80,7 @@ configure_file(include/EigenExa/Config.hpp.in
 
 add_library(EigenExaPenta
     src/Log.cpp
+    src/ProcessGrid.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
 
