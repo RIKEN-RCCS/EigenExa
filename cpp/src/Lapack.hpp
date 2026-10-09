@@ -17,9 +17,16 @@
 #pragma once
 
 #include "EigenExa/Config.hpp"
+#include "EigenExa/Log.hpp"
+#include "EigenExa/Types.hpp"
+
+#include <mpi.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
 
 namespace EigenExa {
 
@@ -37,6 +44,32 @@ using LapackInt = int;
 
 /// Number of entries of a ScaLAPACK array descriptor.
 inline constexpr int kDescriptorLength = 9;
+
+/**
+ * @brief Converts an Index to LapackInt, failing if it does not fit.
+ *
+ * With ILP64 libraries every Index fits. With LP64 libraries (32-bit
+ * integers, e.g. the macOS development builds) a value outside the int range
+ * is a fatal error (Log::fail) instead of a silent overflow.
+ *
+ * @param value Value to convert.
+ * @param what  Short description of the value for the error message, e.g. "n".
+ * @param comm  Communicator passed to Log::fail.
+ * @return The value as LapackInt.
+ */
+inline LapackInt toLapackInt(Index value, std::string_view what, MPI_Comm comm)
+{
+    if constexpr (sizeof(LapackInt) < sizeof(Index)) {
+        if (value < std::numeric_limits<LapackInt>::min() ||
+            value > std::numeric_limits<LapackInt>::max()) {
+            Log::fail(std::string(what) + " = " + std::to_string(value) +
+                          " does not fit into the 32-bit integers of the linked "
+                          "BLAS/LAPACK/ScaLAPACK (build with EIGENEXA_ILP64=ON)",
+                      comm, 1);
+        }
+    }
+    return static_cast<LapackInt>(value);
+}
 
 }  // namespace EigenExa
 

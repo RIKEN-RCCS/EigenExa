@@ -25,6 +25,37 @@ add_executable(test_mpi_smoke test_mpi_smoke.cpp)
 target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
 eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
+# --- Log and the checked conversion Index -> LapackInt (src/Lapack.hpp).
+add_executable(test_log test_log.cpp)
+target_include_directories(test_log PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(test_log PRIVATE EigenExa::PentaSolver)
+eigenexa_add_mpi_test(log test_log)
+
+# Log::fail ends the job with MPI_Abort, so these runs are expected to abort:
+# they pass if the FAIL line is printed (the exit code is then ignored).
+set(_eigenexa_log_line_start
+    "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]\\.[0-9][0-9][0-9] \\[EigenExa rank 0/")
+foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
+    add_test(NAME log_fail.np${np}
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:test_log> ${MPIEXEC_POSTFLAGS} --fail)
+    set_tests_properties(log_fail.np${np} PROPERTIES
+        PROCESSORS ${np} TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}${np}\\] FAIL: deliberate failure \\(code 7\\)")
+endforeach()
+
+# toLapackInt(2^40): a fatal error with 32-bit LAPACK integers, exact with 64-bit ones.
+add_test(NAME log_overflow
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+                 $<TARGET_FILE:test_log> ${MPIEXEC_POSTFLAGS} --overflow)
+if(EIGENEXA_ILP64)
+    set_tests_properties(log_overflow PROPERTIES TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "toLapackInt\\(2\\^40\\) = 1099511627776")
+else()
+    set_tests_properties(log_overflow PROPERTIES TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}1\\] FAIL: n = 1099511627776 does not fit")
+endif()
+
 # --- Test support: deterministic test matrices (support/TestMatrix.hpp), a
 # process grid with BLACS context (support/TestGrid.hpp), and accuracy
 # measures (support/Verification.hpp). Tests may use library-internal headers

@@ -79,6 +79,7 @@ configure_file(include/EigenExa/Config.hpp.in
                "${PROJECT_BINARY_DIR}/include/EigenExa/Config.hpp" @ONLY)
 
 add_library(EigenExaPenta
+    src/Log.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
 

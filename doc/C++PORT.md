@@ -277,12 +277,8 @@ public:
     /// Non-fatal problem.
     static void warning(std::string_view message, MPI_Comm comm);
 
-    /// Fatal error: writes the message, then calls the fail handler.
+    /// Fatal error: writes the message, then MPI_Abort(comm, code).
     [[noreturn]] static void fail(std::string_view message, MPI_Comm comm, int code);
-
-    /// Replaces the default fail handler (default: MPI_Abort(comm, code)).
-    using FailHandler = void (*)(std::string_view message, MPI_Comm comm, int code);
-    static void setFailHandler(FailHandler handler);
 };
 
 }
@@ -293,6 +289,11 @@ public:
 - `info` prints on rank 0 of `comm` only (default); `warning` and `fail`
   print on the rank that calls them.
 - Solver code never calls `MPI_Abort`, `exit` or prints directly.
+- `fail` always ends the job with `MPI_Abort`; there is no configurable
+  handler. The class is deliberately simple: another strategy is a change of
+  its code (Kon, step 1.1 review).
+- All levels go to `stderr`, which some cluster setups collect more reliably
+  than `stdout`.
 - The Fortran's `TIMER_PRINT` stage timings become `Log::info` calls,
   enabled by an option.
 
@@ -414,9 +415,10 @@ ends with a test Kon can run.
   (`include/EigenExa/Log.hpp`, `src/Log.cpp`) as in D13. (`LapackInt` and the
   first declarations came with 0.4.) Test code switched from `std::int64_t`
   to `Index`. Tests: line format and rank/size on `MPI_COMM_WORLD` and on a
-  split communicator, `info` only on rank 0, fail handler called and
-  replaceable, `toLapackInt` at the int range limits and failing beyond them
-  in LP64 builds.
+  split communicator, `info` only on rank 0, `toLapackInt` at the int range
+  limits. Runs expected to abort (`log_fail.*`, `log_overflow`): the FAIL
+  line of `Log::fail`, and of `toLapackInt(2^40)` in LP64 builds (exact
+  conversion in ILP64 builds).
 - 1.2 Process grid: communicator duplication, 2D grid (both orders, D12),
   row/column communicators, BLACS context. Test: same grid as the Fortran.
 - 1.3 `LocalLayout`: the `'O'` padding (`CSTAB_get_optdim`) and the cyclic

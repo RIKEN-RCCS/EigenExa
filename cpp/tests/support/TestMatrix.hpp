@@ -27,6 +27,8 @@
  */
 #pragma once
 
+#include "EigenExa/Types.hpp"
+
 #include <cstdint>
 
 namespace EigenExa::Testing {
@@ -45,7 +47,7 @@ std::uint64_t splitMix64(std::uint64_t x);
  * @param j    Global column index (0-based).
  * @return @f$A_{ij} = A_{ji}@f$, a value in [-1, 1).
  */
-double testMatrixElement(std::uint64_t seed, std::int64_t i, std::int64_t j);
+double testMatrixElement(std::uint64_t seed, Index i, Index j);
 
 /**
  * @brief Number of global indices in [0, n) owned by process @p iProc out of
@@ -58,7 +60,7 @@ double testMatrixElement(std::uint64_t seed, std::int64_t i, std::int64_t j);
  * @param iProc  Process coordinate along this dimension, 0 <= iProc < nProcs.
  * @return Number of local indices.
  */
-std::int64_t cyclicLocalCount(std::int64_t n, std::int64_t nProcs, std::int64_t iProc);
+Index cyclicLocalCount(Index n, Index nProcs, Index iProc);
 
 /**
  * @brief Fills one process's part of the test matrix, element-cyclic layout.
@@ -78,9 +80,9 @@ std::int64_t cyclicLocalCount(std::int64_t n, std::int64_t nProcs, std::int64_t 
  * @param local     Local array, at least ld * (number of local columns) elements.
  * @param ld        Leading dimension, at least the number of local rows.
  */
-void fillLocalTestMatrix(std::int64_t n, std::uint64_t seed,
-                         std::int64_t gridRows, std::int64_t gridCols,
-                         std::int64_t myGridRow, std::int64_t myGridCol,
-                         double* local, std::int64_t ld);
+void fillLocalTestMatrix(Index n, std::uint64_t seed,
+                         Index gridRows, Index gridCols,
+                         Index myGridRow, Index myGridCol,
+                         double* local, Index ld);
 
 }  // namespace EigenExa::Testing

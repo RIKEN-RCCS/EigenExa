@@ -18,7 +18,7 @@
 
 #include "TestGrid.hpp"
 
-#include <cstdint>
+#include "EigenExa/Types.hpp"
 
 namespace EigenExa::Testing {
 
@@ -33,8 +33,8 @@ namespace EigenExa::Testing {
  * @param ldz  Leading dimension of @p z, at least max(1, local rows).
  * @return The relative residual (0 for n = 0 or A = 0).
  */
-double relativeResidual(const TestGrid& grid, std::int64_t n, const double* a, std::int64_t lda,
-                        const double* w, const double* z, std::int64_t ldz);
+double relativeResidual(const TestGrid& grid, Index n, const double* a, Index lda,
+                        const double* w, const double* z, Index ldz);
 
 /**
  * @brief Orthogonality error @f$\|Z^T Z - I\|_F / n@f$.
@@ -44,6 +44,6 @@ double relativeResidual(const TestGrid& grid, std::int64_t n, const double* a, s
  * @param ldz  Leading dimension of @p z, at least max(1, local rows).
  * @return The orthogonality error (0 for n = 0).
  */
-double orthogonalityError(const TestGrid& grid, std::int64_t n, const double* z, std::int64_t ldz);
+double orthogonalityError(const TestGrid& grid, Index n, const double* z, Index ldz);
 
 }  // namespace EigenExa::Testing

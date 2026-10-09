@@ -43,12 +43,13 @@
 #include <string>
 #include <vector>
 
+using EigenExa::Index;
 using namespace EigenExa::Testing;
 
 namespace {
 
 struct Options {
-    std::int64_t n = 1000;
+    Index n = 1000;
     std::uint64_t seed = 1;
     char order = 'C';
     int mForward = 48;

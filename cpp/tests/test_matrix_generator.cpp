@@ -33,6 +33,7 @@
 #include <string>
 #include <vector>
 
+using EigenExa::Index;
 using namespace EigenExa::Testing;
 
 namespace {
@@ -58,7 +59,7 @@ void checkFixedValues()
 {
     struct Case {
         std::uint64_t seed;
-        std::int64_t i, j;
+        Index i, j;
         double value;
     };
     const Case cases[] = {
@@ -77,9 +78,9 @@ void checkFixedValues()
 
 void checkSymmetryAndRange()
 {
-    const std::int64_t n = 200;
-    for (std::int64_t j = 0; j < n; ++j) {
-        for (std::int64_t i = 0; i < n; ++i) {
+    const Index n = 200;
+    for (Index j = 0; j < n; ++j) {
+        for (Index i = 0; i < n; ++i) {
             const double a = testMatrixElement(7, i, j);
             if (a != testMatrixElement(7, j, i) || !(a >= -1.0 && a < 1.0)) {
                 check(false, "symmetry/range at (" + std::to_string(i) + ", " + std::to_string(j) + ")");
@@ -92,29 +93,29 @@ void checkSymmetryAndRange()
 void checkLocalFill()
 {
     const std::uint64_t seed = 3;
-    const std::int64_t sizes[] = {1, 2, 7, 10, 33};
-    const std::int64_t grids[][2] = {{1, 1}, {1, 3}, {2, 2}, {2, 3}, {3, 2}, {4, 4}};
+    const Index sizes[] = {1, 2, 7, 10, 33};
+    const Index grids[][2] = {{1, 1}, {1, 3}, {2, 2}, {2, 3}, {3, 2}, {4, 4}};
     const double sentinel = std::numeric_limits<double>::quiet_NaN();
 
-    for (const std::int64_t n : sizes) {
+    for (const Index n : sizes) {
         for (const auto& grid : grids) {
-            const std::int64_t gridRows = grid[0];
-            const std::int64_t gridCols = grid[1];
+            const Index gridRows = grid[0];
+            const Index gridCols = grid[1];
             const std::string where = "n = " + std::to_string(n) + ", grid " +
                                       std::to_string(gridRows) + " x " + std::to_string(gridCols);
 
             std::vector<int> seen(static_cast<std::size_t>(n * n), 0);
-            for (std::int64_t r = 0; r < gridRows; ++r) {
-                for (std::int64_t c = 0; c < gridCols; ++c) {
-                    const std::int64_t localRows = cyclicLocalCount(n, gridRows, r);
-                    const std::int64_t localCols = cyclicLocalCount(n, gridCols, c);
-                    const std::int64_t ld = localRows + 3;  // with padding
-                    std::vector<double> local(static_cast<std::size_t>(ld * std::max<std::int64_t>(localCols, 1)),
+            for (Index r = 0; r < gridRows; ++r) {
+                for (Index c = 0; c < gridCols; ++c) {
+                    const Index localRows = cyclicLocalCount(n, gridRows, r);
+                    const Index localCols = cyclicLocalCount(n, gridCols, c);
+                    const Index ld = localRows + 3;  // with padding
+                    std::vector<double> local(static_cast<std::size_t>(ld * std::max<Index>(localCols, 1)),
                                               sentinel);
                     fillLocalTestMatrix(n, seed, gridRows, gridCols, r, c, local.data(), ld);
 
-                    for (std::int64_t lj = 0; lj < localCols; ++lj) {
-                        for (std::int64_t li = 0; li < ld; ++li) {
+                    for (Index lj = 0; lj < localCols; ++lj) {
+                        for (Index li = 0; li < ld; ++li) {
                             const double v = local[static_cast<std::size_t>(li + lj * ld)];
                             if (li >= localRows) {
                                 if (!std::isnan(v)) {
@@ -122,8 +123,8 @@ void checkLocalFill()
                                 }
                                 continue;
                             }
-                            const std::int64_t i = li * gridRows + r;
-                            const std::int64_t j = lj * gridCols + c;
+                            const Index i = li * gridRows + r;
+                            const Index j = lj * gridCols + c;
                             if (v != testMatrixElement(seed, i, j)) {
                                 check(false, where + ": wrong value at (" + std::to_string(i) + ", " +
                                                  std::to_string(j) + ")");
@@ -143,7 +144,7 @@ void checkLocalFill()
     }
 }
 
-int dump(std::int64_t n, std::uint64_t seed, const char* path)
+int dump(Index n, std::uint64_t seed, const char* path)
 {
     std::FILE* file = std::fopen(path, "wb");
     if (file == nullptr) {
@@ -151,8 +152,8 @@ int dump(std::int64_t n, std::uint64_t seed, const char* path)
         return 1;
     }
     std::vector<double> column(static_cast<std::size_t>(n));
-    for (std::int64_t j = 0; j < n; ++j) {
-        for (std::int64_t i = 0; i < n; ++i) {
+    for (Index j = 0; j < n; ++j) {
+        for (Index i = 0; i < n; ++i) {
             column[static_cast<std::size_t>(i)] = testMatrixElement(seed, i, j);
         }
         // Raw doubles in native byte order: little-endian on all supported platforms.
@@ -161,11 +162,11 @@ int dump(std::int64_t n, std::uint64_t seed, const char* path)
     return std::fclose(file) == 0 ? 0 : 1;
 }
 
-int writeEigenvalues(std::int64_t n, std::uint64_t seed, const char* path)
+int writeEigenvalues(Index n, std::uint64_t seed, const char* path)
 {
     std::vector<double> a(static_cast<std::size_t>(n * n));
-    for (std::int64_t j = 0; j < n; ++j) {
-        for (std::int64_t i = 0; i < n; ++i) {
+    for (Index j = 0; j < n; ++j) {
+        for (Index i = 0; i < n; ++i) {
             a[static_cast<std::size_t>(i + j * n)] = testMatrixElement(seed, i, j);
         }
     }

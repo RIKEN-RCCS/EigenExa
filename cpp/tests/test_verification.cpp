@@ -41,27 +41,27 @@ void check(bool condition, const std::string& what, int rank)
 }
 
 /// Local part of a full column-major n x n matrix, with leading dimension ld.
-std::vector<double> localPart(const TestGrid& grid, std::int64_t n, const std::vector<double>& full,
-                              std::int64_t ld)
+std::vector<double> localPart(const TestGrid& grid, Index n, const std::vector<double>& full,
+                              Index ld)
 {
-    const std::int64_t localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
-    const std::int64_t localCols = cyclicLocalCount(n, grid.cols(), grid.myCol());
-    std::vector<double> local(static_cast<std::size_t>(ld * std::max<std::int64_t>(localCols, 1)), 0.0);
-    for (std::int64_t lj = 0; lj < localCols; ++lj) {
-        const std::int64_t j = lj * grid.cols() + grid.myCol();
-        for (std::int64_t li = 0; li < localRows; ++li) {
-            const std::int64_t i = li * grid.rows() + grid.myRow();
+    const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
+    const Index localCols = cyclicLocalCount(n, grid.cols(), grid.myCol());
+    std::vector<double> local(static_cast<std::size_t>(ld * std::max<Index>(localCols, 1)), 0.0);
+    for (Index lj = 0; lj < localCols; ++lj) {
+        const Index j = lj * grid.cols() + grid.myCol();
+        for (Index li = 0; li < localRows; ++li) {
+            const Index i = li * grid.rows() + grid.myRow();
             local[static_cast<std::size_t>(li + lj * ld)] = full[static_cast<std::size_t>(i + j * n)];
         }
     }
     return local;
 }
 
-std::vector<double> fullTestMatrix(std::int64_t n, std::uint64_t seed)
+std::vector<double> fullTestMatrix(Index n, std::uint64_t seed)
 {
     std::vector<double> a(static_cast<std::size_t>(n * n));
-    for (std::int64_t j = 0; j < n; ++j) {
-        for (std::int64_t i = 0; i < n; ++i) {
+    for (Index j = 0; j < n; ++j) {
+        for (Index i = 0; i < n; ++i) {
             a[static_cast<std::size_t>(i + j * n)] = testMatrixElement(seed, i, j);
         }
     }
@@ -69,14 +69,14 @@ std::vector<double> fullTestMatrix(std::int64_t n, std::uint64_t seed)
 }
 
 /// Serial residual and orthogonality on full matrices, by the definitions.
-void serialMeasures(std::int64_t n, const std::vector<double>& a, const std::vector<double>& w,
+void serialMeasures(Index n, const std::vector<double>& a, const std::vector<double>& w,
                     const std::vector<double>& z, double& residual, double& orthogonality)
 {
     double sumR = 0.0, sumA = 0.0, sumG = 0.0;
-    for (std::int64_t j = 0; j < n; ++j) {
-        for (std::int64_t i = 0; i < n; ++i) {
+    for (Index j = 0; j < n; ++j) {
+        for (Index i = 0; i < n; ++i) {
             double az = 0.0, ztz = 0.0;
-            for (std::int64_t k = 0; k < n; ++k) {
+            for (Index k = 0; k < n; ++k) {
                 az += a[static_cast<std::size_t>(i + k * n)] * z[static_cast<std::size_t>(k + j * n)];
                 ztz += z[static_cast<std::size_t>(k + i * n)] * z[static_cast<std::size_t>(k + j * n)];
             }
@@ -93,7 +93,7 @@ void serialMeasures(std::int64_t n, const std::vector<double>& a, const std::vec
 }
 
 /// All eigenvalues (ascending) and eigenvectors of a full symmetric matrix (DSYEVD).
-void eigendecomposition(std::int64_t n, std::vector<double> a, std::vector<double>& w,
+void eigendecomposition(Index n, std::vector<double> a, std::vector<double>& w,
                         std::vector<double>& z)
 {
     const LapackInt nn = n;
@@ -121,17 +121,17 @@ void runCases(char order, int rank)
     const std::string where0 = std::string("order ") + order + ", grid " +
                                std::to_string(grid.rows()) + " x " + std::to_string(grid.cols());
 
-    for (const std::int64_t n : {1, 7, 37, 100}) {
+    for (const Index n : {1, 7, 37, 100}) {
         const std::string where = where0 + ", n = " + std::to_string(n);
-        const std::int64_t localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
-        const std::int64_t ld = localRows + 5;  // padded
+        const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
+        const Index ld = localRows + 5;  // padded
 
         // 1. Known answer for arbitrary A, Z, w.
         {
             const std::vector<double> a = fullTestMatrix(n, 11);
             const std::vector<double> z = fullTestMatrix(n, 12);
             std::vector<double> w(static_cast<std::size_t>(n));
-            for (std::int64_t j = 0; j < n; ++j) {
+            for (Index j = 0; j < n; ++j) {
                 w[static_cast<std::size_t>(j)] = 0.25 * static_cast<double>(j) - 1.0;
             }
             double serialResidual = 0.0, serialOrthogonality = 0.0;
