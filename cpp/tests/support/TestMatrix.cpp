@@ -8,7 +8,7 @@
 
 namespace EigenExa::Testing {
 
-std::uint64_t splitMix64(std::uint64_t x)
+std::uint64_t TestMatrix::splitMix64(std::uint64_t x)
 {
     x += 0x9E3779B97F4A7C15ULL;
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
@@ -16,7 +16,7 @@ std::uint64_t splitMix64(std::uint64_t x)
     return x ^ (x >> 31);
 }
 
-double testMatrixElement(std::uint64_t seed, Index i, Index j)
+double TestMatrix::element(std::uint64_t seed, Index i, Index j)
 {
     const auto lo = static_cast<std::uint64_t>(std::min(i, j));
     const auto hi = static_cast<std::uint64_t>(std::max(i, j));
@@ -28,15 +28,15 @@ double testMatrixElement(std::uint64_t seed, Index i, Index j)
     return static_cast<double>(mantissa) * 0x1p-52;
 }
 
-Index cyclicLocalCount(Index n, Index nProcs, Index iProc)
+Index TestMatrix::cyclicLocalCount(Index n, Index nProcs, Index iProc)
 {
     return iProc < n ? (n - iProc + nProcs - 1) / nProcs : 0;
 }
 
-void fillLocalTestMatrix(Index n, std::uint64_t seed,
-                         Index gridRows, Index gridCols,
-                         Index myGridRow, Index myGridCol,
-                         double* local, Index ld)
+void TestMatrix::fillLocal(Index n, std::uint64_t seed,
+                           Index gridRows, Index gridCols,
+                           Index myGridRow, Index myGridCol,
+                           double* local, Index ld)
 {
     const Index localRows = cyclicLocalCount(n, gridRows, myGridRow);
     const Index localCols = cyclicLocalCount(n, gridCols, myGridCol);
@@ -46,7 +46,7 @@ void fillLocalTestMatrix(Index n, std::uint64_t seed,
         double* column = local + lj * ld;
         for (Index li = 0; li < localRows; ++li) {
             const Index i = li * gridRows + myGridRow;
-            column[li] = testMatrixElement(seed, i, j);
+            column[li] = element(seed, i, j);
         }
     }
 }

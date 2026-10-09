@@ -2,7 +2,7 @@
  * @file test_reference_layout.cpp
  * @brief LocalLayout and the cache padding agree exactly with the reference.
  *
- *  - cachePaddedLeadingDimension equals the reference's CSTAB_get_optdim for
+ *  - CachePadding::leadingDimension equals the reference's CSTAB_get_optdim for
  *    every minimum size 1 .. 50000 with the arguments the reference uses
  *    (unroll 6, windows 64/128 and 64/96), and for 1 .. 5000 with unroll
  *    factors 1 .. 16;
@@ -58,7 +58,7 @@ int main(int argc, char** argv)
         for (int minimum = 1; minimum <= 50000; ++minimum) {
             int expected = 0;
             CSTAB_get_optdim_c(minimum, 6, windows.first, windows.second, &expected);
-            const Index got = cachePaddedLeadingDimension(minimum, 6, windows.first, windows.second);
+            const Index got = CachePadding::leadingDimension(minimum, 6, windows.first, windows.second);
             check(got == expected, "padding(" + std::to_string(minimum) + ", windows " +
                                        std::to_string(windows.first) + "/" + std::to_string(windows.second) +
                                        ") = " + std::to_string(got) + ", reference " + std::to_string(expected),
@@ -70,7 +70,7 @@ int main(int argc, char** argv)
         for (int minimum = 1; minimum <= 5000; ++minimum) {
             int expected = 0;
             CSTAB_get_optdim_c(minimum, unroll, 64, 128, &expected);
-            const Index got = cachePaddedLeadingDimension(minimum, unroll, 64, 128);
+            const Index got = CachePadding::leadingDimension(minimum, unroll, 64, 128);
             check(got == expected, "padding(" + std::to_string(minimum) + ", unroll " + std::to_string(unroll) +
                                        ") = " + std::to_string(got) + ", reference " + std::to_string(expected),
                   rank);

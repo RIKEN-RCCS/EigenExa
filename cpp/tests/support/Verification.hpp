@@ -16,34 +16,58 @@
  */
 #pragma once
 
+#include "Lapack.hpp"
 #include "ProcessGrid.hpp"
 
 #include "EigenExa/Types.hpp"
 
 namespace EigenExa::Testing {
 
-/**
- * @brief Relative residual @f$\|AZ - Z\,\mathrm{diag}(w)\|_F / \|A\|_F@f$.
- * @param grid Process grid of the distribution.
- * @param n    Matrix size.
- * @param a    Local part of A, leading dimension @p lda.
- * @param lda  Leading dimension of @p a, at least max(1, local rows).
- * @param w    All n eigenvalues (on every process), in the order of Z's columns.
- * @param z    Local part of Z, leading dimension @p ldz.
- * @param ldz  Leading dimension of @p z, at least max(1, local rows).
- * @return The relative residual (0 for n = 0 or A = 0).
- */
-double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
-                        const double* w, const double* z, Index ldz);
+/// Accuracy measures of an eigendecomposition (stateless: static members only).
+class Verification {
+private:
+    /// ScaLAPACK descriptor of an n x n matrix in the element-cyclic layout (block size 1).
+    class CyclicDescriptor {
+    private:
+        Lapack::Int m_desc[Lapack::kDescriptorLength];
 
-/**
- * @brief Orthogonality error @f$\|Z^T Z - I\|_F / n@f$.
- * @param grid Process grid of the distribution.
- * @param n    Matrix size.
- * @param z    Local part of Z, leading dimension @p ldz.
- * @param ldz  Leading dimension of @p z, at least max(1, local rows).
- * @return The orthogonality error (0 for n = 0).
- */
-double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz);
+    public:
+        /// Describes an n x n matrix on @p grid with local leading dimension @p ld.
+        CyclicDescriptor(const ProcessGrid& grid, Index n, Index ld);
+
+        /// The descriptor array, as passed to ScaLAPACK.
+        const Lapack::Int* data() const { return m_desc; }
+    };
+
+    /// Frobenius norm of a distributed n x n matrix.
+    static double frobeniusNorm(Index n, const double* a, const CyclicDescriptor& desc);
+
+public:
+    Verification() = delete;
+
+    /**
+     * @brief Relative residual @f$\|AZ - Z\,\mathrm{diag}(w)\|_F / \|A\|_F@f$.
+     * @param grid Process grid of the distribution.
+     * @param n    Matrix size.
+     * @param a    Local part of A, leading dimension @p lda.
+     * @param lda  Leading dimension of @p a, at least max(1, local rows).
+     * @param w    All n eigenvalues (on every process), in the order of Z's columns.
+     * @param z    Local part of Z, leading dimension @p ldz.
+     * @param ldz  Leading dimension of @p z, at least max(1, local rows).
+     * @return The relative residual (0 for n = 0 or A = 0).
+     */
+    static double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
+                                   const double* w, const double* z, Index ldz);
+
+    /**
+     * @brief Orthogonality error @f$\|Z^T Z - I\|_F / n@f$.
+     * @param grid Process grid of the distribution.
+     * @param n    Matrix size.
+     * @param z    Local part of Z, leading dimension @p ldz.
+     * @param ldz  Leading dimension of @p z, at least max(1, local rows).
+     * @return The orthogonality error (0 for n = 0).
+     */
+    static double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz);
+};
 
 }  // namespace EigenExa::Testing

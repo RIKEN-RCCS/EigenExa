@@ -25,6 +25,19 @@ add_executable(test_mpi_smoke test_mpi_smoke.cpp)
 target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
 eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
+# --- MPI wrappers with 64-bit counts (src/MPI.hpp).
+add_executable(test_mpi_wrappers test_mpi_wrappers.cpp)
+target_include_directories(test_mpi_wrappers PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(test_mpi_wrappers PRIVATE EigenExa::PentaSolver)
+eigenexa_add_mpi_test(mpi_wrappers test_mpi_wrappers)
+if(EIGENEXA_LARGE_TESTS)
+    # Messages above 2^31 elements; about 2.2 GB per process.
+    add_test(NAME mpi_wrappers_large
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:test_mpi_wrappers> ${MPIEXEC_POSTFLAGS} --large)
+    set_tests_properties(mpi_wrappers_large PROPERTIES PROCESSORS 2 TIMEOUT 1200 LABELS large)
+endif()
+
 # --- LocalLayout (include/EigenExa/LocalLayout.hpp) and the cache padding.
 add_executable(test_local_layout test_local_layout.cpp)
 target_include_directories(test_local_layout PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -36,7 +49,7 @@ add_executable(test_process_grid test_process_grid.cpp)
 target_link_libraries(test_process_grid PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(process_grid test_process_grid)
 
-# --- Log and the checked conversion Index -> LapackInt (src/Lapack.hpp).
+# --- Log and the checked conversion Index -> Lapack::Int (src/Lapack.hpp).
 add_executable(test_log test_log.cpp)
 target_include_directories(test_log PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(test_log PRIVATE EigenExa::PentaSolver)
@@ -55,13 +68,13 @@ foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
         PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}${np}\\] FAIL: deliberate failure \\(code 7\\)")
 endforeach()
 
-# toLapackInt(2^40): a fatal error with 32-bit LAPACK integers, exact with 64-bit ones.
+# Lapack::toInt(2^40): a fatal error with 32-bit LAPACK integers, exact with 64-bit ones.
 add_test(NAME log_overflow
          COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
                  $<TARGET_FILE:test_log> ${MPIEXEC_POSTFLAGS} --overflow)
 if(EIGENEXA_ILP64)
     set_tests_properties(log_overflow PROPERTIES TIMEOUT 60
-        PASS_REGULAR_EXPRESSION "toLapackInt\\(2\\^40\\) = 1099511627776")
+        PASS_REGULAR_EXPRESSION "Lapack::toInt\\(2\\^40\\) = 1099511627776")
 else()
     set_tests_properties(log_overflow PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}1\\] FAIL: n = 1099511627776 does not fit")

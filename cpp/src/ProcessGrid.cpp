@@ -69,13 +69,13 @@ ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
     // itself: only its processes take part, and BLACS ranks are ranks in
     // m_comm (unlike the reference, which maps ranks of MPI_COMM_WORLD).
     // BLACS fills the grid in the same order as rankOf().
-    m_blacsContext = static_cast<LapackInt>(MPI_Comm_c2f(m_comm));
-    const LapackInt nprow = m_rows;
-    const LapackInt npcol = m_cols;
+    m_blacsContext = static_cast<Lapack::Int>(MPI_Comm_c2f(m_comm));
+    const Lapack::Int nprow = m_rows;
+    const Lapack::Int npcol = m_cols;
     const char blacsOrder = (m_order == GridOrder::RowMajor) ? 'R' : 'C';
     blacs_gridinit_(&m_blacsContext, &blacsOrder, &nprow, &npcol, 1);
 
-    LapackInt r = 0, c = 0, pr = 0, pc = 0;
+    Lapack::Int r = 0, c = 0, pr = 0, pc = 0;
     blacs_gridinfo_(&m_blacsContext, &r, &c, &pr, &pc);
     if (r != m_rows || c != m_cols || pr != m_myRow || pc != m_myCol) {
         Log::fail("ProcessGrid: BLACS placed this process at (" + std::to_string(pr) + ", " +

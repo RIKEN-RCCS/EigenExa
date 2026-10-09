@@ -86,7 +86,7 @@ void checkMapping(Index n, int gridRows, int gridCols)
 void checkPadding()
 {
     for (Index minimum = 1; minimum <= 20000; minimum += 7) {
-        const Index ld = cachePaddedLeadingDimension(minimum, 6, 64, 128);
+        const Index ld = CachePadding::leadingDimension(minimum, 6, 64, 128);
         check(ld >= minimum, "padding below the minimum for " + std::to_string(minimum));
         // The search starts at an odd multiple of 32 and only grows past
         // forbidden windows, so the result is never far above the minimum.

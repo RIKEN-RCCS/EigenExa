@@ -33,56 +33,62 @@
 
 namespace EigenExa::Testing {
 
-/**
- * @brief SplitMix64 finaliser (S. Vigna): a bijective 64-bit integer hash.
- * @param x Input value.
- * @return Hashed value; all arithmetic is modulo @f$2^{64}@f$.
- */
-std::uint64_t splitMix64(std::uint64_t x);
+/// Deterministic symmetric test matrices (stateless: static members only).
+class TestMatrix {
+public:
+    TestMatrix() = delete;
 
-/**
- * @brief One element of the test matrix.
- * @param seed Seed selecting the matrix.
- * @param i    Global row index (0-based).
- * @param j    Global column index (0-based).
- * @return @f$A_{ij} = A_{ji}@f$, a value in [-1, 1).
- */
-double testMatrixElement(std::uint64_t seed, Index i, Index j);
+    /**
+     * @brief SplitMix64 finaliser (S. Vigna): a bijective 64-bit integer hash.
+     * @param x Input value.
+     * @return Hashed value; all arithmetic is modulo @f$2^{64}@f$.
+     */
+    static std::uint64_t splitMix64(std::uint64_t x);
 
-/**
- * @brief Number of global indices in [0, n) owned by process @p iProc out of
- *        @p nProcs in the element-cyclic distribution.
- *
- * Global index g is owned by process g mod nProcs, as local index g div nProcs.
- *
- * @param n      Global size.
- * @param nProcs Number of processes along this dimension.
- * @param iProc  Process coordinate along this dimension, 0 <= iProc < nProcs.
- * @return Number of local indices.
- */
-Index cyclicLocalCount(Index n, Index nProcs, Index iProc);
+    /**
+     * @brief One element of the test matrix.
+     * @param seed Seed selecting the matrix.
+     * @param i    Global row index (0-based).
+     * @param j    Global column index (0-based).
+     * @return @f$A_{ij} = A_{ji}@f$, a value in [-1, 1).
+     */
+    static double element(std::uint64_t seed, Index i, Index j);
 
-/**
- * @brief Fills one process's part of the test matrix, element-cyclic layout.
- *
- * This is EigenExa's 2D distribution: global row i belongs to grid row
- * i mod gridRows (local row i div gridRows), global column j to grid column
- * j mod gridCols (local column j div gridCols). The local part is stored
- * column-major with leading dimension @p ld. Padding (local rows beyond the
- * owned ones, up to @p ld) is not touched.
- *
- * @param n         Global matrix size.
- * @param seed      Seed selecting the matrix.
- * @param gridRows  Number of process grid rows.
- * @param gridCols  Number of process grid columns.
- * @param myGridRow This process's grid row, 0 <= myGridRow < gridRows.
- * @param myGridCol This process's grid column, 0 <= myGridCol < gridCols.
- * @param local     Local array, at least ld * (number of local columns) elements.
- * @param ld        Leading dimension, at least the number of local rows.
- */
-void fillLocalTestMatrix(Index n, std::uint64_t seed,
-                         Index gridRows, Index gridCols,
-                         Index myGridRow, Index myGridCol,
-                         double* local, Index ld);
+    /**
+     * @brief Number of global indices in [0, n) owned by process @p iProc out of
+     *        @p nProcs in the element-cyclic distribution.
+     *
+     * Global index g is owned by process g mod nProcs, as local index g div nProcs.
+     *
+     * @param n      Global size.
+     * @param nProcs Number of processes along this dimension.
+     * @param iProc  Process coordinate along this dimension, 0 <= iProc < nProcs.
+     * @return Number of local indices.
+     */
+    static Index cyclicLocalCount(Index n, Index nProcs, Index iProc);
+
+    /**
+     * @brief Fills one process's part of the test matrix, element-cyclic layout.
+     *
+     * This is EigenExa's 2D distribution: global row i belongs to grid row
+     * i mod gridRows (local row i div gridRows), global column j to grid column
+     * j mod gridCols (local column j div gridCols). The local part is stored
+     * column-major with leading dimension @p ld. Padding (local rows beyond the
+     * owned ones, up to @p ld) is not touched.
+     *
+     * @param n         Global matrix size.
+     * @param seed      Seed selecting the matrix.
+     * @param gridRows  Number of process grid rows.
+     * @param gridCols  Number of process grid columns.
+     * @param myGridRow This process's grid row, 0 <= myGridRow < gridRows.
+     * @param myGridCol This process's grid column, 0 <= myGridCol < gridCols.
+     * @param local     Local array, at least ld * (number of local columns) elements.
+     * @param ld        Leading dimension, at least the number of local rows.
+     */
+    static void fillLocal(Index n, std::uint64_t seed,
+                          Index gridRows, Index gridCols,
+                          Index myGridRow, Index myGridCol,
+                          double* local, Index ld);
+};
 
 }  // namespace EigenExa::Testing

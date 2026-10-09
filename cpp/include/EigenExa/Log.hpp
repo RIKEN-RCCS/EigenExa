@@ -19,13 +19,27 @@
 
 #include <mpi.h>
 
+#include <string>
 #include <string_view>
 
 namespace EigenExa {
 
-/// Logging and fatal-error handling.
+/// Logging and fatal-error handling (stateless: static members only).
 class Log {
+private:
+    /// "YYYY-MM-DD hh:mm:ss.mmm" in local time.
+    static std::string timestamp();
+
+    /// Rank of the calling process in @p comm.
+    static int rankIn(MPI_Comm comm);
+
+    /// Writes one complete line (format above) to stderr, in a single write.
+    static void writeLine(std::string_view level, std::string_view message, MPI_Comm comm, int rank,
+                          std::string_view suffix = {});
+
 public:
+    Log() = delete;
+
     /**
      * @brief Informational message (e.g. stage timings).
      *

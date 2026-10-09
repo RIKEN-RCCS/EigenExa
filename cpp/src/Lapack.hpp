@@ -2,11 +2,12 @@
  * @file Lapack.hpp
  * @brief Declarations of the BLAS / LAPACK / ScaLAPACK / BLACS routines used.
  *
- * Library-internal. Only the routines actually used are declared here
- * (doc/C++PORT.md, D7), with their Fortran calling convention:
+ * Library-internal. The class Lapack holds the integer type of the libraries
+ * and the checked conversion to it. Only the routines actually used are
+ * declared here (doc/C++PORT.md, D7), with their Fortran calling convention:
  *  - symbol names in lower case with a trailing underscore;
  *  - all arguments by pointer;
- *  - integers of type LapackInt (32-bit for LP64 libraries, 64-bit for ILP64);
+ *  - integers of type Lapack::Int (32-bit for LP64 libraries, 64-bit for ILP64);
  *  - for every CHARACTER argument, a hidden length argument of type
  *    std::size_t, appended after all regular arguments, in the same order.
  *    Several of these routines are written in Fortran (e.g. PDLANGE, DSYEVD)
@@ -30,98 +31,104 @@
 
 namespace EigenExa {
 
-/**
- * @brief Integer type of the linked BLAS / LAPACK / ScaLAPACK / BLACS.
- *
- * 64-bit with ILP64 libraries (EIGENEXA_ILP64 = 1), 32-bit otherwise
- * (doc/C++PORT.md, D5).
- */
+/// Connection to the linked BLAS / LAPACK / ScaLAPACK / BLACS (stateless).
+class Lapack {
+public:
+    Lapack() = delete;
+
+    /**
+     * @brief Integer type of the linked libraries.
+     *
+     * 64-bit with ILP64 libraries (EIGENEXA_ILP64 = 1), 32-bit otherwise
+     * (doc/C++PORT.md, D5).
+     */
 #if EIGENEXA_ILP64
-using LapackInt = std::int64_t;
+    using Int = std::int64_t;
 #else
-using LapackInt = int;
+    using Int = int;
 #endif
 
-/// Number of entries of a ScaLAPACK array descriptor.
-inline constexpr int kDescriptorLength = 9;
+    /// Number of entries of a ScaLAPACK array descriptor.
+    static constexpr int kDescriptorLength = 9;
 
-/**
- * @brief Converts an Index to LapackInt, failing if it does not fit.
- *
- * With ILP64 libraries every Index fits. With LP64 libraries (32-bit
- * integers, e.g. the macOS development builds) a value outside the int range
- * is a fatal error (Log::fail) instead of a silent overflow.
- *
- * @param value Value to convert.
- * @param what  Short description of the value for the error message, e.g. "n".
- * @param comm  Communicator passed to Log::fail.
- * @return The value as LapackInt.
- */
-inline LapackInt toLapackInt(Index value, std::string_view what, MPI_Comm comm)
-{
-    if constexpr (sizeof(LapackInt) < sizeof(Index)) {
-        if (value < std::numeric_limits<LapackInt>::min() ||
-            value > std::numeric_limits<LapackInt>::max()) {
-            Log::fail(std::string(what) + " = " + std::to_string(value) +
-                          " does not fit into the 32-bit integers of the linked "
-                          "BLAS/LAPACK/ScaLAPACK (build with EIGENEXA_ILP64=ON)",
-                      comm, 1);
+    /**
+     * @brief Converts an Index to Lapack::Int, failing if it does not fit.
+     *
+     * With ILP64 libraries every Index fits. With LP64 libraries (32-bit
+     * integers, e.g. the macOS development builds) a value outside the int
+     * range is a fatal error (Log::fail) instead of a silent overflow.
+     *
+     * @param value Value to convert.
+     * @param what  Short description of the value for the error message, e.g. "n".
+     * @param comm  Communicator passed to Log::fail.
+     * @return The value as Lapack::Int.
+     */
+    static Int toInt(Index value, std::string_view what, MPI_Comm comm)
+    {
+        if constexpr (sizeof(Int) < sizeof(Index)) {
+            if (value < std::numeric_limits<Int>::min() || value > std::numeric_limits<Int>::max()) {
+                Log::fail(std::string(what) + " = " + std::to_string(value) +
+                              " does not fit into the 32-bit integers of the linked "
+                              "BLAS/LAPACK/ScaLAPACK (build with EIGENEXA_ILP64=ON)",
+                          comm, 1);
+            }
         }
+        return static_cast<Int>(value);
     }
-    return static_cast<LapackInt>(value);
-}
+};
 
-}  // namespace EigenExa
-
+// Declarations of the external routines. They have C linkage (their symbol
+// names are exactly the Fortran ones); declaring them inside the namespace
+// only lets them use Lapack::Int.
 extern "C" {
-
-using EigenExa::LapackInt;
 
 // ---- BLACS -----------------------------------------------------------------
 
 /// BLACS_GRIDINIT: creates a process grid in the system context `ictxt`.
-void blacs_gridinit_(LapackInt* ictxt, const char* order, const LapackInt* nprow,
-                     const LapackInt* npcol, std::size_t orderLength);
+void blacs_gridinit_(Lapack::Int* ictxt, const char* order, const Lapack::Int* nprow,
+                     const Lapack::Int* npcol, std::size_t orderLength);
 
 /// BLACS_GRIDINFO: grid shape and this process's coordinates.
-void blacs_gridinfo_(const LapackInt* ictxt, LapackInt* nprow, LapackInt* npcol,
-                     LapackInt* myrow, LapackInt* mycol);
+void blacs_gridinfo_(const Lapack::Int* ictxt, Lapack::Int* nprow, Lapack::Int* npcol,
+                     Lapack::Int* myrow, Lapack::Int* mycol);
 
 /// BLACS_GRIDEXIT: releases a process grid.
-void blacs_gridexit_(const LapackInt* ictxt);
+void blacs_gridexit_(const Lapack::Int* ictxt);
 
 // ---- ScaLAPACK tools -------------------------------------------------------
 
 /// NUMROC: number of rows or columns of a distributed matrix owned by a process.
-LapackInt numroc_(const LapackInt* n, const LapackInt* nb, const LapackInt* iproc,
-                  const LapackInt* isrcproc, const LapackInt* nprocs);
+Lapack::Int numroc_(const Lapack::Int* n, const Lapack::Int* nb, const Lapack::Int* iproc,
+                    const Lapack::Int* isrcproc, const Lapack::Int* nprocs);
 
 /// DESCINIT: initialises an array descriptor.
-void descinit_(LapackInt* desc, const LapackInt* m, const LapackInt* n, const LapackInt* mb,
-               const LapackInt* nb, const LapackInt* irsrc, const LapackInt* icsrc,
-               const LapackInt* ictxt, const LapackInt* lld, LapackInt* info);
+void descinit_(Lapack::Int* desc, const Lapack::Int* m, const Lapack::Int* n, const Lapack::Int* mb,
+               const Lapack::Int* nb, const Lapack::Int* irsrc, const Lapack::Int* icsrc,
+               const Lapack::Int* ictxt, const Lapack::Int* lld, Lapack::Int* info);
 
 // ---- PBLAS / ScaLAPACK -----------------------------------------------------
 
 /// PDGEMM: sub(C) := alpha op(sub(A)) op(sub(B)) + beta sub(C).
-void pdgemm_(const char* transa, const char* transb, const LapackInt* m, const LapackInt* n,
-             const LapackInt* k, const double* alpha, const double* a, const LapackInt* ia,
-             const LapackInt* ja, const LapackInt* desca, const double* b, const LapackInt* ib,
-             const LapackInt* jb, const LapackInt* descb, const double* beta, double* c,
-             const LapackInt* ic, const LapackInt* jc, const LapackInt* descc,
+void pdgemm_(const char* transa, const char* transb, const Lapack::Int* m, const Lapack::Int* n,
+             const Lapack::Int* k, const double* alpha, const double* a, const Lapack::Int* ia,
+             const Lapack::Int* ja, const Lapack::Int* desca, const double* b, const Lapack::Int* ib,
+             const Lapack::Int* jb, const Lapack::Int* descb, const double* beta, double* c,
+             const Lapack::Int* ic, const Lapack::Int* jc, const Lapack::Int* descc,
              std::size_t transaLength, std::size_t transbLength);
 
 /// PDLANGE: norm of a distributed matrix ('M', '1', 'I' or 'F').
-double pdlange_(const char* norm, const LapackInt* m, const LapackInt* n, const double* a,
-                const LapackInt* ia, const LapackInt* ja, const LapackInt* desca, double* work,
+double pdlange_(const char* norm, const Lapack::Int* m, const Lapack::Int* n, const double* a,
+                const Lapack::Int* ia, const Lapack::Int* ja, const Lapack::Int* desca, double* work,
                 std::size_t normLength);
 
 // ---- LAPACK ----------------------------------------------------------------
 
 /// DSYEVD: all eigenvalues and (optionally) eigenvectors of a symmetric matrix.
-void dsyevd_(const char* jobz, const char* uplo, const LapackInt* n, double* a,
-             const LapackInt* lda, double* w, double* work, const LapackInt* lwork,
-             LapackInt* iwork, const LapackInt* liwork, LapackInt* info,
+void dsyevd_(const char* jobz, const char* uplo, const Lapack::Int* n, double* a,
+             const Lapack::Int* lda, double* w, double* work, const Lapack::Int* lwork,
+             Lapack::Int* iwork, const Lapack::Int* liwork, Lapack::Int* info,
              std::size_t jobzLength, std::size_t uploLength);
 
 }  // extern "C"
+
+}  // namespace EigenExa

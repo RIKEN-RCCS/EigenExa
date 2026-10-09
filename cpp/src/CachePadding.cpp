@@ -8,26 +8,7 @@
 
 namespace EigenExa {
 
-namespace {
-
-// Cache parameters of the reference (src/CSTAB.h), in bytes.
-constexpr Index kL1Size = 64 * 1024;
-constexpr Index kL1Ways = 4;
-constexpr Index kL1LineSize = 256;
-constexpr Index kL2Size = 8 * 1024 * 1024;
-constexpr Index kL2Ways = 16;
-
-// The same in doubles.
-constexpr Index kL1SetStride = kL1Size / kL1Ways / 8;   // L1_LSIZE  = 2048
-constexpr Index kL1Line = kL1LineSize / 8;              // L1_WINDOW = 32
-constexpr Index kL2SetStride = kL2Size / kL2Ways / 8;   // L2_LSIZE  = 65536
-
-/**
- * If some multiple k * ld (k = 1 .. maxMultiple) lies within +-window/2 of a
- * multiple of setStride, returns how much ld must grow to leave the window
- * (for the first such k); otherwise 0.
- */
-Index growthToLeaveWindow(Index ld, Index maxMultiple, Index setStride, Index window)
+Index CachePadding::growthToLeaveWindow(Index ld, Index maxMultiple, Index setStride, Index window)
 {
     for (Index k = 1; k <= maxMultiple; ++k) {
         // Distance of k * ld to the nearest multiple of setStride, in [-setStride/2, setStride/2).
@@ -39,9 +20,7 @@ Index growthToLeaveWindow(Index ld, Index maxMultiple, Index setStride, Index wi
     return 0;
 }
 
-}  // namespace
-
-Index cachePaddedLeadingDimension(Index minimumSize, Index unroll, Index windowL1, Index windowL2)
+Index CachePadding::leadingDimension(Index minimumSize, Index unroll, Index windowL1, Index windowL2)
 {
     // Columns touched at the same time per cache way (as in the reference:
     // floor((1.2 unroll - 1) / ways) + 1).

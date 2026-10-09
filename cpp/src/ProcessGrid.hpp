@@ -37,7 +37,7 @@ private:
     int m_myRow = 0;
     int m_myCol = 0;
     GridOrder m_order = GridOrder::ColumnMajor;
-    LapackInt m_blacsContext = -1;
+    Lapack::Int m_blacsContext = -1;
 
 public:
     /**
@@ -75,7 +75,7 @@ public:
     int myRow() const { return m_myRow; }           ///< My grid row, 0-based.
     int myCol() const { return m_myCol; }           ///< My grid column, 0-based.
     GridOrder order() const { return m_order; }     ///< Rank order of the grid.
-    LapackInt blacsContext() const { return m_blacsContext; }  ///< BLACS context of the grid.
+    Lapack::Int blacsContext() const { return m_blacsContext; }  ///< BLACS context of the grid.
 
     /// Rank in comm() of the process at grid position (@p row, @p col).
     int rankOf(int row, int col) const;

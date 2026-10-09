@@ -47,6 +47,9 @@ set(EIGENEXA_REFERENCE_PREFIX "${PROJECT_SOURCE_DIR}/.." CACHE PATH
 set(EIGENEXA_TEST_NPROCS "1;2;4" CACHE STRING
     "Numbers of MPI processes each MPI test is run with")
 
+option(EIGENEXA_LARGE_TESTS
+    "Also run tests with messages above 2^31 elements (about 2.2 GB per process)" OFF)
+
 option(EIGENEXA_PYTHON_TESTS
     "Build the tests that compare with Python/numpy (requires Python 3 with numpy)" ON)
 
@@ -71,6 +74,31 @@ find_package(MPI REQUIRED COMPONENTS CXX)
 find_package(OpenMP REQUIRED COMPONENTS CXX)
 include(EigenExaMath)        # defines EigenExa::Math
 
+# MPI-4 large-count functions (MPI_Bcast_c, ...)? Used by src/MPI.cpp when
+# available; otherwise large messages are split into chunks (D6).
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_LIBRARIES MPI::MPI_CXX)
+check_cxx_source_compiles("
+#include <mpi.h>
+int main()
+{
+    double x = 0;
+    MPI_Count n = 1;
+    MPI_Request r;
+    MPI_Bcast_c(&x, n, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+    MPI_Allreduce_c(MPI_IN_PLACE, &x, n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Send_c(&x, n, MPI_DOUBLE, 0, 0, MPI_COMM_WORLD);
+    MPI_Recv_c(&x, n, MPI_DOUBLE, 0, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+    MPI_Isend_c(&x, n, MPI_DOUBLE, 0, 0, MPI_COMM_WORLD, &r);
+    MPI_Irecv_c(&x, n, MPI_DOUBLE, 0, 0, MPI_COMM_WORLD, &r);
+    MPI_Allgather_c(&x, n, MPI_DOUBLE, &x, n, MPI_DOUBLE, MPI_COMM_WORLD);
+    return 0;
+}" EIGENEXA_HAVE_MPI_LARGE_COUNT)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(NOT EIGENEXA_HAVE_MPI_LARGE_COUNT)
+    set(EIGENEXA_HAVE_MPI_LARGE_COUNT OFF)
+endif()
+
 # ---------------------------------------------------------------------------
 # Library
 # ---------------------------------------------------------------------------
@@ -82,6 +110,7 @@ add_library(EigenExaPenta
     src/CachePadding.cpp
     src/LocalLayout.cpp
     src/Log.cpp
+    src/MPI.cpp
     src/ProcessGrid.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
@@ -93,6 +122,10 @@ target_link_libraries(EigenExaPenta PUBLIC
     MPI::MPI_CXX
     OpenMP::OpenMP_CXX
     EigenExa::Math)
+# Keep the deprecated MPI C++ bindings (a global namespace MPI, removed from the
+# standard in MPI-3) out of mpi.h: they would clash with EigenExa::MPI after
+# `using namespace EigenExa;` (MPICH, Intel MPI, some Open MPI builds).
+target_compile_definitions(EigenExaPenta PUBLIC MPICH_SKIP_MPICXX OMPI_SKIP_MPICXX)
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -115,3 +148,5 @@ message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
 message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE}")
 message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS}")
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")
+message(STATUS "EigenExa: MPI large count = ${EIGENEXA_HAVE_MPI_LARGE_COUNT}")
+message(STATUS "EigenExa: large tests     = ${EIGENEXA_LARGE_TESTS}")

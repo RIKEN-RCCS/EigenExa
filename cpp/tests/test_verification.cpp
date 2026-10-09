@@ -44,8 +44,8 @@ void check(bool condition, const std::string& what, int rank)
 std::vector<double> localPart(const ProcessGrid& grid, Index n, const std::vector<double>& full,
                               Index ld)
 {
-    const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
-    const Index localCols = cyclicLocalCount(n, grid.cols(), grid.myCol());
+    const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
+    const Index localCols = TestMatrix::cyclicLocalCount(n, grid.cols(), grid.myCol());
     std::vector<double> local(static_cast<std::size_t>(ld * std::max<Index>(localCols, 1)), 0.0);
     for (Index lj = 0; lj < localCols; ++lj) {
         const Index j = lj * grid.cols() + grid.myCol();
@@ -62,7 +62,7 @@ std::vector<double> fullTestMatrix(Index n, std::uint64_t seed)
     std::vector<double> a(static_cast<std::size_t>(n * n));
     for (Index j = 0; j < n; ++j) {
         for (Index i = 0; i < n; ++i) {
-            a[static_cast<std::size_t>(i + j * n)] = testMatrixElement(seed, i, j);
+            a[static_cast<std::size_t>(i + j * n)] = TestMatrix::element(seed, i, j);
         }
     }
     return a;
@@ -96,16 +96,16 @@ void serialMeasures(Index n, const std::vector<double>& a, const std::vector<dou
 void eigendecomposition(Index n, std::vector<double> a, std::vector<double>& w,
                         std::vector<double>& z)
 {
-    const LapackInt nn = n;
+    const Lapack::Int nn = n;
     w.assign(static_cast<std::size_t>(n), 0.0);
-    LapackInt lwork = -1, liwork = -1, info = 0, iworkQuery = 0;
+    Lapack::Int lwork = -1, liwork = -1, info = 0, iworkQuery = 0;
     double workQuery = 0.0;
     dsyevd_("V", "L", &nn, a.data(), &nn, w.data(), &workQuery, &lwork, &iworkQuery, &liwork, &info,
             1, 1);
-    lwork = static_cast<LapackInt>(workQuery);
+    lwork = static_cast<Lapack::Int>(workQuery);
     liwork = iworkQuery;
     std::vector<double> work(static_cast<std::size_t>(lwork));
-    std::vector<LapackInt> iwork(static_cast<std::size_t>(liwork));
+    std::vector<Lapack::Int> iwork(static_cast<std::size_t>(liwork));
     dsyevd_("V", "L", &nn, a.data(), &nn, w.data(), work.data(), &lwork, iwork.data(), &liwork,
             &info, 1, 1);
     if (info != 0) {
@@ -124,7 +124,7 @@ void runCases(GridOrder order, int rank)
 
     for (const Index n : {1, 7, 37, 100}) {
         const std::string where = where0 + ", n = " + std::to_string(n);
-        const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
+        const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
         const Index ld = localRows + 5;  // padded
 
         // 1. Known answer for arbitrary A, Z, w.
@@ -140,8 +140,9 @@ void runCases(GridOrder order, int rank)
 
             const std::vector<double> aLocal = localPart(grid, n, a, ld);
             const std::vector<double> zLocal = localPart(grid, n, z, ld);
-            const double residual = relativeResidual(grid, n, aLocal.data(), ld, w.data(), zLocal.data(), ld);
-            const double orthogonality = orthogonalityError(grid, n, zLocal.data(), ld);
+            const double residual =
+                Verification::relativeResidual(grid, n, aLocal.data(), ld, w.data(), zLocal.data(), ld);
+            const double orthogonality = Verification::orthogonalityError(grid, n, zLocal.data(), ld);
 
             const double dr = std::abs(residual - serialResidual) / serialResidual;
             const double dg = std::abs(orthogonality - serialOrthogonality) / serialOrthogonality;
@@ -159,8 +160,9 @@ void runCases(GridOrder order, int rank)
 
             const std::vector<double> aLocal = localPart(grid, n, a, ld);
             const std::vector<double> zLocal = localPart(grid, n, z, ld);
-            const double residual = relativeResidual(grid, n, aLocal.data(), ld, w.data(), zLocal.data(), ld);
-            const double orthogonality = orthogonalityError(grid, n, zLocal.data(), ld);
+            const double residual =
+                Verification::relativeResidual(grid, n, aLocal.data(), ld, w.data(), zLocal.data(), ld);
+            const double orthogonality = Verification::orthogonalityError(grid, n, zLocal.data(), ld);
 
             check(residual < 1e-13, where + ": LAPACK residual " + std::to_string(residual), rank);
             check(orthogonality < 1e-14, where + ": LAPACK orthogonality " + std::to_string(orthogonality), rank);

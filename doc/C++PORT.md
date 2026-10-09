@@ -115,11 +115,11 @@ Two integer types, and nothing else for sizes and indices:
 - `EigenExa::Index = std::int64_t` is used for **every** size, index and
   offset in our own code, including global indices (Kon: matrices with more
   than 2^31 rows are not excluded in the future).
-- `EigenExa::LapackInt` is the integer type of the linked BLAS / LAPACK /
+- `EigenExa::Lapack::Int` is the integer type of the linked BLAS / LAPACK /
   ScaLAPACK / BLACS. It is `std::int64_t` with MKL ILP64 (Linux target) and
   `int` with LP64 libraries (macOS development builds). Chosen at build time.
-- Every conversion `Index -> LapackInt` goes through one checked function
-  that fails loudly if the value does not fit. So on macOS a too-large problem
+- Every conversion `Index -> Lapack::Int` goes through one checked function
+  (`Lapack::toInt`) that fails loudly if the value does not fit. So on macOS a too-large problem
   gives a clear error instead of silent overflow.
 
 ### D6. MPI. **Agreed**
@@ -128,7 +128,7 @@ Two integer types, and nothing else for sizes and indices:
   duplicates it (`MPI_Comm_dup`, as the Fortran does) so that its messages
   never mix with the caller's.
 - MPI counts are `int` in the classic API. All MPI calls go through a small
-  set of wrappers that take `Index` counts. They use the MPI-4 large-count
+  set of wrappers that take `Index` counts (class `EigenExa::MPI`). They use the MPI-4 large-count
   functions (`MPI_Bcast_c`, ...) when the MPI library provides them (checked
   at configure time), and split large messages into chunks otherwise.
 - Index arrays are sent as `MPI_INT64_T`.
@@ -233,6 +233,29 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
   (`m_size`, `m_blacsContext`); the `private` section comes before the
   `public` one (Kon, step 1.2 review). Plain data structs with public fields
   keep plain names.
+- Every semantic unit is a class; namespaces only group classes (Kon, step
+  1.4 review). A unit without state (`Log`, `MPI`, `Lapack`, `CachePadding`,
+  `Version`, the test helpers `TestMatrix` and `Verification`) is a class
+  with a deleted constructor and static members only, so that a call always
+  names its unit (`MPI::bcast`, `Lapack::toInt`). Namespaces: `EigenExa`
+  (the library), `EigenExa::Testing` (test support).
+- Helpers, constants and state belong to their class as private members,
+  also when only one `.cpp` file uses them (Kon, step 1.4 review): e.g.
+  `MPI::pathFor`, `MPI::m_chunkLimit`, `Log::timestamp`,
+  `LocalLayout::workspaceExtent`. No anonymous namespaces in the library or
+  the test support. Private static data members are named `m_` like other
+  data members; constants `k` + CamelCase (`kDefaultChunkLimit`).
+- Exceptions: the declarations of the external Fortran routines
+  (`extern "C"` in `src/Lapack.hpp`: `pdgemm_`, `descinit_`, ...), which are
+  the libraries' interface, not ours; and the test and benchmark programs
+  (`tests/test_*.cpp`, `benchmarks/*.cpp`), whose `main` helpers (failure
+  counter, `check`, option parsing) stay file-local.
+
+  Access for tests to private members goes through a friend class in
+  `EigenExa::Testing` that the test defines (e.g. `Testing::MPIAccess`), not
+  through public "for testing" functions.
+- `Version` has `string()`, `ilp64()` and `buildInfo()`; not `major()` /
+  `minor()`, which are macros in glibc's `<sys/sysmacros.h>`.
 - Every function has a Doxygen comment (`/** ... */`, `@brief`, `@param`,
   `@return`) stating: what it computes (in math), the distribution of its
   inputs and outputs, and which Fortran routine (file and lines) it replaces.
@@ -359,6 +382,7 @@ public:
 | `MBAND` (2)                | half-bandwidth of `T` (pentadiagonal)             | `kHalfBandwidth`          |
 | `SIGMA`                    | scaling factor                                    | `scale`                   |
 | `GRID_major` (`'C'`/`'R'`) | rank order in the process grid                    | `GridOrder`               |
+| `CSTAB_get_optdim`         | padded leading dimension (avoids cache thrashing) | `CachePadding::leadingDimension` |
 
 ---
 
@@ -397,7 +421,7 @@ ends with a test Kon can run.
     library's ProcessGrid (1.2);
   - `cpp/tests/python/eigenexa_check.py`: eigenvalue error
     `max |w_i - lambda_i| / max |lambda_i|` against `numpy.linalg.eigvalsh`;
-  - `cpp/src/Lapack.hpp`: `LapackInt` and the declarations of the BLAS /
+  - `cpp/src/Lapack.hpp`: `Lapack::Int` and the declarations of the BLAS /
     LAPACK / ScaLAPACK / BLACS routines used so far (part of 1.1, needed
     here). Character arguments get explicit hidden-length arguments.
 
@@ -415,13 +439,13 @@ ends with a test Kon can run.
 **Phase 1: foundations**
 
 - 1.1 *(done, waiting for review)* `Index` (`include/EigenExa/Types.hpp`),
-  checked narrowing `toLapackInt` (`src/Lapack.hpp`), `Log`
-  (`include/EigenExa/Log.hpp`, `src/Log.cpp`) as in D13. (`LapackInt` and the
+  checked narrowing `Lapack::toInt` (`src/Lapack.hpp`), `Log`
+  (`include/EigenExa/Log.hpp`, `src/Log.cpp`) as in D13. (`Lapack::Int` and the
   first declarations came with 0.4.) Test code switched from `std::int64_t`
   to `Index`. Tests: line format and rank/size on `MPI_COMM_WORLD` and on a
-  split communicator, `info` only on rank 0, `toLapackInt` at the int range
+  split communicator, `info` only on rank 0, `Lapack::toInt` at the int range
   limits. Runs expected to abort (`log_fail.*`, `log_overflow`): the FAIL
-  line of `Log::fail`, and of `toLapackInt(2^40)` in LP64 builds (exact
+  line of `Log::fail`, and of `Lapack::toInt(2^40)` in LP64 builds (exact
   conversion in ILP64 builds).
 - 1.2 *(done, waiting for review)* `ProcessGrid` (`src/ProcessGrid.hpp`):
   duplicate of the caller's communicator (with `I_MPI_CBWR=2` under Intel
@@ -451,7 +475,7 @@ ends with a test Kon can run.
   requirement (`eigen_s`, not ported), which made no difference for any of
   the 3011 sizes tested. No 32-bit limit (the reference refuses e.g.
   n >= 46341 on one process). The padding search `CSTAB_get_optdim` is
-  `cachePaddedLeadingDimension` (`src/CachePadding.hpp`), with the
+  `CachePadding::leadingDimension` (`src/CachePadding.hpp`), with the
   reference's cache parameters (256-byte lines, 64 KiB 4-way L1, 8 MiB 16-way
   L2: apparently tuned for Fujitsu processors; candidate for tuning on x86
   later). Tests: padding identical to the reference for 1 .. 50000 (and for
@@ -459,7 +483,43 @@ ends with a test Kon can run.
   `eigen_get_matdims0` for n = 1 .. 3000 and larger n, block sizes 32 .. 256,
   on grids 1x1, 1x2, 2x2; index mapping consistent for grids up to 4x4; a
   layout far beyond 2^31 elements.
-- 1.4 MPI wrappers with 64-bit counts. Tests for each.
+- 1.4 *(done, waiting for review)* MPI wrappers with 64-bit counts
+  (`src/MPI.hpp`, class `EigenExa::MPI`): `barrier`, `bcast`,
+  `allreduce`, `allreduceInPlace`, `send`, `recv`, `isend`, `irecv` (with a
+  `Requests` object and `waitAll`) and `allgather`, for `double`, `float`,
+  `int`, `Index`, `uint64`, `uint8` and `char` (templates on top of the
+  type-erased implementation `MPI::Typeless`): the MPI calls of the
+  reference's `eigen_sx` path. Per call: classic MPI function up to the chunk
+  limit (2^28 elements); above it, the MPI-4 large-count function
+  (`MPI_Bcast_c`, ...) if CMake detected them
+  (`EIGENEXA_HAVE_MPI_LARGE_COUNT`), otherwise consecutive chunks (allgather:
+  one chunked broadcast per process). EigenExa's own collective algorithms
+  (`comm.F`: `bcast_dbl`, `reduce_dbl`, row/column redistribution) are not
+  part of this step; they are ported with the stages that use them, on top of
+  these wrappers.
+
+  Tests: every wrapper with counts 0, 1, 7, 8, 100 for `double` and `Index`,
+  checked element by element, in three modes (classic; chunk limit 7 with
+  large-count functions, where available; chunk limit 7 with chunks); 1, 2, 4
+  processes. Opt-in (`EIGENEXA_LARGE_TESTS=ON`): real messages of 2^31 + 5
+  bytes, about 2.2 GB per process. In Claude's sandbox: Open MPI 4.1 has no
+  large-count functions (chunks, large test on 2 processes ok); MPICH 4.2
+  has them, but Ubuntu's MPICH runs every process as a singleton there
+  (PMIx/launcher mismatch), so the large-count path is verified on single
+  processes only (all modes, and the real 2^31 + 5 message). With several
+  processes it is to be verified on Kon's machines, where CMake reports
+  `MPI large count = 1`.
+
+  Review changes (Kon): `Mpi` -> `MPI`, `Detail` -> `Typeless`, and every
+  semantic unit a class (D11): `MPI`, `Lapack` (`Int`, `kDescriptorLength`,
+  `toInt`), `CachePadding`, `Version`, and in the tests `TestMatrix`,
+  `Verification`; file-local helpers and state moved into their classes as
+  private members (`MPI`, `Log`, `LocalLayout`). The test switches of the
+  chunk limit are private, reached through `Testing::MPIAccess`. CMake defines `MPICH_SKIP_MPICXX` and
+  `OMPI_SKIP_MPICXX` for the library and its users: otherwise MPICH and Intel
+  MPI declare the deprecated MPI C++ bindings as a global namespace `MPI`,
+  and `MPI::bcast` after `using namespace EigenExa;` is ambiguous (checked
+  with MPICH 4.2).
 - 1.5 `PentaSolver` shell: constructor, destructor, `layout()`, and `solve()`
   calling the Fortran stages. Test: identical results to `eigen_sx`.
 

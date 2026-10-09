@@ -138,10 +138,14 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
 | `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids 1x1, 1x2, 2x2) |
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
+| `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above 2^31 elements (about 2.2 GB per process; `ctest -L large`) |
 | `Python3_EXECUTABLE`                 | first `python3` found           | Python used by these tests |
 | `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests, e.g. `--oversubscribe` |
 
-Tests run with `OMP_NUM_THREADS=1` per process. Tests that compare with
+Tests run with `OMP_NUM_THREADS=1` per process. The configure output shows
+whether the MPI library has the MPI-4 large-count functions
+(`MPI large count = 1`); without them, messages above 2^28 elements are sent
+in chunks. Tests that compare with
 Python (`tests/python/`) need Python 3 with numpy. CMake uses the first
 `python3` on `PATH` (or the active virtual environment); if that one has no
 numpy, configuring stops with an error. Point CMake to the right Python with

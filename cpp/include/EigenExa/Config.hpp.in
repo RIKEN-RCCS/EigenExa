@@ -22,3 +22,9 @@
  * See doc/C++PORT.md, decision D5.
  */
 #cmakedefine01 EIGENEXA_ILP64
+
+/**
+ * @brief 1 if the MPI library provides the MPI-4 large-count functions
+ *        (MPI_Bcast_c, ...), 0 otherwise (detected by CMake; see src/MPI.hpp).
+ */
+#cmakedefine01 EIGENEXA_HAVE_MPI_LARGE_COUNT

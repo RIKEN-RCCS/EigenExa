@@ -1,0 +1,299 @@
+/**
+ * @file test_mpi_wrappers.cpp
+ * @brief Tests of the MPI wrappers with 64-bit counts (src/MPI.hpp).
+ *
+ * Every wrapper (bcast, allreduce, allreduceInPlace, send/recv, isend/irecv,
+ * allgather) is run on small, exactly checked data in three modes:
+ *  - default: classic MPI calls (counts below the chunk limit);
+ *  - chunk limit 7, large-count functions allowed: the MPI-4 `_c` functions
+ *    (only if the MPI library has them, otherwise this mode is skipped);
+ *  - chunk limit 7, no large-count functions: messages split into chunks.
+ * Element counts 0, 1, 7, 8, 100 cover empty messages, exact multiples of the
+ * chunk limit and remainders. Types: double and Index (int64).
+ *
+ * With `--large`: real messages of 2^31 + 5 one-byte elements (bcast,
+ * allreduceInPlace, send/recv, isend/irecv), checked by a sample of positions.
+ * About 2.2 GB per process; registered only with EIGENEXA_LARGE_TESTS=ON.
+ *
+ * Returns 0 on every rank if all checks pass.
+ */
+#include "MPI.hpp"
+
+#include <mpi.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <string>
+#include <vector>
+
+using namespace EigenExa;
+
+/// Test access to the private chunk-limit settings of EigenExa::MPI.
+class EigenExa::Testing::MPIAccess {
+public:
+    MPIAccess() = delete;
+
+    /// Sets the chunk limit and whether large-count functions may be used.
+    static void setLimits(Index chunkLimit, bool useLargeCount) { MPI::setLimits(chunkLimit, useLargeCount); }
+
+    /// Restores the defaults.
+    static void resetLimits() { MPI::resetLimits(); }
+};
+
+namespace {
+
+int failures = 0;
+int rank = 0;
+int size = 0;
+
+void check(bool condition, const std::string& what)
+{
+    if (!condition) {
+        std::printf("rank %d: FAILED: %s\n", rank, what.c_str());
+        ++failures;
+    }
+}
+
+/// Deterministic test value of element i contributed by process p.
+template <typename T>
+T value(int p, Index i)
+{
+    return static_cast<T>(1000 * p + 3 * i + 1);
+}
+
+template <typename T>
+void checkAll(Index n, const std::string& mode, const std::string& type)
+{
+    const std::string where = mode + ", " + type + ", n = " + std::to_string(n);
+    std::vector<T> buffer(static_cast<std::size_t>(n) + 1);
+
+    // bcast from the last rank.
+    const int root = size - 1;
+    for (Index i = 0; i < n; ++i) {
+        buffer[static_cast<std::size_t>(i)] = (rank == root) ? value<T>(root, i) : T(-1);
+    }
+    MPI::bcast(buffer.data(), n, root, MPI_COMM_WORLD);
+    for (Index i = 0; i < n; ++i) {
+        if (buffer[static_cast<std::size_t>(i)] != value<T>(root, i)) {
+            check(false, where + ": bcast element " + std::to_string(i));
+            break;
+        }
+    }
+
+    // allreduce (sum, out of place) and allreduceInPlace (max).
+    std::vector<T> contribution(static_cast<std::size_t>(n) + 1);
+    for (Index i = 0; i < n; ++i) {
+        contribution[static_cast<std::size_t>(i)] = value<T>(rank, i);
+    }
+    MPI::allreduce(contribution.data(), buffer.data(), n, MPI_SUM, MPI_COMM_WORLD);
+    for (Index i = 0; i < n; ++i) {
+        T expected = 0;
+        for (int p = 0; p < size; ++p) {
+            expected += value<T>(p, i);
+        }
+        if (buffer[static_cast<std::size_t>(i)] != expected) {
+            check(false, where + ": allreduce element " + std::to_string(i));
+            break;
+        }
+    }
+    MPI::allreduceInPlace(contribution.data(), n, MPI_MAX, MPI_COMM_WORLD);
+    for (Index i = 0; i < n; ++i) {
+        if (contribution[static_cast<std::size_t>(i)] != value<T>(size - 1, i)) {
+            check(false, where + ": allreduceInPlace element " + std::to_string(i));
+            break;
+        }
+    }
+
+    // isend/irecv around the ring: receive from the left neighbour.
+    {
+        const int right = (rank + 1) % size;
+        const int left = (rank + size - 1) % size;
+        std::vector<T> out(static_cast<std::size_t>(n) + 1), in(static_cast<std::size_t>(n) + 1, T(-1));
+        for (Index i = 0; i < n; ++i) {
+            out[static_cast<std::size_t>(i)] = value<T>(rank, i);
+        }
+        MPI::Requests requests;
+        MPI::irecv(in.data(), n, left, 11, MPI_COMM_WORLD, requests);
+        MPI::isend(out.data(), n, right, 11, MPI_COMM_WORLD, requests);
+        requests.waitAll();
+        for (Index i = 0; i < n; ++i) {
+            if (in[static_cast<std::size_t>(i)] != value<T>(left, i)) {
+                check(false, where + ": isend/irecv element " + std::to_string(i));
+                break;
+            }
+        }
+    }
+
+    // Blocking send/recv: pairs (0,1), (2,3), ...; the even rank sends first.
+    if (size >= 2 && !(size % 2 == 1 && rank == size - 1)) {
+        const int partner = (rank % 2 == 0) ? rank + 1 : rank - 1;
+        std::vector<T> out(static_cast<std::size_t>(n) + 1), in(static_cast<std::size_t>(n) + 1, T(-1));
+        for (Index i = 0; i < n; ++i) {
+            out[static_cast<std::size_t>(i)] = value<T>(rank, i);
+        }
+        if (rank % 2 == 0) {
+            MPI::send(out.data(), n, partner, 12, MPI_COMM_WORLD);
+            MPI::recv(in.data(), n, partner, 12, MPI_COMM_WORLD);
+        } else {
+            MPI::recv(in.data(), n, partner, 12, MPI_COMM_WORLD);
+            MPI::send(out.data(), n, partner, 12, MPI_COMM_WORLD);
+        }
+        for (Index i = 0; i < n; ++i) {
+            if (in[static_cast<std::size_t>(i)] != value<T>(partner, i)) {
+                check(false, where + ": send/recv element " + std::to_string(i));
+                break;
+            }
+        }
+    }
+
+    // allgather.
+    {
+        std::vector<T> gathered(static_cast<std::size_t>(n * size) + 1, T(-1));
+        MPI::allgather(contribution.data(), n, gathered.data(), MPI_COMM_WORLD);
+        // contribution now holds value<T>(size - 1, i) on every rank (after the max).
+        for (int p = 0; p < size; ++p) {
+            for (Index i = 0; i < n; ++i) {
+                if (gathered[static_cast<std::size_t>(p * n + i)] != value<T>(size - 1, i)) {
+                    check(false, where + ": allgather element " + std::to_string(i) + " of rank " +
+                                     std::to_string(p));
+                    p = size;
+                    break;
+                }
+            }
+        }
+        // A second allgather with rank-specific data.
+        for (Index i = 0; i < n; ++i) {
+            contribution[static_cast<std::size_t>(i)] = value<T>(rank, i);
+        }
+        MPI::allgather(contribution.data(), n, gathered.data(), MPI_COMM_WORLD);
+        for (int p = 0; p < size; ++p) {
+            for (Index i = 0; i < n; ++i) {
+                if (gathered[static_cast<std::size_t>(p * n + i)] != value<T>(p, i)) {
+                    check(false, where + ": allgather (rank data) element " + std::to_string(i) +
+                                     " of rank " + std::to_string(p));
+                    p = size;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void runMode(const std::string& mode)
+{
+    for (const Index n : {0, 1, 7, 8, 100}) {
+        checkAll<double>(n, mode, "double");
+        checkAll<Index>(n, mode, "Index");
+    }
+}
+
+/// Value of byte i in the large test.
+std::uint8_t byteValue(Index i, int p)
+{
+    return static_cast<std::uint8_t>((i * 31 + 7 * p) % 251);
+}
+
+bool sampleMatches(const std::vector<std::uint8_t>& data, int p, std::uint8_t (*f)(Index, int))
+{
+    const Index n = static_cast<Index>(data.size());
+    for (Index i : {Index{0}, Index{1}, (Index{1} << 31) - 1, Index{1} << 31, n - 2, n - 1}) {
+        if (data[static_cast<std::size_t>(i)] != f(i, p)) {
+            return false;
+        }
+    }
+    for (Index i = 0; i < n; i += 9973) {
+        if (data[static_cast<std::size_t>(i)] != f(i, p)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void runLarge()
+{
+    const Index n = (Index{1} << 31) + 5;
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(n));
+    const auto fill = [&](int p) {
+        for (Index i = 0; i < n; ++i) {
+            data[static_cast<std::size_t>(i)] = byteValue(i, p);
+        }
+    };
+
+    // bcast from rank 0.
+    if (rank == 0) {
+        fill(0);
+    } else {
+        std::memset(data.data(), 0, data.size());
+    }
+    MPI::bcast(data.data(), n, 0, MPI_COMM_WORLD);
+    check(sampleMatches(data, 0, byteValue), "large bcast");
+
+    // allreduceInPlace (max): every rank contributes rank 0's values or zeros.
+    if (rank != 0) {
+        std::memset(data.data(), 0, data.size());
+    } else {
+        fill(0);
+    }
+    MPI::allreduceInPlace(data.data(), n, MPI_MAX, MPI_COMM_WORLD);
+    check(sampleMatches(data, 0, byteValue), "large allreduceInPlace");
+
+    // send/recv and isend/irecv between ranks 0 and 1.
+    if (size >= 2 && rank <= 1) {
+        if (rank == 0) {
+            fill(5);
+            MPI::send(data.data(), n, 1, 21, MPI_COMM_WORLD);
+            MPI::Requests requests;
+            MPI::isend(data.data(), n, 1, 22, MPI_COMM_WORLD, requests);
+            requests.waitAll();
+        } else {
+            std::memset(data.data(), 0, data.size());
+            MPI::recv(data.data(), n, 0, 21, MPI_COMM_WORLD);
+            check(sampleMatches(data, 5, byteValue), "large send/recv");
+            std::memset(data.data(), 0, data.size());
+            MPI::Requests requests;
+            MPI::irecv(data.data(), n, 0, 22, MPI_COMM_WORLD, requests);
+            requests.waitAll();
+            check(sampleMatches(data, 5, byteValue), "large isend/irecv");
+        }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    int provided = MPI_THREAD_SINGLE;
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    const bool large = argc > 1 && std::strcmp(argv[1], "--large") == 0;
+    if (large) {
+        runLarge();
+        if (rank == 0) {
+            std::printf("large messages (2^31 + 5 bytes, %s): %s\n",
+                        MPI::largeCountAvailable() ? "MPI-4 large-count functions" : "chunks",
+                        failures == 0 ? "ok" : "FAILED");
+        }
+    } else {
+        runMode("default");
+        if (MPI::largeCountAvailable()) {
+            Testing::MPIAccess::setLimits(7, true);
+            runMode("large-count functions");
+        }
+        Testing::MPIAccess::setLimits(7, false);
+        runMode("chunks of 7");
+        Testing::MPIAccess::resetLimits();
+        if (rank == 0) {
+            std::printf("MPI wrappers: modes default, %schunks of 7 checked\n",
+                        MPI::largeCountAvailable() ? "large-count functions, " : "");
+        }
+    }
+
+    int totalFailures = 0;
+    MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Finalize();
+    return totalFailures == 0 ? 0 : 1;
+}

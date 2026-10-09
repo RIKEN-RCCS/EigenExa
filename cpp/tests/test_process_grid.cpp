@@ -14,7 +14,7 @@
  *  - colComm() contains exactly my grid column, ordered by grid row, and
  *    rowComm() my grid row, ordered by grid column;
  *  - the BLACS context works on this communicator: a ScaLAPACK computation
- *    (orthogonalityError of a test matrix, support/Verification.hpp) gives
+ *    (Verification::orthogonalityError of a test matrix, support/Verification.hpp) gives
  *    the same result as on a single process.
  * Also checks rowsFor() for a table of process counts.
  * Returns 0 on every rank if all checks pass.
@@ -58,15 +58,15 @@ bool sameEverywhere(int value, MPI_Comm comm)
     return lo == hi;
 }
 
-/// orthogonalityError of the n x n test matrix with the given seed, distributed on @p grid.
+/// Verification::orthogonalityError of the n x n test matrix with the given seed, distributed on @p grid.
 double distributedOrthogonality(const ProcessGrid& grid, Index n, std::uint64_t seed)
 {
-    const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
-    const Index localCols = cyclicLocalCount(n, grid.cols(), grid.myCol());
+    const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
+    const Index localCols = TestMatrix::cyclicLocalCount(n, grid.cols(), grid.myCol());
     const Index ld = std::max<Index>(localRows, 1) + 2;
     std::vector<double> z(static_cast<std::size_t>(ld * std::max<Index>(localCols, 1)), 0.0);
-    fillLocalTestMatrix(n, seed, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), z.data(), ld);
-    return orthogonalityError(grid, n, z.data(), ld);
+    TestMatrix::fillLocal(n, seed, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), z.data(), ld);
+    return Verification::orthogonalityError(grid, n, z.data(), ld);
 }
 
 void checkGrid(MPI_Comm userComm, GridOrder order, const std::string& name)

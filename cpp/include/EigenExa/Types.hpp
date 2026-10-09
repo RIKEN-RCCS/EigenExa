@@ -12,7 +12,7 @@ namespace EigenExa {
  * @brief Integer type of every size, index and offset (doc/C++PORT.md, D5).
  *
  * 64-bit everywhere, including global matrix indices, independently of the
- * integer width of the linked BLAS / LAPACK / ScaLAPACK (see LapackInt in the
+ * integer width of the linked BLAS / LAPACK / ScaLAPACK (see Lapack::Int in the
  * library-internal header Lapack.hpp).
  */
 using Index = std::int64_t;

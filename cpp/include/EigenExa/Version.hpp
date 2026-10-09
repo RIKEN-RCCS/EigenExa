@@ -8,15 +8,24 @@
 
 namespace EigenExa {
 
-/**
- * @brief Human-readable description of this build.
- *
- * Contains the library version and the integer width of the linked
- * BLAS/LAPACK/ScaLAPACK, e.g. `"EigenExa::PentaSolver 0.1.0 (LP64)"`.
- * Intended for log output, so that every log tells which build produced it.
- *
- * @return Description of the build.
- */
-std::string buildInfo();
+/// Version and build information (stateless: static members only).
+class Version {
+public:
+    Version() = delete;
+
+    /// Library version, e.g. "0.1.0".
+    static std::string string();
+
+    /// True if BLAS/LAPACK/ScaLAPACK are linked with 64-bit integers (ILP64).
+    static bool ilp64();
+
+    /**
+     * @brief Human-readable description of this build, e.g.
+     *        "EigenExa::PentaSolver 0.1.0 (LP64)".
+     *
+     * Intended for log output, so that every log tells which build produced it.
+     */
+    static std::string buildInfo();
+};
 
 }  // namespace EigenExa

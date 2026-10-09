@@ -1,6 +1,6 @@
 /**
  * @file test_log.cpp
- * @brief Tests of EigenExa::Log and of the checked conversion toLapackInt.
+ * @brief Tests of EigenExa::Log and of the checked conversion Lapack::toInt.
  *
  * Without arguments, each rank redirects its stderr into a temporary file and
  * checks the lines written by Log::info and Log::warning:
@@ -8,14 +8,14 @@
  *    the calling rank;
  *  - the line format "YYYY-MM-DD hh:mm:ss.mmm [EigenExa rank r/p] LEVEL: message",
  *    with rank and size taken from the given communicator (also a split one);
- *  - toLapackInt passes values at the limits of the 32-bit range unchanged.
+ *  - Lapack::toInt passes values at the limits of the 32-bit range unchanged.
  * Returns 0 on every rank if all checks pass.
  *
  * Log::fail always ends the job with MPI_Abort, so it is tested by separate
  * runs that are expected to abort (see tests/CMakeLists.txt, which checks the
  * printed FAIL line):
  *   --fail      rank 0 calls Log::fail("deliberate failure", MPI_COMM_WORLD, 7);
- *   --overflow  rank 0 calls toLapackInt(2^40): fails in LP64 builds, prints
+ *   --overflow  rank 0 calls Lapack::toInt(2^40): fails in LP64 builds, prints
  *               the converted value in ILP64 builds.
  * That Log::fail never returns is guaranteed by its implementation (MPI_Abort,
  * then std::abort); it cannot be tested, as returning from a [[noreturn]]
@@ -121,12 +121,12 @@ void checkLogOn(MPI_Comm comm, const std::string& name, int worldRank)
     }
 }
 
-void checkToLapackInt(int worldRank)
+void checkLapackToInt(int worldRank)
 {
     const Index inRange[] = {0, 1, -1, 2147483647, -2147483647 - 1};
     for (const Index v : inRange) {
-        check(static_cast<Index>(toLapackInt(v, "value", MPI_COMM_WORLD)) == v,
-              "toLapackInt(" + std::to_string(v) + ")", worldRank);
+        check(static_cast<Index>(Lapack::toInt(v, "value", MPI_COMM_WORLD)) == v,
+              "Lapack::toInt(" + std::to_string(v) + ")", worldRank);
     }
 }
 
@@ -144,8 +144,8 @@ int main(int argc, char** argv)
             if (std::strcmp(argv[1], "--fail") == 0) {
                 Log::fail("deliberate failure", MPI_COMM_WORLD, 7);
             } else {
-                const LapackInt converted = toLapackInt(Index{1} << 40, "n", MPI_COMM_WORLD);
-                std::printf("toLapackInt(2^40) = %lld\n", static_cast<long long>(converted));
+                const Lapack::Int converted = Lapack::toInt(Index{1} << 40, "n", MPI_COMM_WORLD);
+                std::printf("Lapack::toInt(2^40) = %lld\n", static_cast<long long>(converted));
             }
         }
         MPI_Barrier(MPI_COMM_WORLD);
@@ -161,12 +161,12 @@ int main(int argc, char** argv)
     checkLogOn(half, "split communicator", rank);
     MPI_Comm_free(&half);
 
-    checkToLapackInt(rank);
+    checkLapackToInt(rank);
 
     int totalFailures = 0;
     MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
     if (rank == 0 && totalFailures == 0) {
-        std::printf("Log and toLapackInt: all checks passed\n");
+        std::printf("Log and Lapack::toInt: all checks passed\n");
     }
     MPI_Finalize();
     return totalFailures == 0 ? 0 : 1;

@@ -12,47 +12,41 @@
 
 namespace EigenExa::Testing {
 
-namespace {
+// ---- Verification::CyclicDescriptor ----------------------------------------
 
-/// ScaLAPACK descriptor of an n x n matrix in the element-cyclic layout (block size 1).
-struct CyclicDescriptor {
-    LapackInt desc[kDescriptorLength];
-
-    CyclicDescriptor(const ProcessGrid& grid, Index n, Index ld)
-    {
-        const LapackInt m = n;
-        const LapackInt one = 1;
-        const LapackInt zero = 0;
-        const LapackInt context = grid.blacsContext();
-        const LapackInt lld = std::max<Index>(ld, 1);
-        LapackInt info = 0;
-        descinit_(desc, &m, &m, &one, &one, &zero, &zero, &context, &lld, &info);
-        if (info != 0) {
-            std::fprintf(stderr, "descinit failed with info = %lld\n", static_cast<long long>(info));
-            MPI_Abort(grid.comm(), 1);
-        }
-    }
-};
-
-/// Frobenius norm of a distributed n x n matrix.
-double frobeniusNorm(Index n, const double* a, const CyclicDescriptor& desc)
+Verification::CyclicDescriptor::CyclicDescriptor(const ProcessGrid& grid, Index n, Index ld)
 {
-    const LapackInt m = n;
-    const LapackInt one = 1;
-    double work = 0.0;  // not referenced for the Frobenius norm
-    return pdlange_("F", &m, &m, a, &one, &one, desc.desc, &work, 1);
+    const Lapack::Int m = n;
+    const Lapack::Int one = 1;
+    const Lapack::Int zero = 0;
+    const Lapack::Int context = grid.blacsContext();
+    const Lapack::Int lld = std::max<Index>(ld, 1);
+    Lapack::Int info = 0;
+    descinit_(m_desc, &m, &m, &one, &one, &zero, &zero, &context, &lld, &info);
+    if (info != 0) {
+        std::fprintf(stderr, "descinit failed with info = %lld\n", static_cast<long long>(info));
+        MPI_Abort(grid.comm(), 1);
+    }
 }
 
-}  // namespace
+// ---- Verification -----------------------------------------------------------
 
-double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
-                        const double* w, const double* z, Index ldz)
+double Verification::frobeniusNorm(Index n, const double* a, const CyclicDescriptor& desc)
+{
+    const Lapack::Int m = n;
+    const Lapack::Int one = 1;
+    double work = 0.0;  // not referenced for the Frobenius norm
+    return pdlange_("F", &m, &m, a, &one, &one, desc.data(), &work, 1);
+}
+
+double Verification::relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
+                                      const double* w, const double* z, Index ldz)
 {
     if (n == 0) {
         return 0.0;
     }
-    const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
-    const Index localCols = cyclicLocalCount(n, grid.cols(), grid.myCol());
+    const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
+    const Index localCols = TestMatrix::cyclicLocalCount(n, grid.cols(), grid.myCol());
     const Index ldr = std::max<Index>(localRows, 1);
     std::vector<double> r(static_cast<std::size_t>(ldr * std::max<Index>(localCols, 1)), 0.0);
 
@@ -61,12 +55,12 @@ double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index
     const CyclicDescriptor descR(grid, n, ldr);
 
     // R := A Z
-    const LapackInt m = n;
-    const LapackInt one = 1;
+    const Lapack::Int m = n;
+    const Lapack::Int one = 1;
     const double alpha = 1.0;
     const double beta = 0.0;
-    pdgemm_("N", "N", &m, &m, &m, &alpha, a, &one, &one, descA.desc, z, &one, &one, descZ.desc,
-            &beta, r.data(), &one, &one, descR.desc, 1, 1);
+    pdgemm_("N", "N", &m, &m, &m, &alpha, a, &one, &one, descA.data(), z, &one, &one, descZ.data(),
+            &beta, r.data(), &one, &one, descR.data(), 1, 1);
 
     // R := R - Z diag(w): column j of Z is scaled by w[j], with j the global column.
     for (Index lj = 0; lj < localCols; ++lj) {
@@ -81,13 +75,13 @@ double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index
     return normA > 0.0 ? normR / normA : normR;
 }
 
-double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz)
+double Verification::orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz)
 {
     if (n == 0) {
         return 0.0;
     }
-    const Index localRows = cyclicLocalCount(n, grid.rows(), grid.myRow());
-    const Index localCols = cyclicLocalCount(n, grid.cols(), grid.myCol());
+    const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
+    const Index localCols = TestMatrix::cyclicLocalCount(n, grid.cols(), grid.myCol());
     const Index ldg = std::max<Index>(localRows, 1);
     std::vector<double> g(static_cast<std::size_t>(ldg * std::max<Index>(localCols, 1)), 0.0);
 
@@ -95,12 +89,12 @@ double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Ind
     const CyclicDescriptor descG(grid, n, ldg);
 
     // G := Z^T Z
-    const LapackInt m = n;
-    const LapackInt one = 1;
+    const Lapack::Int m = n;
+    const Lapack::Int one = 1;
     const double alpha = 1.0;
     const double beta = 0.0;
-    pdgemm_("T", "N", &m, &m, &m, &alpha, z, &one, &one, descZ.desc, z, &one, &one, descZ.desc,
-            &beta, g.data(), &one, &one, descG.desc, 1, 1);
+    pdgemm_("T", "N", &m, &m, &m, &alpha, z, &one, &one, descZ.data(), z, &one, &one, descZ.data(),
+            &beta, g.data(), &one, &one, descG.data(), 1, 1);
 
     // G := G - I on the locally owned diagonal entries.
     for (Index lj = 0; lj < localCols; ++lj) {

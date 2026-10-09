@@ -7,7 +7,7 @@
  *  - a few elements against fixed values (guards against accidental changes
  *    of the definition, which would invalidate stored reference results);
  *  - symmetry and the value range [-1, 1);
- *  - fillLocalTestMatrix: for several matrix sizes and process grids, the
+ *  - TestMatrix::fillLocal: for several matrix sizes and process grids, the
  *    local parts of all grid positions together reproduce the full matrix
  *    exactly, and padding rows are left untouched.
  * Returns 0 if all checks pass.
@@ -34,6 +34,8 @@
 #include <vector>
 
 using EigenExa::Index;
+using EigenExa::Lapack;
+using EigenExa::dsyevd_;
 using namespace EigenExa::Testing;
 
 namespace {
@@ -51,8 +53,8 @@ void check(bool condition, const std::string& what)
 void checkSplitMix64()
 {
     // First two outputs of the SplitMix64 generator with state 0.
-    check(splitMix64(0) == 0xE220A8397B1DCDAFULL, "splitMix64(0)");
-    check(splitMix64(0x9E3779B97F4A7C15ULL) == 0x6E789E6AA1B965F4ULL, "splitMix64(gamma)");
+    check(TestMatrix::splitMix64(0) == 0xE220A8397B1DCDAFULL, "splitMix64(0)");
+    check(TestMatrix::splitMix64(0x9E3779B97F4A7C15ULL) == 0x6E789E6AA1B965F4ULL, "splitMix64(gamma)");
 }
 
 void checkFixedValues()
@@ -70,7 +72,7 @@ void checkFixedValues()
         {2026, 123, 456, -0x1.61ad3ab533440p-5},
     };
     for (const Case& c : cases) {
-        check(testMatrixElement(c.seed, c.i, c.j) == c.value,
+        check(TestMatrix::element(c.seed, c.i, c.j) == c.value,
               "fixed value seed " + std::to_string(c.seed) + " (" + std::to_string(c.i) + ", " +
                   std::to_string(c.j) + ")");
     }
@@ -81,8 +83,8 @@ void checkSymmetryAndRange()
     const Index n = 200;
     for (Index j = 0; j < n; ++j) {
         for (Index i = 0; i < n; ++i) {
-            const double a = testMatrixElement(7, i, j);
-            if (a != testMatrixElement(7, j, i) || !(a >= -1.0 && a < 1.0)) {
+            const double a = TestMatrix::element(7, i, j);
+            if (a != TestMatrix::element(7, j, i) || !(a >= -1.0 && a < 1.0)) {
                 check(false, "symmetry/range at (" + std::to_string(i) + ", " + std::to_string(j) + ")");
                 return;
             }
@@ -107,12 +109,12 @@ void checkLocalFill()
             std::vector<int> seen(static_cast<std::size_t>(n * n), 0);
             for (Index r = 0; r < gridRows; ++r) {
                 for (Index c = 0; c < gridCols; ++c) {
-                    const Index localRows = cyclicLocalCount(n, gridRows, r);
-                    const Index localCols = cyclicLocalCount(n, gridCols, c);
+                    const Index localRows = TestMatrix::cyclicLocalCount(n, gridRows, r);
+                    const Index localCols = TestMatrix::cyclicLocalCount(n, gridCols, c);
                     const Index ld = localRows + 3;  // with padding
                     std::vector<double> local(static_cast<std::size_t>(ld * std::max<Index>(localCols, 1)),
                                               sentinel);
-                    fillLocalTestMatrix(n, seed, gridRows, gridCols, r, c, local.data(), ld);
+                    TestMatrix::fillLocal(n, seed, gridRows, gridCols, r, c, local.data(), ld);
 
                     for (Index lj = 0; lj < localCols; ++lj) {
                         for (Index li = 0; li < ld; ++li) {
@@ -125,7 +127,7 @@ void checkLocalFill()
                             }
                             const Index i = li * gridRows + r;
                             const Index j = lj * gridCols + c;
-                            if (v != testMatrixElement(seed, i, j)) {
+                            if (v != TestMatrix::element(seed, i, j)) {
                                 check(false, where + ": wrong value at (" + std::to_string(i) + ", " +
                                                  std::to_string(j) + ")");
                             }
@@ -154,7 +156,7 @@ int dump(Index n, std::uint64_t seed, const char* path)
     std::vector<double> column(static_cast<std::size_t>(n));
     for (Index j = 0; j < n; ++j) {
         for (Index i = 0; i < n; ++i) {
-            column[static_cast<std::size_t>(i)] = testMatrixElement(seed, i, j);
+            column[static_cast<std::size_t>(i)] = TestMatrix::element(seed, i, j);
         }
         // Raw doubles in native byte order: little-endian on all supported platforms.
         std::fwrite(column.data(), sizeof(double), column.size(), file);
@@ -167,19 +169,19 @@ int writeEigenvalues(Index n, std::uint64_t seed, const char* path)
     std::vector<double> a(static_cast<std::size_t>(n * n));
     for (Index j = 0; j < n; ++j) {
         for (Index i = 0; i < n; ++i) {
-            a[static_cast<std::size_t>(i + j * n)] = testMatrixElement(seed, i, j);
+            a[static_cast<std::size_t>(i + j * n)] = TestMatrix::element(seed, i, j);
         }
     }
-    const EigenExa::LapackInt nn = n;
+    const Lapack::Int nn = n;
     std::vector<double> w(static_cast<std::size_t>(n));
-    EigenExa::LapackInt lwork = -1, liwork = -1, info = 0, iworkQuery = 0;
+    Lapack::Int lwork = -1, liwork = -1, info = 0, iworkQuery = 0;
     double workQuery = 0.0;
     dsyevd_("N", "L", &nn, a.data(), &nn, w.data(), &workQuery, &lwork, &iworkQuery, &liwork,
             &info, 1, 1);
-    lwork = static_cast<EigenExa::LapackInt>(workQuery);
+    lwork = static_cast<Lapack::Int>(workQuery);
     liwork = iworkQuery;
     std::vector<double> work(static_cast<std::size_t>(lwork));
-    std::vector<EigenExa::LapackInt> iwork(static_cast<std::size_t>(liwork));
+    std::vector<Lapack::Int> iwork(static_cast<std::size_t>(liwork));
     dsyevd_("N", "L", &nn, a.data(), &nn, w.data(), work.data(), &lwork, iwork.data(), &liwork,
             &info, 1, 1);
     if (info != 0) {

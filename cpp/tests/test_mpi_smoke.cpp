@@ -6,7 +6,7 @@
  *  - MPI initialises with MPI_THREAD_FUNNELED or better (what the solver will need);
  *  - a collective works: the sum of all ranks equals p (p - 1) / 2;
  *  - an OpenMP parallel region runs;
- *  - the library is linked (EigenExa::buildInfo()).
+ *  - the library is linked (EigenExa::Version::buildInfo()).
  *
  * Returns 0 on every rank if all checks pass.
  */
@@ -56,7 +56,7 @@ int main(int argc, char** argv)
 
     if (rank == 0) {
         std::printf("%s: %d processes, %d OpenMP thread(s) per process\n",
-                    EigenExa::buildInfo().c_str(), size, omp_get_max_threads());
+                    EigenExa::Version::buildInfo().c_str(), size, omp_get_max_threads());
     }
 
     int totalFailures = 0;

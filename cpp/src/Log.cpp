@@ -12,10 +12,7 @@
 
 namespace EigenExa {
 
-namespace {
-
-/// "YYYY-MM-DD hh:mm:ss.mmm" in local time.
-std::string timestamp()
+std::string Log::timestamp()
 {
     using namespace std::chrono;
     const auto now = system_clock::now();
@@ -32,9 +29,8 @@ std::string timestamp()
     return result;
 }
 
-/// Writes one complete line to stderr.
-void writeLine(std::string_view level, std::string_view message, MPI_Comm comm, int rank,
-               std::string_view suffix = {})
+void Log::writeLine(std::string_view level, std::string_view message, MPI_Comm comm, int rank,
+                    std::string_view suffix)
 {
     int size = 0;
     MPI_Comm_size(comm, &size);
@@ -53,14 +49,12 @@ void writeLine(std::string_view level, std::string_view message, MPI_Comm comm, 
     std::fflush(stderr);
 }
 
-int rankIn(MPI_Comm comm)
+int Log::rankIn(MPI_Comm comm)
 {
     int rank = 0;
     MPI_Comm_rank(comm, &rank);
     return rank;
 }
-
-}  // namespace
 
 void Log::info(std::string_view message, MPI_Comm comm)
 {

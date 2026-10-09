@@ -38,6 +38,27 @@ private:
     Index m_ld = 0;
     Index m_colCapacity = 0;
 
+    /// Block size the reference uses at least for the workspace estimate (eigen_NB).
+    static constexpr Index kMinimumBlockSize = 64;
+
+    /// ceil(a / b) for a >= 0, b > 0.
+    static Index ceilDiv(Index a, Index b) { return (a + b - 1) / b; }
+
+    /// Number of indices in [0, n) with index mod nProcs == iProc.
+    static Index cyclicCount(Index n, Index nProcs, Index iProc)
+    {
+        return iProc < n ? (n - iProc + nProcs - 1) / nProcs : 0;
+    }
+
+    /**
+     * Rows (or columns) per process that the internal workspace needs along one
+     * grid dimension with nProcs processes: the larger of
+     *  - the local size rounded up to a multiple of the block size, plus 1, and
+     *  - the number of blocks per process times the block size
+     * (eigen_get_matdims0: nmz, nmw; the maximum is the "fix on version 2.2b").
+     */
+    static Index workspaceExtent(Index n, Index nProcs, Index blockSize);
+
 public:
     /**
      * @brief Layout of this process's part.

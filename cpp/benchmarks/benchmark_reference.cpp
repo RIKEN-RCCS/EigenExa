@@ -157,7 +157,7 @@ int main(int argc, char** argv)
     double bestTime = std::numeric_limits<double>::infinity();
     double sumTime = 0.0;
     for (int r = 0; r < o.repeat; ++r) {
-        fillLocalTestMatrix(o.n, o.seed, gridRows, gridCols, myRow, myCol, a.data(), nx);
+        TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, myRow, myCol, a.data(), nx);
         MPI_Barrier(MPI_COMM_WORLD);
         const double t0 = MPI_Wtime();
         eigenexa_reference_sx(n, a.data(), nx, w.data(), z.data(), nx, o.mForward, o.mBackward);
@@ -183,9 +183,9 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "rank %d: ProcessGrid differs from the reference grid\n", rank);
             MPI_Abort(MPI_COMM_WORLD, 1);
         }
-        fillLocalTestMatrix(o.n, o.seed, gridRows, gridCols, myRow, myCol, a.data(), nx);  // A was destroyed
-        residual = relativeResidual(grid, o.n, a.data(), nx, w.data(), z.data(), nx);
-        orthogonality = orthogonalityError(grid, o.n, z.data(), nx);
+        TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, myRow, myCol, a.data(), nx);  // A was destroyed
+        residual = Verification::relativeResidual(grid, o.n, a.data(), nx, w.data(), z.data(), nx);
+        orthogonality = Verification::orthogonalityError(grid, o.n, z.data(), nx);
         passed = residual <= o.tolResidual && orthogonality <= o.tolOrthogonality;
         if (rank == 0) {
             std::printf("residual %.3e (tolerance %.0e), orthogonality %.3e (tolerance %.0e): %s\n",
