@@ -10,7 +10,8 @@
 #include <ctime>
 #include <string>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 std::string Log::timestamp()
 {
@@ -59,7 +60,8 @@ int Log::rankIn(MPI_Comm comm)
 void Log::info(std::string_view message, MPI_Comm comm)
 {
     const int rank = rankIn(comm);
-    if (rank == 0) {
+    if (rank == 0)
+    {
         writeLine("INFO", message, comm, rank);
     }
 }

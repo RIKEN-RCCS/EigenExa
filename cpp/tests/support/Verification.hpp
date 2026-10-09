@@ -21,13 +21,16 @@
 
 #include "EigenExa/Types.hpp"
 
-namespace EigenExa::Testing {
+namespace EigenExa::Testing
+{
 
 /// Accuracy measures of an eigendecomposition (stateless: static members only).
-class Verification {
+class Verification
+{
 private:
     /// ScaLAPACK descriptor of an n x n matrix in the element-cyclic layout (block size 1).
-    class CyclicDescriptor {
+    class CyclicDescriptor
+    {
     private:
         Lapack::Int m_desc[Lapack::kDescriptorLength];
 

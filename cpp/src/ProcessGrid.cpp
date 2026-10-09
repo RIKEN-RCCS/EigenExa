@@ -8,13 +8,16 @@
 
 #include <string>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 int ProcessGrid::rowsFor(int nProcs)
 {
     int rows = 1;
-    for (int r = 1; r * r <= nProcs; ++r) {
-        if (nProcs % r == 0) {
+    for (int r = 1; r * r <= nProcs; ++r)
+    {
+        if (nProcs % r == 0)
+        {
             rows = r;
         }
     }
@@ -28,12 +31,14 @@ int ProcessGrid::rankOf(int row, int col) const
 
 ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
 {
-    if (comm == MPI_COMM_NULL) {
+    if (comm == MPI_COMM_NULL)
+    {
         Log::fail("ProcessGrid: the communicator is MPI_COMM_NULL", MPI_COMM_WORLD, 1);
     }
     int isInter = 0;
     MPI_Comm_test_inter(comm, &isInter);
-    if (isInter) {
+    if (isInter)
+    {
         Log::fail("ProcessGrid: intercommunicators are not supported", comm, 1);
     }
 
@@ -51,10 +56,13 @@ ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
 
     m_rows = rowsFor(m_size);
     m_cols = m_size / m_rows;
-    if (m_order == GridOrder::RowMajor) {
+    if (m_order == GridOrder::RowMajor)
+    {
         m_myRow = m_rank / m_cols;
         m_myCol = m_rank % m_cols;
-    } else {
+    }
+    else
+    {
         m_myRow = m_rank % m_rows;
         m_myCol = m_rank / m_rows;
     }
@@ -77,7 +85,8 @@ ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
 
     Lapack::Int r = 0, c = 0, pr = 0, pc = 0;
     blacs_gridinfo_(&m_blacsContext, &r, &c, &pr, &pc);
-    if (r != m_rows || c != m_cols || pr != m_myRow || pc != m_myCol) {
+    if (r != m_rows || c != m_cols || pr != m_myRow || pc != m_myCol)
+    {
         Log::fail("ProcessGrid: BLACS placed this process at (" + std::to_string(pr) + ", " +
                       std::to_string(pc) + ") of a " + std::to_string(r) + " x " +
                       std::to_string(c) + " grid, expected (" + std::to_string(m_myRow) + ", " +

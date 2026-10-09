@@ -6,10 +6,12 @@
 
 #include <string>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 /// Version and build information (stateless: static members only).
-class Version {
+class Version
+{
 public:
     Version() = delete;
 

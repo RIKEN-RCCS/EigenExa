@@ -6,7 +6,8 @@
 
 #include "EigenExa/Config.hpp"
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 std::string Version::string()
 {

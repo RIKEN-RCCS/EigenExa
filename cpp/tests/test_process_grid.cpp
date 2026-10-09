@@ -36,14 +36,16 @@
 using namespace EigenExa;
 using namespace EigenExa::Testing;
 
-namespace {
+namespace
+{
 
 int failures = 0;
 int worldRank = 0;
 
 void check(bool condition, const std::string& what)
 {
-    if (!condition) {
+    if (!condition)
+    {
         std::fprintf(stdout, "world rank %d: FAILED: %s\n", worldRank, what.c_str());
         ++failures;
     }
@@ -97,7 +99,8 @@ void checkGrid(MPI_Comm userComm, GridOrder order, const std::string& name)
     const int mine[2] = {grid.myRow(), grid.myCol()};
     MPI_Allgather(mine, 2, MPI_INT, positions.data(), 2, MPI_INT, userComm);
     std::set<std::pair<int, int>> distinct;
-    for (int r = 0; r < userSize; ++r) {
+    for (int r = 0; r < userSize; ++r)
+    {
         distinct.emplace(positions[2 * r], positions[2 * r + 1]);
     }
     check(static_cast<int>(distinct.size()) == userSize, where + ": positions are not distinct");
@@ -122,7 +125,8 @@ void checkGrid(MPI_Comm userComm, GridOrder order, const std::string& name)
           where + ": ScaLAPACK result " + std::to_string(distributed) + " differs from serial " +
               std::to_string(serial));
 
-    if (userRank == 0) {
+    if (userRank == 0)
+    {
         std::printf("%s: %d processes, grid %d x %d: ok\n", where.c_str(), userSize, grid.rows(),
                     grid.cols());
     }
@@ -132,7 +136,8 @@ void checkRowsFor()
 {
     const int table[][2] = {{1, 1}, {2, 1}, {3, 1}, {4, 2}, {5, 1}, {6, 2}, {7, 1}, {8, 2},
                             {9, 3}, {12, 3}, {16, 4}, {18, 3}, {24, 4}, {36, 6}, {64, 8}, {256, 16}};
-    for (const auto& entry : table) {
+    for (const auto& entry : table)
+    {
         check(ProcessGrid::rowsFor(entry[0]) == entry[1],
               "rowsFor(" + std::to_string(entry[0]) + ") = " + std::to_string(ProcessGrid::rowsFor(entry[0])));
     }
@@ -155,7 +160,8 @@ int main(int argc, char** argv)
     MPI_Comm half = MPI_COMM_NULL;
     MPI_Comm_split(MPI_COMM_WORLD, worldRank % 2, worldRank, &half);
 
-    for (const GridOrder order : {GridOrder::ColumnMajor, GridOrder::RowMajor}) {
+    for (const GridOrder order : {GridOrder::ColumnMajor, GridOrder::RowMajor})
+    {
         checkGrid(MPI_COMM_WORLD, order, "MPI_COMM_WORLD");
         checkGrid(reversed, order, "reversed ranks");
         checkGrid(half, order, worldRank % 2 == 0 ? "even ranks" : "odd ranks");
@@ -166,7 +172,8 @@ int main(int argc, char** argv)
 
     int totalFailures = 0;
     MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-    if (worldRank == 0 && totalFailures == 0) {
+    if (worldRank == 0 && totalFailures == 0)
+    {
         std::printf("ProcessGrid: all checks passed\n");
     }
     MPI_Finalize();

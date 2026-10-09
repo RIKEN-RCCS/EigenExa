@@ -10,7 +10,8 @@
  */
 #pragma once
 
-extern "C" {
+extern "C"
+{
 
 /**
  * @brief Initialises the reference (eigen_init).

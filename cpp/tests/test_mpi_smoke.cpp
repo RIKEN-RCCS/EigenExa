@@ -29,7 +29,8 @@ int main(int argc, char** argv)
 
     int failures = 0;
 
-    if (provided < MPI_THREAD_FUNNELED) {
+    if (provided < MPI_THREAD_FUNNELED)
+    {
         std::fprintf(stderr, "rank %d: MPI provides thread level %d < MPI_THREAD_FUNNELED\n",
                      rank, provided);
         ++failures;
@@ -39,7 +40,8 @@ int main(int argc, char** argv)
     long long myRank = rank;
     MPI_Allreduce(&myRank, &rankSum, 1, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
     const long long expectedSum = static_cast<long long>(size) * (size - 1) / 2;
-    if (rankSum != expectedSum) {
+    if (rankSum != expectedSum)
+    {
         std::fprintf(stderr, "rank %d: sum of ranks %lld, expected %lld\n",
                      rank, rankSum, expectedSum);
         ++failures;
@@ -48,13 +50,15 @@ int main(int argc, char** argv)
     int threadsSeen = 0;
 #pragma omp parallel reduction(+ : threadsSeen)
     threadsSeen += 1;
-    if (threadsSeen != omp_get_max_threads()) {
+    if (threadsSeen != omp_get_max_threads())
+    {
         std::fprintf(stderr, "rank %d: OpenMP ran %d threads, expected %d\n",
                      rank, threadsSeen, omp_get_max_threads());
         ++failures;
     }
 
-    if (rank == 0) {
+    if (rank == 0)
+    {
         std::printf("%s: %d processes, %d OpenMP thread(s) per process\n",
                     EigenExa::Version::buildInfo().c_str(), size, omp_get_max_threads());
     }

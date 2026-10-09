@@ -6,7 +6,8 @@
 
 #include <algorithm>
 
-namespace EigenExa::Testing {
+namespace EigenExa::Testing
+{
 
 std::uint64_t TestMatrix::splitMix64(std::uint64_t x)
 {
@@ -41,10 +42,12 @@ void TestMatrix::fillLocal(Index n, std::uint64_t seed,
     const Index localRows = cyclicLocalCount(n, gridRows, myGridRow);
     const Index localCols = cyclicLocalCount(n, gridCols, myGridCol);
 
-    for (Index lj = 0; lj < localCols; ++lj) {
+    for (Index lj = 0; lj < localCols; ++lj)
+    {
         const Index j = lj * gridCols + myGridCol;
         double* column = local + lj * ld;
-        for (Index li = 0; li < localRows; ++li) {
+        for (Index li = 0; li < localRows; ++li)
+        {
             const Index i = li * gridRows + myGridRow;
             column[li] = element(seed, i, j);
         }

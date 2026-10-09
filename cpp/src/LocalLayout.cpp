@@ -8,7 +8,8 @@
 
 #include <algorithm>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 Index LocalLayout::workspaceExtent(Index n, Index nProcs, Index blockSize)
 {

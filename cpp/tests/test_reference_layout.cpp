@@ -29,15 +29,18 @@
 
 using namespace EigenExa;
 
-namespace {
+namespace
+{
 
 int failures = 0;
 int firstFailuresShown = 0;
 
 void check(bool condition, const std::string& what, int rank)
 {
-    if (!condition) {
-        if (firstFailuresShown++ < 20) {
+    if (!condition)
+    {
+        if (firstFailuresShown++ < 20)
+        {
             std::printf("rank %d: FAILED: %s\n", rank, what.c_str());
         }
         ++failures;
@@ -54,8 +57,10 @@ int main(int argc, char** argv)
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
     // Cache padding.
-    for (const auto& windows : {std::pair{64, 128}, std::pair{64, 96}}) {
-        for (int minimum = 1; minimum <= 50000; ++minimum) {
+    for (const auto& windows : {std::pair{64, 128}, std::pair{64, 96}})
+    {
+        for (int minimum = 1; minimum <= 50000; ++minimum)
+        {
             int expected = 0;
             CSTAB_get_optdim_c(minimum, 6, windows.first, windows.second, &expected);
             const Index got = CachePadding::leadingDimension(minimum, 6, windows.first, windows.second);
@@ -66,8 +71,10 @@ int main(int argc, char** argv)
         }
     }
 
-    for (int unroll = 1; unroll <= 16; ++unroll) {
-        for (int minimum = 1; minimum <= 5000; ++minimum) {
+    for (int unroll = 1; unroll <= 16; ++unroll)
+    {
+        for (int minimum = 1; minimum <= 5000; ++minimum)
+        {
             int expected = 0;
             CSTAB_get_optdim_c(minimum, unroll, 64, 128, &expected);
             const Index got = CachePadding::leadingDimension(minimum, unroll, 64, 128);
@@ -83,19 +90,24 @@ int main(int argc, char** argv)
     const ProcessGrid grid(MPI_COMM_WORLD, GridOrder::ColumnMajor);
 
     std::vector<int> sizes;
-    for (int n = 1; n <= 3000; ++n) {
+    for (int n = 1; n <= 3000; ++n)
+    {
         sizes.push_back(n);
     }
-    for (const int n : {4095, 4096, 4097, 10000, 10007, 20000, 33333, 46340, 50000, 65536, 92681}) {
+    for (const int n : {4095, 4096, 4097, 10000, 10007, 20000, 33333, 46340, 50000, 65536, 92681})
+    {
         sizes.push_back(n);
     }
 
     long compared = 0, refused = 0, fsDiffers = 0;
-    for (const int mBackward : {32, 64, 128, 256}) {
-        for (const int n : sizes) {
+    for (const int mBackward : {32, 64, 128, 256})
+    {
+        for (const int n : sizes)
+        {
             int nx = 0, ny = 0;
             eigenexa_reference_get_matdims0(n, &nx, &ny, 48, mBackward);
-            if (nx <= 0 || ny <= 0) {
+            if (nx <= 0 || ny <= 0)
+            {
                 ++refused;
                 continue;
             }
@@ -107,16 +119,19 @@ int main(int argc, char** argv)
                       "), reference (" + std::to_string(nx) + ", " + std::to_string(ny) + ")",
                   rank);
 
-            if (mBackward == 128) {
+            if (mBackward == 128)
+            {
                 int nxPublic = 0, nyPublic = 0;
                 eigenexa_reference_get_matdims(n, &nxPublic, &nyPublic, 48, mBackward, 'O');
-                if (nxPublic != nx || nyPublic != ny) {
+                if (nxPublic != nx || nyPublic != ny)
+                {
                     ++fsDiffers;
                 }
             }
         }
     }
-    if (rank == 0) {
+    if (rank == 0)
+    {
         std::printf("grid %d x %d: %ld layouts compared, %ld refused by the reference (32-bit limit); "
                     "eigen_get_matdims differs from eigen_get_matdims0 for %ld of %zu sizes (mb = 128)\n",
                     grid.rows(), grid.cols(), compared, refused, fsDiffers, sizes.size());

@@ -36,13 +36,15 @@
 
 using namespace EigenExa;
 
-namespace {
+namespace
+{
 
 int failures = 0;
 
 void check(bool condition, const std::string& what, int rank)
 {
-    if (!condition) {
+    if (!condition)
+    {
         std::fprintf(stdout, "rank %d: FAILED: %s\n", rank, what.c_str());
         ++failures;
     }
@@ -66,7 +68,8 @@ std::string captureStderr(Body body)
     std::rewind(capture);
     char buffer[4096];
     std::size_t length = 0;
-    while ((length = std::fread(buffer, 1, sizeof(buffer), capture)) > 0) {
+    while ((length = std::fread(buffer, 1, sizeof(buffer), capture)) > 0)
+    {
         text.append(buffer, length);
     }
     std::fclose(capture);
@@ -77,7 +80,8 @@ std::vector<std::string> lines(const std::string& text)
 {
     std::vector<std::string> result;
     std::size_t start = 0;
-    while (start < text.size()) {
+    while (start < text.size())
+    {
         const std::size_t end = text.find('\n', start);
         result.push_back(text.substr(start, end - start));
         start = (end == std::string::npos) ? text.size() : end + 1;
@@ -99,14 +103,16 @@ void checkLogOn(MPI_Comm comm, const std::string& name, int worldRank)
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
 
-    const std::string output = captureStderr([&] {
+    const std::string output = captureStderr([&]
+    {
         Log::info("info message", comm);
         Log::warning("warning message", comm);
     });
 
     const std::vector<std::string> got = lines(output);
     std::vector<std::string> expected;
-    if (rank == 0) {
+    if (rank == 0)
+    {
         expected.push_back("INFO: info message");
     }
     expected.push_back("WARNING: warning message");
@@ -115,7 +121,8 @@ void checkLogOn(MPI_Comm comm, const std::string& name, int worldRank)
           name + ": expected " + std::to_string(expected.size()) + " lines, got " +
               std::to_string(got.size()) + ":\n" + output,
           worldRank);
-    for (std::size_t i = 0; i < std::min(got.size(), expected.size()); ++i) {
+    for (std::size_t i = 0; i < std::min(got.size(), expected.size()); ++i)
+    {
         check(matchesLine(got[i], rank, size, expected[i]), name + ": unexpected line: " + got[i],
               worldRank);
     }
@@ -124,7 +131,8 @@ void checkLogOn(MPI_Comm comm, const std::string& name, int worldRank)
 void checkLapackToInt(int worldRank)
 {
     const Index inRange[] = {0, 1, -1, 2147483647, -2147483647 - 1};
-    for (const Index v : inRange) {
+    for (const Index v : inRange)
+    {
         check(static_cast<Index>(Lapack::toInt(v, "value", MPI_COMM_WORLD)) == v,
               "Lapack::toInt(" + std::to_string(v) + ")", worldRank);
     }
@@ -139,11 +147,16 @@ int main(int argc, char** argv)
     int rank = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-    if (argc == 2 && (std::strcmp(argv[1], "--fail") == 0 || std::strcmp(argv[1], "--overflow") == 0)) {
-        if (rank == 0) {
-            if (std::strcmp(argv[1], "--fail") == 0) {
+    if (argc == 2 && (std::strcmp(argv[1], "--fail") == 0 || std::strcmp(argv[1], "--overflow") == 0))
+    {
+        if (rank == 0)
+        {
+            if (std::strcmp(argv[1], "--fail") == 0)
+            {
                 Log::fail("deliberate failure", MPI_COMM_WORLD, 7);
-            } else {
+            }
+            else
+            {
                 const Lapack::Int converted = Lapack::toInt(Index{1} << 40, "n", MPI_COMM_WORLD);
                 std::printf("Lapack::toInt(2^40) = %lld\n", static_cast<long long>(converted));
             }
@@ -165,7 +178,8 @@ int main(int argc, char** argv)
 
     int totalFailures = 0;
     MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-    if (rank == 0 && totalFailures == 0) {
+    if (rank == 0 && totalFailures == 0)
+    {
         std::printf("Log and Lapack::toInt: all checks passed\n");
     }
     MPI_Finalize();

@@ -27,10 +27,12 @@
 
 #include "EigenExa/Types.hpp"
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 /// Leading dimensions that avoid cache thrashing (stateless: static members only).
-class CachePadding {
+class CachePadding
+{
 private:
     // Cache parameters of the reference (src/CSTAB.h), in bytes.
     static constexpr Index kL1Size = 64 * 1024;

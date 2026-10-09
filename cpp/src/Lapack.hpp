@@ -29,10 +29,12 @@
 #include <string>
 #include <string_view>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 /// Connection to the linked BLAS / LAPACK / ScaLAPACK / BLACS (stateless).
-class Lapack {
+class Lapack
+{
 public:
     Lapack() = delete;
 
@@ -65,8 +67,10 @@ public:
      */
     static Int toInt(Index value, std::string_view what, MPI_Comm comm)
     {
-        if constexpr (sizeof(Int) < sizeof(Index)) {
-            if (value < std::numeric_limits<Int>::min() || value > std::numeric_limits<Int>::max()) {
+        if constexpr (sizeof(Int) < sizeof(Index))
+        {
+            if (value < std::numeric_limits<Int>::min() || value > std::numeric_limits<Int>::max())
+            {
                 Log::fail(std::string(what) + " = " + std::to_string(value) +
                               " does not fit into the 32-bit integers of the linked "
                               "BLAS/LAPACK/ScaLAPACK (build with EIGENEXA_ILP64=ON)",
@@ -80,7 +84,8 @@ public:
 // Declarations of the external routines. They have C linkage (their symbol
 // names are exactly the Fortran ones); declaring them inside the namespace
 // only lets them use Lapack::Int.
-extern "C" {
+extern "C"
+{
 
 // ---- BLACS -----------------------------------------------------------------
 

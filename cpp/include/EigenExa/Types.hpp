@@ -6,7 +6,8 @@
 
 #include <cstdint>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 /**
  * @brief Integer type of every size, index and offset (doc/C++PORT.md, D5).
@@ -26,7 +27,8 @@ using Index = std::int64_t;
  *    column r div gridRows;
  *  - RowMajor ('R'): row r div gridCols, column r mod gridCols.
  */
-enum class GridOrder {
+enum class GridOrder
+{
     ColumnMajor,
     RowMajor,
 };

@@ -171,11 +171,14 @@ the tuning parameters, so `layout()` and `solve()` can never disagree about
 them (today `m_backward` must be passed identically to both calls).
 
 ```cpp
-namespace EigenExa {
+namespace EigenExa
+{
 
-class PentaSolver {
+class PentaSolver
+{
 public:
-    struct Options {
+    struct Options
+    {
         Index reductionBlockSize        = 48;    // was m_forward
         Index backTransformBlockSize    = 128;   // was m_backward
         GridOrder gridOrder             = GridOrder::ColumnMajor;  // was 'C' (see D12)
@@ -233,6 +236,12 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
   (`m_size`, `m_blacsContext`); the `private` section comes before the
   `public` one (Kon, step 1.2 review). Plain data structs with public fields
   keep plain names.
+- Braces (Kon, step 1.4 review): the opening brace of every block goes on a
+  line of its own, indented like the statement (Allman style): namespaces,
+  classes, functions, `if` / `else` / `for` / `while` / `switch`, lambda
+  bodies. `else` starts a new line after `}`. Brace initialisers
+  (`const Case cases[] = {`) and one-line bodies of short members
+  (`int rows() const { return m_rows; }`) stay as they are.
 - Every semantic unit is a class; namespaces only group classes (Kon, step
   1.4 review). A unit without state (`Log`, `MPI`, `Lapack`, `CachePadding`,
   `Version`, the test helpers `TestMatrix` and `Verification`) is a class
@@ -294,9 +303,11 @@ All solver output and all failures go through one small class, so that the
 format and the error strategy can change later in one place:
 
 ```cpp
-namespace EigenExa {
+namespace EigenExa
+{
 
-class Log {
+class Log
+{
 public:
     /// Informational message from the calling rank (e.g. stage timings).
     static void info(std::string_view message, MPI_Comm comm);

@@ -46,9 +46,11 @@
 using EigenExa::Index;
 using namespace EigenExa::Testing;
 
-namespace {
+namespace
+{
 
-struct Options {
+struct Options
+{
     Index n = 1000;
     std::uint64_t seed = 1;
     char order = 'C';
@@ -64,38 +66,63 @@ struct Options {
 Options parse(int argc, char** argv, int rank)
 {
     Options o;
-    for (int i = 1; i < argc; ++i) {
+    for (int i = 1; i < argc; ++i)
+    {
         const std::string arg = argv[i];
         const bool hasValue = i + 1 < argc;
-        if (arg == "--n" && hasValue) {
+        if (arg == "--n" && hasValue)
+        {
             o.n = std::strtoll(argv[++i], nullptr, 10);
-        } else if (arg == "--seed" && hasValue) {
+        }
+        else if (arg == "--seed" && hasValue)
+        {
             o.seed = std::strtoull(argv[++i], nullptr, 10);
-        } else if (arg == "--order" && hasValue) {
+        }
+        else if (arg == "--order" && hasValue)
+        {
             o.order = argv[++i][0];
-        } else if (arg == "--mf" && hasValue) {
+        }
+        else if (arg == "--mf" && hasValue)
+        {
             o.mForward = std::atoi(argv[++i]);
-        } else if (arg == "--mb" && hasValue) {
+        }
+        else if (arg == "--mb" && hasValue)
+        {
             o.mBackward = std::atoi(argv[++i]);
-        } else if (arg == "--repeat" && hasValue) {
+        }
+        else if (arg == "--repeat" && hasValue)
+        {
             o.repeat = std::max(1, std::atoi(argv[++i]));
-        } else if (arg == "--check") {
+        }
+        else if (arg == "--check")
+        {
             o.check = true;
-        } else if (arg == "--eigenvalues" && hasValue) {
+        }
+        else if (arg == "--eigenvalues" && hasValue)
+        {
             o.eigenvaluesFile = argv[++i];
-        } else if (arg == "--tol-residual" && hasValue) {
+        }
+        else if (arg == "--tol-residual" && hasValue)
+        {
             o.tolResidual = std::strtod(argv[++i], nullptr);
-        } else if (arg == "--tol-orthogonality" && hasValue) {
+        }
+        else if (arg == "--tol-orthogonality" && hasValue)
+        {
             o.tolOrthogonality = std::strtod(argv[++i], nullptr);
-        } else {
-            if (rank == 0) {
+        }
+        else
+        {
+            if (rank == 0)
+            {
                 std::fprintf(stderr, "unknown or incomplete option: %s\n", arg.c_str());
             }
             MPI_Abort(MPI_COMM_WORLD, 2);
         }
     }
-    if (o.n <= 0 || o.n > std::numeric_limits<int>::max()) {
-        if (rank == 0) {
+    if (o.n <= 0 || o.n > std::numeric_limits<int>::max())
+    {
+        if (rank == 0)
+        {
             std::fprintf(stderr, "--n must be in [1, 2^31) for the reference\n");
         }
         MPI_Abort(MPI_COMM_WORLD, 2);
@@ -135,8 +162,10 @@ int main(int argc, char** argv)
 
     int nx = 0, ny = 0;
     eigenexa_reference_get_matdims(n, &nx, &ny, o.mForward, o.mBackward, 'O');
-    if (nx <= 0 || ny <= 0) {
-        if (rank == 0) {
+    if (nx <= 0 || ny <= 0)
+    {
+        if (rank == 0)
+        {
             std::fprintf(stderr, "eigen_get_matdims refused n = %d (nx = %d, ny = %d)\n", n, nx, ny);
         }
         MPI_Abort(MPI_COMM_WORLD, 1);
@@ -146,7 +175,8 @@ int main(int argc, char** argv)
     std::vector<double> z(localSize);
     std::vector<double> w(static_cast<std::size_t>(n));
 
-    if (rank == 0) {
+    if (rank == 0)
+    {
         std::printf("reference eigen_sx: n = %d, seed = %llu, p = %d (grid %d x %d, order %c), "
                     "%d thread(s), nx = %d, ny = %d, mf = %d, mb = %d\n",
                     n, static_cast<unsigned long long>(o.seed), size, gridRows, gridCols, o.order,
@@ -156,7 +186,8 @@ int main(int argc, char** argv)
 
     double bestTime = std::numeric_limits<double>::infinity();
     double sumTime = 0.0;
-    for (int r = 0; r < o.repeat; ++r) {
+    for (int r = 0; r < o.repeat; ++r)
+    {
         TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, myRow, myCol, a.data(), nx);
         MPI_Barrier(MPI_COMM_WORLD);
         const double t0 = MPI_Wtime();
@@ -165,7 +196,8 @@ int main(int argc, char** argv)
         const double t = MPI_Wtime() - t0;
         bestTime = std::min(bestTime, t);
         sumTime += t;
-        if (rank == 0 && o.repeat > 1) {
+        if (rank == 0 && o.repeat > 1)
+        {
             std::printf("  solve %d: %.3f s\n", r + 1, t);
         }
     }
@@ -175,11 +207,13 @@ int main(int argc, char** argv)
 
     double residual = -1.0, orthogonality = -1.0;
     bool passed = true;
-    if (o.check) {
+    if (o.check)
+    {
         const EigenExa::ProcessGrid grid(MPI_COMM_WORLD, o.order == 'R' ? EigenExa::GridOrder::RowMajor
                                                                        : EigenExa::GridOrder::ColumnMajor);
         if (grid.rows() != gridRows || grid.cols() != gridCols || grid.myRow() != myRow ||
-            grid.myCol() != myCol) {
+            grid.myCol() != myCol)
+        {
             std::fprintf(stderr, "rank %d: ProcessGrid differs from the reference grid\n", rank);
             MPI_Abort(MPI_COMM_WORLD, 1);
         }
@@ -187,27 +221,32 @@ int main(int argc, char** argv)
         residual = Verification::relativeResidual(grid, o.n, a.data(), nx, w.data(), z.data(), nx);
         orthogonality = Verification::orthogonalityError(grid, o.n, z.data(), nx);
         passed = residual <= o.tolResidual && orthogonality <= o.tolOrthogonality;
-        if (rank == 0) {
+        if (rank == 0)
+        {
             std::printf("residual %.3e (tolerance %.0e), orthogonality %.3e (tolerance %.0e): %s\n",
                         residual, o.tolResidual, orthogonality, o.tolOrthogonality,
                         passed ? "ok" : "FAILED");
         }
     }
 
-    if (rank == 0 && !o.eigenvaluesFile.empty()) {
+    if (rank == 0 && !o.eigenvaluesFile.empty())
+    {
         std::FILE* file = std::fopen(o.eigenvaluesFile.c_str(), "wb");
-        if (file == nullptr || std::fwrite(w.data(), sizeof(double), w.size(), file) != w.size()) {
+        if (file == nullptr || std::fwrite(w.data(), sizeof(double), w.size(), file) != w.size())
+        {
             std::fprintf(stderr, "cannot write %s\n", o.eigenvaluesFile.c_str());
             passed = false;
         }
-        if (file != nullptr) {
+        if (file != nullptr)
+        {
             std::fclose(file);
         }
     }
 
     eigenexa_reference_free();
 
-    if (rank == 0) {
+    if (rank == 0)
+    {
         const double nominalFlops = 10.0 / 3.0 * static_cast<double>(o.n) * static_cast<double>(o.n) *
                                     static_cast<double>(o.n);
         std::printf("RESULT impl=reference n=%d seed=%llu p=%d grid=%dx%d order=%c threads=%d "

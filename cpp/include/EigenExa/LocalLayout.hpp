@@ -23,10 +23,12 @@
 
 #include "EigenExa/Types.hpp"
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 /// Local storage and index mapping of one process for an n x n matrix.
-class LocalLayout {
+class LocalLayout
+{
 private:
     Index m_n = 0;
     int m_gridRows = 1;

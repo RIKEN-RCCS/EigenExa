@@ -28,13 +28,15 @@
 using namespace EigenExa;
 using namespace EigenExa::Testing;
 
-namespace {
+namespace
+{
 
 int failures = 0;
 
 void check(bool condition, const std::string& what, int rank)
 {
-    if (!condition) {
+    if (!condition)
+    {
         std::fprintf(stderr, "rank %d: FAILED: %s\n", rank, what.c_str());
         ++failures;
     }
@@ -47,9 +49,11 @@ std::vector<double> localPart(const ProcessGrid& grid, Index n, const std::vecto
     const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
     const Index localCols = TestMatrix::cyclicLocalCount(n, grid.cols(), grid.myCol());
     std::vector<double> local(static_cast<std::size_t>(ld * std::max<Index>(localCols, 1)), 0.0);
-    for (Index lj = 0; lj < localCols; ++lj) {
+    for (Index lj = 0; lj < localCols; ++lj)
+    {
         const Index j = lj * grid.cols() + grid.myCol();
-        for (Index li = 0; li < localRows; ++li) {
+        for (Index li = 0; li < localRows; ++li)
+        {
             const Index i = li * grid.rows() + grid.myRow();
             local[static_cast<std::size_t>(li + lj * ld)] = full[static_cast<std::size_t>(i + j * n)];
         }
@@ -60,8 +64,10 @@ std::vector<double> localPart(const ProcessGrid& grid, Index n, const std::vecto
 std::vector<double> fullTestMatrix(Index n, std::uint64_t seed)
 {
     std::vector<double> a(static_cast<std::size_t>(n * n));
-    for (Index j = 0; j < n; ++j) {
-        for (Index i = 0; i < n; ++i) {
+    for (Index j = 0; j < n; ++j)
+    {
+        for (Index i = 0; i < n; ++i)
+        {
             a[static_cast<std::size_t>(i + j * n)] = TestMatrix::element(seed, i, j);
         }
     }
@@ -73,10 +79,13 @@ void serialMeasures(Index n, const std::vector<double>& a, const std::vector<dou
                     const std::vector<double>& z, double& residual, double& orthogonality)
 {
     double sumR = 0.0, sumA = 0.0, sumG = 0.0;
-    for (Index j = 0; j < n; ++j) {
-        for (Index i = 0; i < n; ++i) {
+    for (Index j = 0; j < n; ++j)
+    {
+        for (Index i = 0; i < n; ++i)
+        {
             double az = 0.0, ztz = 0.0;
-            for (Index k = 0; k < n; ++k) {
+            for (Index k = 0; k < n; ++k)
+            {
                 az += a[static_cast<std::size_t>(i + k * n)] * z[static_cast<std::size_t>(k + j * n)];
                 ztz += z[static_cast<std::size_t>(k + i * n)] * z[static_cast<std::size_t>(k + j * n)];
             }
@@ -108,7 +117,8 @@ void eigendecomposition(Index n, std::vector<double> a, std::vector<double>& w,
     std::vector<Lapack::Int> iwork(static_cast<std::size_t>(liwork));
     dsyevd_("V", "L", &nn, a.data(), &nn, w.data(), work.data(), &lwork, iwork.data(), &liwork,
             &info, 1, 1);
-    if (info != 0) {
+    if (info != 0)
+    {
         std::fprintf(stderr, "dsyevd failed with info = %lld\n", static_cast<long long>(info));
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
@@ -122,7 +132,8 @@ void runCases(GridOrder order, int rank)
                                ", grid " +
                                std::to_string(grid.rows()) + " x " + std::to_string(grid.cols());
 
-    for (const Index n : {1, 7, 37, 100}) {
+    for (const Index n : {1, 7, 37, 100})
+    {
         const std::string where = where0 + ", n = " + std::to_string(n);
         const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
         const Index ld = localRows + 5;  // padded
@@ -132,7 +143,8 @@ void runCases(GridOrder order, int rank)
             const std::vector<double> a = fullTestMatrix(n, 11);
             const std::vector<double> z = fullTestMatrix(n, 12);
             std::vector<double> w(static_cast<std::size_t>(n));
-            for (Index j = 0; j < n; ++j) {
+            for (Index j = 0; j < n; ++j)
+            {
                 w[static_cast<std::size_t>(j)] = 0.25 * static_cast<double>(j) - 1.0;
             }
             double serialResidual = 0.0, serialOrthogonality = 0.0;
@@ -166,7 +178,8 @@ void runCases(GridOrder order, int rank)
 
             check(residual < 1e-13, where + ": LAPACK residual " + std::to_string(residual), rank);
             check(orthogonality < 1e-14, where + ": LAPACK orthogonality " + std::to_string(orthogonality), rank);
-            if (rank == 0 && n == 100) {
+            if (rank == 0 && n == 100)
+            {
                 std::printf("%s: DSYEVD residual %.2e, orthogonality %.2e\n", where.c_str(), residual,
                             orthogonality);
             }
@@ -188,7 +201,8 @@ int main(int argc, char** argv)
 
     int totalFailures = 0;
     MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-    if (rank == 0 && totalFailures == 0) {
+    if (rank == 0 && totalFailures == 0)
+    {
         std::printf("verification tools: all checks passed\n");
     }
     MPI_Finalize();

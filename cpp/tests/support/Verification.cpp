@@ -10,7 +10,8 @@
 #include <cstdio>
 #include <vector>
 
-namespace EigenExa::Testing {
+namespace EigenExa::Testing
+{
 
 // ---- Verification::CyclicDescriptor ----------------------------------------
 
@@ -23,7 +24,8 @@ Verification::CyclicDescriptor::CyclicDescriptor(const ProcessGrid& grid, Index 
     const Lapack::Int lld = std::max<Index>(ld, 1);
     Lapack::Int info = 0;
     descinit_(m_desc, &m, &m, &one, &one, &zero, &zero, &context, &lld, &info);
-    if (info != 0) {
+    if (info != 0)
+    {
         std::fprintf(stderr, "descinit failed with info = %lld\n", static_cast<long long>(info));
         MPI_Abort(grid.comm(), 1);
     }
@@ -42,7 +44,8 @@ double Verification::frobeniusNorm(Index n, const double* a, const CyclicDescrip
 double Verification::relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
                                       const double* w, const double* z, Index ldz)
 {
-    if (n == 0) {
+    if (n == 0)
+    {
         return 0.0;
     }
     const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
@@ -63,9 +66,11 @@ double Verification::relativeResidual(const ProcessGrid& grid, Index n, const do
             &beta, r.data(), &one, &one, descR.data(), 1, 1);
 
     // R := R - Z diag(w): column j of Z is scaled by w[j], with j the global column.
-    for (Index lj = 0; lj < localCols; ++lj) {
+    for (Index lj = 0; lj < localCols; ++lj)
+    {
         const Index j = lj * grid.cols() + grid.myCol();
-        for (Index li = 0; li < localRows; ++li) {
+        for (Index li = 0; li < localRows; ++li)
+        {
             r[static_cast<std::size_t>(li + lj * ldr)] -= z[li + lj * ldz] * w[j];
         }
     }
@@ -77,7 +82,8 @@ double Verification::relativeResidual(const ProcessGrid& grid, Index n, const do
 
 double Verification::orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz)
 {
-    if (n == 0) {
+    if (n == 0)
+    {
         return 0.0;
     }
     const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
@@ -97,10 +103,13 @@ double Verification::orthogonalityError(const ProcessGrid& grid, Index n, const 
             &beta, g.data(), &one, &one, descG.data(), 1, 1);
 
     // G := G - I on the locally owned diagonal entries.
-    for (Index lj = 0; lj < localCols; ++lj) {
+    for (Index lj = 0; lj < localCols; ++lj)
+    {
         const Index j = lj * grid.cols() + grid.myCol();
-        for (Index li = 0; li < localRows; ++li) {
-            if (li * grid.rows() + grid.myRow() == j) {
+        for (Index li = 0; li < localRows; ++li)
+        {
+            if (li * grid.rows() + grid.myRow() == j)
+            {
                 g[static_cast<std::size_t>(li + lj * ldg)] -= 1.0;
             }
         }

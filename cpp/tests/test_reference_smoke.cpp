@@ -30,7 +30,8 @@ int main(int argc, char** argv)
     eigenexa_reference_init(MPI_Comm_c2f(MPI_COMM_WORLD), 'C');
 
     int failures = 0;
-    for (const int n : {1, 10, 1000, 10000}) {
+    for (const int n : {1, 10, 1000, 10000})
+    {
         int nx = 0;
         int ny = 0;
         eigenexa_reference_get_matdims(n, &nx, &ny, 48, 128, 'O');
@@ -38,12 +39,14 @@ int main(int argc, char** argv)
         const bool plausible = nx > 0 && ny > 0 &&
                                static_cast<long long>(nx) * ny >=
                                    static_cast<long long>(n) * n / size;
-        if (!plausible) {
+        if (!plausible)
+        {
             std::fprintf(stderr, "rank %d: n = %d: implausible nx = %d, ny = %d\n",
                          rank, n, nx, ny);
             ++failures;
         }
-        if (rank == 0) {
+        if (rank == 0)
+        {
             std::printf("reference eigen_get_matdims: p = %d, n = %d -> nx = %d, ny = %d\n",
                         size, n, nx, ny);
         }

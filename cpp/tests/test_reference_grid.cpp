@@ -28,7 +28,8 @@ int main(int argc, char** argv)
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
     int failures = 0;
-    for (const char order : {'C', 'R'}) {
+    for (const char order : {'C', 'R'})
+    {
         eigenexa_reference_init(MPI_Comm_c2f(MPI_COMM_WORLD), order);
         int rows = 0, cols = 0, myRow = 0, myCol = 0;
         eigenexa_reference_get_grid(&rows, &cols, &myRow, &myCol);
@@ -36,7 +37,8 @@ int main(int argc, char** argv)
 
         const ProcessGrid grid(MPI_COMM_WORLD, order == 'R' ? GridOrder::RowMajor : GridOrder::ColumnMajor);
         if (rows != grid.rows() || cols != grid.cols() || myRow != grid.myRow() ||
-            myCol != grid.myCol()) {
+            myCol != grid.myCol())
+        {
             std::fprintf(stderr,
                          "rank %d, order %c: reference grid %d x %d at (%d, %d), "
                          "ProcessGrid %d x %d at (%d, %d)\n",
@@ -44,7 +46,8 @@ int main(int argc, char** argv)
                          grid.myRow(), grid.myCol());
             ++failures;
         }
-        if (rank == 0) {
+        if (rank == 0)
+        {
             std::printf("order %c: grid %d x %d\n", order, rows, cols);
         }
     }

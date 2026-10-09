@@ -31,10 +31,12 @@
 
 #include <cstdint>
 
-namespace EigenExa::Testing {
+namespace EigenExa::Testing
+{
 
 /// Deterministic symmetric test matrices (stateless: static members only).
-class TestMatrix {
+class TestMatrix
+{
 public:
     TestMatrix() = delete;
 

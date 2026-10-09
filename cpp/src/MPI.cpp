@@ -8,7 +8,8 @@
 
 #include <algorithm>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 // ---- MPI: limits and helpers ---------------------------------------------------
 
@@ -17,7 +18,8 @@ bool MPI::m_useLargeCount = EIGENEXA_HAVE_MPI_LARGE_COUNT != 0;
 
 MPI::Path MPI::pathFor(Index count)
 {
-    if (count <= m_chunkLimit) {
+    if (count <= m_chunkLimit)
+    {
         return Path::Classic;
     }
     return (EIGENEXA_HAVE_MPI_LARGE_COUNT && m_useLargeCount) ? Path::LargeCount : Path::Chunks;
@@ -36,7 +38,8 @@ const void* MPI::at(const void* data, Index offset, std::size_t elementSize)
 template <typename Body>
 void MPI::forEachChunk(Index count, Body body)
 {
-    for (Index offset = 0; offset < count; offset += m_chunkLimit) {
+    for (Index offset = 0; offset < count; offset += m_chunkLimit)
+    {
         body(offset, static_cast<int>(std::min(m_chunkLimit, count - offset)));
     }
 }
@@ -74,7 +77,8 @@ void MPI::resetLimits()
 
 void MPI::Requests::waitAll()
 {
-    if (!m_requests.empty()) {
+    if (!m_requests.empty())
+    {
         MPI_Waitall(static_cast<int>(m_requests.size()), m_requests.data(), MPI_STATUSES_IGNORE);
         m_requests.clear();
     }
@@ -85,7 +89,8 @@ void MPI::Requests::waitAll()
 void MPI::Typeless::bcast(void* data, Index count, MPI_Datatype type, std::size_t elementSize, int root,
                           MPI_Comm comm)
 {
-    switch (pathFor(count)) {
+    switch (pathFor(count))
+    {
     case Path::Classic:
         MPI_Bcast(data, static_cast<int>(count), type, root, comm);
         break;
@@ -95,7 +100,8 @@ void MPI::Typeless::bcast(void* data, Index count, MPI_Datatype type, std::size_
 #endif
         break;
     case Path::Chunks:
-        forEachChunk(count, [&](Index offset, int length) {
+        forEachChunk(count, [&](Index offset, int length)
+        {
             MPI_Bcast(at(data, offset, elementSize), length, type, root, comm);
         });
         break;
@@ -105,7 +111,8 @@ void MPI::Typeless::bcast(void* data, Index count, MPI_Datatype type, std::size_
 void MPI::Typeless::allreduce(const void* send, void* recv, Index count, MPI_Datatype type,
                               std::size_t elementSize, MPI_Op op, MPI_Comm comm)
 {
-    switch (pathFor(count)) {
+    switch (pathFor(count))
+    {
     case Path::Classic:
         MPI_Allreduce(send, recv, static_cast<int>(count), type, op, comm);
         break;
@@ -115,7 +122,8 @@ void MPI::Typeless::allreduce(const void* send, void* recv, Index count, MPI_Dat
 #endif
         break;
     case Path::Chunks:
-        forEachChunk(count, [&](Index offset, int length) {
+        forEachChunk(count, [&](Index offset, int length)
+        {
             const void* sendChunk = (send == MPI_IN_PLACE) ? MPI_IN_PLACE : at(send, offset, elementSize);
             MPI_Allreduce(sendChunk, at(recv, offset, elementSize), length, type, op, comm);
         });
@@ -126,7 +134,8 @@ void MPI::Typeless::allreduce(const void* send, void* recv, Index count, MPI_Dat
 void MPI::Typeless::send(const void* data, Index count, MPI_Datatype type, std::size_t elementSize,
                          int dest, int tag, MPI_Comm comm)
 {
-    switch (pathFor(count)) {
+    switch (pathFor(count))
+    {
     case Path::Classic:
         MPI_Send(data, static_cast<int>(count), type, dest, tag, comm);
         break;
@@ -136,7 +145,8 @@ void MPI::Typeless::send(const void* data, Index count, MPI_Datatype type, std::
 #endif
         break;
     case Path::Chunks:
-        forEachChunk(count, [&](Index offset, int length) {
+        forEachChunk(count, [&](Index offset, int length)
+        {
             MPI_Send(at(data, offset, elementSize), length, type, dest, tag, comm);
         });
         break;
@@ -146,7 +156,8 @@ void MPI::Typeless::send(const void* data, Index count, MPI_Datatype type, std::
 void MPI::Typeless::recv(void* data, Index count, MPI_Datatype type, std::size_t elementSize, int source,
                          int tag, MPI_Comm comm)
 {
-    switch (pathFor(count)) {
+    switch (pathFor(count))
+    {
     case Path::Classic:
         MPI_Recv(data, static_cast<int>(count), type, source, tag, comm, MPI_STATUS_IGNORE);
         break;
@@ -156,7 +167,8 @@ void MPI::Typeless::recv(void* data, Index count, MPI_Datatype type, std::size_t
 #endif
         break;
     case Path::Chunks:
-        forEachChunk(count, [&](Index offset, int length) {
+        forEachChunk(count, [&](Index offset, int length)
+        {
             MPI_Recv(at(data, offset, elementSize), length, type, source, tag, comm, MPI_STATUS_IGNORE);
         });
         break;
@@ -167,7 +179,8 @@ void MPI::Typeless::isend(const void* data, Index count, MPI_Datatype type, std:
                           int dest, int tag, MPI_Comm comm, Requests& requests)
 {
     MPI_Request request;
-    switch (pathFor(count)) {
+    switch (pathFor(count))
+    {
     case Path::Classic:
         MPI_Isend(data, static_cast<int>(count), type, dest, tag, comm, &request);
         requests.add(request);
@@ -179,7 +192,8 @@ void MPI::Typeless::isend(const void* data, Index count, MPI_Datatype type, std:
 #endif
         break;
     case Path::Chunks:
-        forEachChunk(count, [&](Index offset, int length) {
+        forEachChunk(count, [&](Index offset, int length)
+        {
             MPI_Isend(at(data, offset, elementSize), length, type, dest, tag, comm, &request);
             requests.add(request);
         });
@@ -191,7 +205,8 @@ void MPI::Typeless::irecv(void* data, Index count, MPI_Datatype type, std::size_
                           int source, int tag, MPI_Comm comm, Requests& requests)
 {
     MPI_Request request;
-    switch (pathFor(count)) {
+    switch (pathFor(count))
+    {
     case Path::Classic:
         MPI_Irecv(data, static_cast<int>(count), type, source, tag, comm, &request);
         requests.add(request);
@@ -203,7 +218,8 @@ void MPI::Typeless::irecv(void* data, Index count, MPI_Datatype type, std::size_
 #endif
         break;
     case Path::Chunks:
-        forEachChunk(count, [&](Index offset, int length) {
+        forEachChunk(count, [&](Index offset, int length)
+        {
             MPI_Irecv(at(data, offset, elementSize), length, type, source, tag, comm, &request);
             requests.add(request);
         });
@@ -219,7 +235,8 @@ void MPI::Typeless::allgather(const void* send, Index countPerProcess, void* rec
     MPI_Comm_rank(comm, &rank);
     const Index total = countPerProcess * size;
 
-    switch (pathFor(total)) {
+    switch (pathFor(total))
+    {
     case Path::Classic:
         MPI_Allgather(send, static_cast<int>(countPerProcess), type, recv, static_cast<int>(countPerProcess),
                       type, comm);
@@ -234,7 +251,8 @@ void MPI::Typeless::allgather(const void* send, Index countPerProcess, void* rec
         // Copy the own contribution, then one (chunked) broadcast per process.
         std::copy_n(static_cast<const char*>(send), static_cast<std::size_t>(countPerProcess) * elementSize,
                     static_cast<char*>(at(recv, countPerProcess * rank, elementSize)));
-        for (int root = 0; root < size; ++root) {
+        for (int root = 0; root < size; ++root)
+        {
             bcast(at(recv, countPerProcess * root, elementSize), countPerProcess, type, elementSize, root, comm);
         }
         break;

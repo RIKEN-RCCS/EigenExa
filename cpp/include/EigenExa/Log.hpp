@@ -22,10 +22,12 @@
 #include <string>
 #include <string_view>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 /// Logging and fatal-error handling (stateless: static members only).
-class Log {
+class Log
+{
 private:
     /// "YYYY-MM-DD hh:mm:ss.mmm" in local time.
     static std::string timestamp();

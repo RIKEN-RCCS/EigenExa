@@ -39,14 +39,17 @@
 #include <cstdint>
 #include <vector>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
-namespace Testing {
+namespace Testing
+{
 class MPIAccess;  // Test access to the chunk limit (defined in tests/test_mpi_wrappers.cpp).
 }
 
 /// MPI with 64-bit element counts (stateless: static members only).
-class MPI {
+class MPI
+{
 private:
     friend class Testing::MPIAccess;
 
@@ -54,7 +57,8 @@ private:
     class Typeless;
 
     /// How a message is transferred.
-    enum class Path {
+    enum class Path
+    {
         Classic,     ///< one classic MPI call (int count)
         LargeCount,  ///< one MPI-4 large-count call (MPI_Count)
         Chunks       ///< consecutive classic calls of at most m_chunkLimit elements
@@ -101,7 +105,8 @@ public:
     MPI() = delete;
 
     /// Pending non-blocking operations (possibly several MPI requests per message).
-    class Requests {
+    class Requests
+    {
     private:
         friend class MPI::Typeless;
 
@@ -176,7 +181,8 @@ public:
 // ---------------------------------------------------------------------------
 
 /// Type-erased implementations; `elementSize` is sizeof(T).
-class MPI::Typeless {
+class MPI::Typeless
+{
 public:
     Typeless() = delete;
 

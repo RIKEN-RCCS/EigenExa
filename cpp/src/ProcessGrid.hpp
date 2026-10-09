@@ -22,10 +22,12 @@
 
 #include <mpi.h>
 
-namespace EigenExa {
+namespace EigenExa
+{
 
 /// Process grid over a duplicate of the caller's communicator, with a BLACS context.
-class ProcessGrid {
+class ProcessGrid
+{
 private:
     MPI_Comm m_comm = MPI_COMM_NULL;
     MPI_Comm m_colComm = MPI_COMM_NULL;

@@ -24,13 +24,15 @@
 
 using namespace EigenExa;
 
-namespace {
+namespace
+{
 
 int failures = 0;
 
 void check(bool condition, const std::string& what)
 {
-    if (!condition) {
+    if (!condition)
+    {
         std::printf("FAILED: %s\n", what.c_str());
         ++failures;
     }
@@ -45,29 +47,37 @@ void checkMapping(Index n, int gridRows, int gridCols)
     Index totalRows = 0;
     Index totalCols = 0;
 
-    for (int r = 0; r < gridRows; ++r) {
-        for (int c = 0; c < gridCols; ++c) {
+    for (int r = 0; r < gridRows; ++r)
+    {
+        for (int c = 0; c < gridCols; ++c)
+        {
             const LocalLayout layout(n, gridRows, gridCols, r, c, 128);
             check(layout.ld() >= layout.localRows() && layout.colCapacity() >= layout.localCols(),
                   where + ": local array smaller than the local part");
-            if (c == 0) {
+            if (c == 0)
+            {
                 totalRows += layout.localRows();
-                for (Index li = 0; li < layout.localRows(); ++li) {
+                for (Index li = 0; li < layout.localRows(); ++li)
+                {
                     const Index i = layout.globalRow(li);
                     check(i < n && layout.rowOwner(i) == r && layout.localRow(i) == li,
                           where + ": row mapping at local row " + std::to_string(li));
-                    if (i < n) {
+                    if (i < n)
+                    {
                         ++rowOwners[static_cast<std::size_t>(i)];
                     }
                 }
             }
-            if (r == 0) {
+            if (r == 0)
+            {
                 totalCols += layout.localCols();
-                for (Index lj = 0; lj < layout.localCols(); ++lj) {
+                for (Index lj = 0; lj < layout.localCols(); ++lj)
+                {
                     const Index j = layout.globalCol(lj);
                     check(j < n && layout.colOwner(j) == c && layout.localCol(j) == lj,
                           where + ": column mapping at local column " + std::to_string(lj));
-                    if (j < n) {
+                    if (j < n)
+                    {
                         ++colOwners[static_cast<std::size_t>(j)];
                     }
                 }
@@ -75,8 +85,10 @@ void checkMapping(Index n, int gridRows, int gridCols)
         }
     }
     check(totalRows == n && totalCols == n, where + ": local counts do not add up to n");
-    for (Index i = 0; i < n; ++i) {
-        if (rowOwners[static_cast<std::size_t>(i)] != 1 || colOwners[static_cast<std::size_t>(i)] != 1) {
+    for (Index i = 0; i < n; ++i)
+    {
+        if (rowOwners[static_cast<std::size_t>(i)] != 1 || colOwners[static_cast<std::size_t>(i)] != 1)
+        {
             check(false, where + ": index " + std::to_string(i) + " not owned exactly once");
             break;
         }
@@ -85,7 +97,8 @@ void checkMapping(Index n, int gridRows, int gridCols)
 
 void checkPadding()
 {
-    for (Index minimum = 1; minimum <= 20000; minimum += 7) {
+    for (Index minimum = 1; minimum <= 20000; minimum += 7)
+    {
         const Index ld = CachePadding::leadingDimension(minimum, 6, 64, 128);
         check(ld >= minimum, "padding below the minimum for " + std::to_string(minimum));
         // The search starts at an odd multiple of 32 and only grows past
@@ -108,15 +121,18 @@ void checkLarge()
 
 int main()
 {
-    for (const Index n : {1, 2, 3, 7, 64, 65, 100, 257, 1000}) {
+    for (const Index n : {1, 2, 3, 7, 64, 65, 100, 257, 1000})
+    {
         for (const auto& grid : {std::pair{1, 1}, std::pair{1, 2}, std::pair{2, 2}, std::pair{2, 3},
-                                 std::pair{3, 4}, std::pair{4, 4}}) {
+                                 std::pair{3, 4}, std::pair{4, 4}})
+        {
             checkMapping(n, grid.first, grid.second);
         }
     }
     checkPadding();
     checkLarge();
-    if (failures == 0) {
+    if (failures == 0)
+    {
         std::printf("LocalLayout: all checks passed\n");
     }
     return failures == 0 ? 0 : 1;
