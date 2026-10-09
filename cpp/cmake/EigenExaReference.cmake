@@ -1,14 +1,22 @@
 # Imports the Fortran reference EigenExa (built and installed by autotools
 # from ../src, see cpp/README.md) as the target EigenExa::FortranReference.
 #
-# Only tests and benchmarks link it. It is used for A/B comparison of results
-# and performance while the port proceeds (doc/C++PORT.md, section 3).
+# Two uses while the port proceeds:
+#  - the library calls the stages that are not ported yet through
+#    src/fortran/FortranStages.f90 (doc/C++PORT.md, D14);
+#  - tests and benchmarks compare results and performance with it (section 3).
 
 enable_language(Fortran)
 find_package(MPI REQUIRED COMPONENTS Fortran)
 
 set(_ref_lib_dir "${EIGENEXA_REFERENCE_PREFIX}/lib")
 set(_ref_mod_dir "${EIGENEXA_REFERENCE_PREFIX}/include")
+
+# `make install` installs only the module files of the public interface
+# (eigen_libs_mod, ...). The stage modules (eigen_scaling_mod, eigen_prd_mod,
+# dcx_mod) stay in the reference's build directory.
+set(EIGENEXA_REFERENCE_BUILD_DIR "${PROJECT_SOURCE_DIR}/../src" CACHE PATH
+    "Build directory of the Fortran reference (contains the stage modules eigen_prd_mod.mod etc.)")
 
 find_library(EIGENEXA_REFERENCE_LIBRARY
     NAMES libEigenExa.a EigenExa
@@ -23,6 +31,14 @@ if(NOT EIGENEXA_REFERENCE_LIBRARY OR NOT EXISTS "${_ref_mod_dir}/eigen_libs_mod.
         "in the repository root, or set EIGENEXA_REFERENCE_PREFIX, "
         "or configure with -DEIGENEXA_WITH_REFERENCE=OFF.")
 endif()
+foreach(_mod IN ITEMS eigen_scaling_mod eigen_prd_mod dcx_mod)
+    if(NOT EXISTS "${EIGENEXA_REFERENCE_BUILD_DIR}/${_mod}.mod")
+        message(FATAL_ERROR
+            "Module file ${_mod}.mod of the Fortran reference not found in "
+            "'${EIGENEXA_REFERENCE_BUILD_DIR}'. Build the reference first (make -C src), "
+            "or set EIGENEXA_REFERENCE_BUILD_DIR to its build directory.")
+    endif()
+endforeach()
 
 set(EIGENEXA_REFERENCE_EXTRA_LIBRARIES "" CACHE STRING
     "Additional libraries the reference needs on this platform (rarely needed)")
@@ -51,7 +67,9 @@ endif()
 
 # The reference's C++ part also calls LAPACK's DLANST/SLANST by the C names
 # `dlanst`/`slanst` (no trailing underscore). MKL exports these, OpenBLAS does
-# not; then tests/reference/ReferenceLapackAliases.f90 provides them.
+# not; then src/fortran/ReferenceLapackAliases.f90 provides them, in a small
+# static library that is linked right after the reference (so the link order
+# is always right, whoever links the reference).
 include(CheckFunctionExists)
 set(CMAKE_REQUIRED_LIBRARIES ${LAPACK_LIBRARIES})
 if(EIGENEXA_MATH_BACKEND STREQUAL "MKL")
@@ -60,17 +78,21 @@ else()
     check_function_exists(dlanst EIGENEXA_LAPACK_HAS_C_DLANST)
 endif()
 unset(CMAKE_REQUIRED_LIBRARIES)
-if(EIGENEXA_LAPACK_HAS_C_DLANST)
-    set(EIGENEXA_REFERENCE_NEEDS_LAPACK_ALIASES FALSE)
-else()
-    set(EIGENEXA_REFERENCE_NEEDS_LAPACK_ALIASES TRUE)
+set(_ref_aliases "")
+if(NOT EIGENEXA_LAPACK_HAS_C_DLANST)
+    add_library(eigenexa_reference_lapack_aliases STATIC
+        "${PROJECT_SOURCE_DIR}/src/fortran/ReferenceLapackAliases.f90")
+    set_target_properties(eigenexa_reference_lapack_aliases PROPERTIES
+        Fortran_MODULE_DIRECTORY "${PROJECT_BINARY_DIR}/fortran-modules/aliases")
+    target_link_libraries(eigenexa_reference_lapack_aliases PRIVATE EigenExa::Math)
+    set(_ref_aliases eigenexa_reference_lapack_aliases)
 endif()
 
 add_library(EigenExa::FortranReference UNKNOWN IMPORTED)
 set_target_properties(EigenExa::FortranReference PROPERTIES
     IMPORTED_LOCATION "${EIGENEXA_REFERENCE_LIBRARY}"
     INTERFACE_LINK_LIBRARIES
-        "${EIGENEXA_REFERENCE_EXTRA_LIBRARIES};${_ref_lapacke};EigenExa::Math;MPI::MPI_Fortran;OpenMP::OpenMP_CXX")
+        "${_ref_aliases};${EIGENEXA_REFERENCE_EXTRA_LIBRARIES};${_ref_lapacke};EigenExa::Math;MPI::MPI_Fortran;OpenMP::OpenMP_CXX")
 
 set(EIGENEXA_REFERENCE_MODULE_DIR "${_ref_mod_dir}")
 message(STATUS "EigenExa: reference = ${EIGENEXA_REFERENCE_LIBRARY}")

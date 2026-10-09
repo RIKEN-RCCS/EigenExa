@@ -184,7 +184,8 @@ public:
         GridOrder gridOrder             = GridOrder::ColumnMajor;  // was 'C' (see D12)
     };
 
-    explicit PentaSolver(MPI_Comm comm, Options options = {});
+    PentaSolver(MPI_Comm comm, const Options& options);
+    explicit PentaSolver(MPI_Comm comm);   // default options
     ~PentaSolver();
 
     // Local storage this rank must provide for an n x n matrix
@@ -208,12 +209,19 @@ mapping, so user code does not have to reimplement it.
 
 The current defaults (48, 128) are exactly what the benchmark passes today.
 
+Implemented in step 1.5 (`include/EigenExa/PentaSolver.hpp`). The default
+options come from a second constructor rather than a default argument
+`Options options = {}`: C++ does not allow that for a nested struct with
+default member initialisers (they are not available until the enclosing
+class is complete).
+
 ### D10. Language, build, layout of the code. **Agreed**
 
 - C++20, OpenMP, MPI. Main compiler: Intel oneAPI ICPX.
 - CMake for the new library and tests (works on macOS and Linux, and can
   switch between LP64 and ILP64). The Fortran reference keeps its autotools
-  build and is linked only into tests and benchmarks.
+  build. It is linked into tests and benchmarks, and, until all stages are
+  ported, into the library as well (D14).
 - The new code lives in the top-level `cpp/` directory (`include/EigenExa/`,
   `src/`, `tests/`, `benchmarks/`). The location may change when the work is
   proposed upstream.
@@ -235,7 +243,9 @@ The current defaults (48, 128) are exactly what the benchmark passes today.
 - Classes: private and protected data members are named `m_` + camelCase
   (`m_size`, `m_blacsContext`); the `private` section comes before the
   `public` one (Kon, step 1.2 review). Plain data structs with public fields
-  keep plain names.
+  keep plain names. Public nested types that private members need (e.g.
+  `PentaSolver::Options`) come in a first, short `public` section before the
+  `private` one (Kon, step 1.5 review).
 - Braces (Kon, step 1.4 review): the opening brace of every block goes on a
   line of its own, indented like the statement (Allman style): namespaces,
   classes, functions, `if` / `else` / `for` / `while` / `switch`, lambda
@@ -335,6 +345,68 @@ public:
 - The Fortran's `TIMER_PRINT` stage timings become `Log::info` calls,
   enabled by an option.
 
+### D14. The Fortran stages inside the library during the port. **Agreed** (step 1.5)
+
+The roadmap (section 5) keeps the library working end to end at every step:
+`PentaSolver::solve` calls the stages that are not ported yet from the
+Fortran reference. How:
+
+- **The driver is C++ from the start.** `solve()` contains the former body
+  of `eigen_sx` (scaling, reduction, preparation of the subdiagonals for the
+  D&C, D&C, back-transformation, unscaling of the eigenvalues) and calls
+  each stage separately, so each one can be replaced on its own. `eigen_sx`
+  itself is no longer called.
+- **Bridge.** `src/fortran/FortranStages.f90` gives the stage routines
+  (module procedures with compiler-specific symbol names) fixed C names via
+  `bind(C)`; `src/FortranStages.hpp` (class `FortranStages`) declares them
+  for C++ and checks every size against the 32-bit Fortran integers. The
+  back-transformation is already C++ in the reference
+  (`eigen_common_trbakwy_dbl`) and is called directly. Each function of
+  `FortranStages` disappears when its stage is ported; the class and the
+  bridge go in phase 7.
+- **Build.** With `EIGENEXA_WITH_REFERENCE=ON` (macOS, Linux LP64) the
+  library compiles the bridge and links the reference
+  (`EIGENEXA_HAVE_FORTRAN_STAGES = 1`). The stage modules
+  (`eigen_prd_mod.mod`, ...) are not installed by the reference's
+  `make install`; CMake takes them from its build directory
+  (`EIGENEXA_REFERENCE_BUILD_DIR`, default `../src`). Without the reference
+  (ILP64 builds), `layout()` works, but `solve()` fails with a clear message
+  until all stages are ported (phase 6).
+- **The reference's global state.** The stages read communicators and the
+  process grid from Fortran module variables set by `eigen_init`, so the
+  `PentaSolver` constructor calls `eigen_init` on its duplicated
+  communicator (with the same grid order; the reference's grid equals
+  `ProcessGrid` on `MPI_COMM_WORLD`, test `reference_grid`); the destructor
+  calls `eigen_free`.
+
+Limitations while any stage is Fortran. They are **not checked** (Kon,
+step 1.5 review): the intermediate library is for testing only, and they
+disappear with the bridge.
+
+1. The communicator must be congruent with `MPI_COMM_WORLD` (all processes,
+   same order), because the reference's `eigen_init` fails on other
+   communicators (section 6, "The reference on a sub-communicator").
+   `ProcessGrid` itself has no such restriction.
+2. Only one `PentaSolver` at a time per process (one Fortran state).
+3. Local arrays up to 2^31 - 1 elements (the reference's 32-bit sizes;
+   `FortranStages` only checks the sizes and leading dimensions it passes).
+
+Behaviour compared with `eigen_sx` (mode `'A'`):
+
+- Results are bit-for-bit identical (tested, also with several OpenMP
+  threads).
+- A failure of the D&C (`info != 0`) ends the job through `Log::fail`;
+  `eigen_sx` only stored it in a global variable.
+- A NaN or infinite element in A (the scaling checks the upper triangle)
+  ends the job through `Log::fail`; `eigen_sx` returned NaN eigenvalues.
+  A NaN in the input means an error before the solver (Kon, step 1.5
+  review).
+- `eigen_sx` wrote timing data into `a(1:3, 1)` on exit; `solve()` does not
+  (A is destroyed either way).
+- New checks: `n >= 0`, `lda`, `ldz >= layout(n).ld()`, positive block sizes,
+  and the same number of OpenMP threads on all processes (as `eigen_init`
+  did, but at every `solve()`, since the number can change in between).
+
 ---
 
 ## 3. Testing strategy
@@ -394,6 +466,9 @@ public:
 | `SIGMA`                    | scaling factor                                    | `scale`                   |
 | `GRID_major` (`'C'`/`'R'`) | rank order in the process grid                    | `GridOrder`               |
 | `CSTAB_get_optdim`         | padded leading dimension (avoids cache thrashing) | `CachePadding::leadingDimension` |
+| `eigen_sx`                 | the solver (driver of the stages)                 | `PentaSolver::solve`      |
+| `nme`                      | offset of the second subdiagonal in `e`           | `lde`                     |
+| `e2`                       | subdiagonals as the D&C expects them              | `shifted`                 |
 
 ---
 
@@ -531,8 +606,26 @@ ends with a test Kon can run.
   MPI declare the deprecated MPI C++ bindings as a global namespace `MPI`,
   and `MPI::bcast` after `using namespace EigenExa;` is ambiguous (checked
   with MPICH 4.2).
-- 1.5 `PentaSolver` shell: constructor, destructor, `layout()`, and `solve()`
-  calling the Fortran stages. Test: identical results to `eigen_sx`.
+- 1.5 *(done, waiting for review)* `PentaSolver` shell
+  (`include/EigenExa/PentaSolver.hpp`, `src/PentaSolver.cpp`): constructor,
+  destructor, `layout()`, and `solve()` driving the Fortran stages through
+  `FortranStages` (D14). Tests (`test_penta_solver`): bit-for-bit the
+  eigenvalues and eigenvectors of `eigen_sx` for n = 1 .. 400 (11 sizes),
+  both grid orders, block sizes 48/128 and 32/64, and leading dimensions
+  larger than `ld()`, on 1, 2 and 4 processes (in the sandbox also with 2
+  and 4 OpenMP threads); residual and orthogonality below 1e-12;
+  `layout()`. Runs expected to fail with a `Log::fail` message: `lda` too
+  small, different numbers of OpenMP threads, a NaN in the matrix, and
+  (ILP64) `solve()` without Fortran stages.
+
+  Also in this step: the LAPACK aliases for OpenBLAS
+  (`src/fortran/ReferenceLapackAliases.f90`) moved from the test shim into
+  a small static library that CMake links right after the reference, since
+  the library itself now links the reference. MKL on Linux is linked with
+  `--no-as-needed` (as Intel's link line advisor does): otherwise the linker
+  may drop `mkl_core` before MKL's BLACS library, which needs it (seen with
+  the ILP64 build of `test_penta_solver`, which calls no MKL routine but
+  BLACS).
 
 **Phase 2: scaling** (warm-up; one step)
 

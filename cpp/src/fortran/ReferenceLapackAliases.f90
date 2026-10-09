@@ -5,8 +5,9 @@
 !> DLANST and SLANST by the C names `dlanst` / `slanst`, without the trailing
 !> underscore of the Fortran symbols (`dlanst_`). MKL exports both spellings,
 !> OpenBLAS only the Fortran one. When CMake detects that the linked LAPACK
-!> lacks `dlanst`, this file is added to the reference wrapper library and
-!> forwards the C names to the Fortran routines.
+!> lacks `dlanst`, this file is built into a small library linked right after
+!> the reference (cmake/EigenExaReference.cmake); it forwards the C names to
+!> the Fortran routines.
 !>
 !> C prototypes expected by the reference:
 !>   double dlanst(char* norm, int* n, const double* d, const double* e);

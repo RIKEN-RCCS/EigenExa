@@ -45,6 +45,14 @@ if(EIGENEXA_MATH_BACKEND STREQUAL "MKL")
     find_package(MKL CONFIG REQUIRED)
 
     target_link_libraries(EigenExa_Math INTERFACE MKL::MKL_SCALAPACK)
+    # MKL's BLACS library comes last on the link line and needs symbols of
+    # mkl_core. Linkers that drop shared libraries not needed so far
+    # (--as-needed, the default on Ubuntu) may drop mkl_core before, when the
+    # program itself calls no MKL routine but BLACS (Intel's link line
+    # advisor adds --no-as-needed for this reason).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(EigenExa_Math INTERFACE "LINKER:--no-as-needed")
+    endif()
     message(STATUS "EigenExa: MKL interface = ${MKL_INTERFACE}, BLACS for ${MKL_MPI}")
 
 elseif(EIGENEXA_MATH_BACKEND STREQUAL "Generic")

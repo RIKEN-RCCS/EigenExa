@@ -18,6 +18,11 @@ The module files (`*.mod`) are specific to the Fortran compiler. The reference
 must be built with the same Fortran compiler CMake uses below (gfortran on
 macOS, ifx on the cluster).
 
+Until all stages are ported, the library itself calls the reference's stages
+(doc/C++PORT.md, D14). Their module files (`eigen_prd_mod.mod`, ...) are not
+installed; CMake takes them from the reference's build directory `src/`
+(option `EIGENEXA_REFERENCE_BUILD_DIR`), so keep that build.
+
 The reference's C++ part includes `cblas.h` and `lapacke.h` (unless built
 with MKL). If they are not on the default include path, pass their directory
 as `LAPACK_INC_DIR=...` to `configure` (not via `CFLAGS`, which would replace
@@ -93,7 +98,9 @@ The BLACS library is chosen to match the MPI library found
 (Intel MPI / Open MPI / MPICH).
 
 ILP64 builds cannot link the reference: the reference uses the LP64 MKL
-libraries, and LP64 and ILP64 MKL cannot be linked into one executable.
+libraries, and LP64 and ILP64 MKL cannot be linked into one executable. So
+until all stages are ported, `PentaSolver::solve` works only in LP64 builds
+(an ILP64 build fails with a clear message).
 
 ## 3. Benchmarks
 
@@ -131,8 +138,9 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 |--------------------------------------|---------------------------------|---------|
 | `EIGENEXA_MATH_BACKEND`              | `MKL` if `MKLROOT` set, else `Generic` | Provider of BLAS/LAPACK/ScaLAPACK |
 | `EIGENEXA_ILP64`                     | `OFF`                           | 64-bit integers in BLAS/LAPACK/ScaLAPACK (MKL only) |
-| `EIGENEXA_WITH_REFERENCE`            | `ON`                            | Link tests against the Fortran reference |
+| `EIGENEXA_WITH_REFERENCE`            | `ON`                            | Use the Fortran reference: stages not ported yet (library), comparison (tests). Without it, `PentaSolver::solve` is unavailable |
 | `EIGENEXA_REFERENCE_PREFIX`          | repository root                 | Where `lib/libEigenExa.a` and `include/*.mod` are |
+| `EIGENEXA_REFERENCE_BUILD_DIR`       | `../src`                        | Build directory of the reference (module files of its stages) |
 | `EIGENEXA_REFERENCE_EXTRA_LIBRARIES` | empty                           | Extra libraries the reference needs on some platforms (see below) |
 | `EIGENEXA_SCALAPACK_LIBRARY`         | searched                        | ScaLAPACK library (Generic backend) |
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |

@@ -1,0 +1,255 @@
+/**
+ * @file test_penta_solver.cpp
+ * @brief Tests of EigenExa::PentaSolver (step 1.5: the C++ driver around the
+ *        Fortran stages).
+ *
+ * Default mode, in builds with the Fortran stages: for both grid orders,
+ * several block sizes and matrix sizes n = 1 .. 400 (test matrices), and
+ * with leading dimensions larger than layout(n).ld():
+ *  - PentaSolver::solve gives bit-for-bit the eigenvalues and eigenvectors
+ *    of the reference's eigen_sx on the same input;
+ *  - the residual and the orthogonality error are below 1e-12;
+ *  - layout(n) equals a LocalLayout built from the solver's process grid.
+ * Without the Fortran stages (ILP64 builds): only the layout check.
+ *
+ * Other modes end the job through Log::fail; CTest checks the message:
+ *   --solve-unavailable  solve() in a build without the Fortran stages;
+ *   --nan                a NaN in the matrix;
+ *   --small-lda          lda below layout(n).ld();
+ *   --threads            a different number of OpenMP threads per process
+ *                        (2+ processes).
+ *
+ * Returns 0 on every rank if all checks pass.
+ */
+#include "EigenExa/Config.hpp"
+#include "EigenExa/PentaSolver.hpp"
+#include "ProcessGrid.hpp"
+#include "TestMatrix.hpp"
+#include "Verification.hpp"
+
+#if EIGENEXA_HAVE_FORTRAN_STAGES
+#include "Reference.hpp"
+#endif
+
+#include <mpi.h>
+#include <omp.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <string>
+#include <vector>
+
+using namespace EigenExa;
+using namespace EigenExa::Testing;
+
+namespace
+{
+
+int failures = 0;
+int rank = 0;
+
+void check(bool condition, const std::string& what)
+{
+    if (!condition)
+    {
+        std::printf("rank %d: FAILED: %s\n", rank, what.c_str());
+        ++failures;
+    }
+}
+
+/// The test matrix with seed @p seed in the local layout, leading dimension @p ld.
+std::vector<double> testMatrix(Index n, std::uint64_t seed, const LocalLayout& layout, Index ld)
+{
+    std::vector<double> a(static_cast<std::size_t>(ld * layout.colCapacity()), 0.0);
+    TestMatrix::fillLocal(n, seed, layout.gridRows(), layout.gridCols(), layout.myGridRow(), layout.myGridCol(),
+                          a.data(), ld);
+    return a;
+}
+
+/// layout(n) of the solver equals the LocalLayout of its process grid.
+void checkLayout(const PentaSolver& solver, const ProcessGrid& grid)
+{
+    for (const Index n : {1, 2, 5, 100, 1000, 12345})
+    {
+        const LocalLayout got = solver.layout(n);
+        const LocalLayout expected(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(),
+                                   solver.options().backTransformBlockSize);
+        check(got.ld() == expected.ld() && got.colCapacity() == expected.colCapacity() &&
+                  got.localRows() == expected.localRows() && got.localCols() == expected.localCols(),
+              "layout(" + std::to_string(n) + ")");
+    }
+}
+
+#if EIGENEXA_HAVE_FORTRAN_STAGES
+
+/// Result of one solve: eigenvalues and the local part of the eigenvectors.
+struct Solution
+{
+    std::vector<double> w;
+    std::vector<double> z;
+};
+
+/// Solves with PentaSolver (a solver alive only during this call).
+Solution solveWithPentaSolver(Index n, std::uint64_t seed, const PentaSolver::Options& options, Index extraLd,
+                              double& residual, double& orthogonality)
+{
+    PentaSolver solver(MPI_COMM_WORLD, options);
+    const LocalLayout layout = solver.layout(n);
+    const Index ld = layout.ld() + extraLd;
+    std::vector<double> a = testMatrix(n, seed, layout, ld);
+    Solution s{std::vector<double>(static_cast<std::size_t>(n)),
+               std::vector<double>(static_cast<std::size_t>(ld * layout.colCapacity()))};
+    solver.solve(n, a.data(), ld, s.w.data(), s.z.data(), ld);
+
+    const ProcessGrid grid(MPI_COMM_WORLD, options.gridOrder);
+    a = testMatrix(n, seed, layout, ld);
+    residual = Verification::relativeResidual(grid, n, a.data(), ld, s.w.data(), s.z.data(), ld);
+    orthogonality = Verification::orthogonalityError(grid, n, s.z.data(), ld);
+    return s;
+}
+
+/// Solves with the reference's eigen_sx (eigen_init / eigen_free around it).
+Solution solveWithReference(Index n, std::uint64_t seed, const PentaSolver::Options& options, Index extraLd,
+                            const LocalLayout& layout)
+{
+    eigenexa_reference_init(static_cast<int>(MPI_Comm_c2f(MPI_COMM_WORLD)),
+                            options.gridOrder == GridOrder::RowMajor ? 'R' : 'C');
+    const Index ld = layout.ld() + extraLd;
+    std::vector<double> a = testMatrix(n, seed, layout, ld);
+    Solution s{std::vector<double>(static_cast<std::size_t>(n)),
+               std::vector<double>(static_cast<std::size_t>(ld * layout.colCapacity()))};
+    eigenexa_reference_sx(static_cast<int>(n), a.data(), static_cast<int>(ld), s.w.data(), s.z.data(),
+                          static_cast<int>(ld), static_cast<int>(options.reductionBlockSize),
+                          static_cast<int>(options.backTransformBlockSize));
+    eigenexa_reference_free();
+    return s;
+}
+
+/// PentaSolver and eigen_sx agree bit for bit; accuracy as the reference.
+void compareWithReference()
+{
+    struct Case
+    {
+        GridOrder order;
+        Index reductionBlockSize;
+        Index backTransformBlockSize;
+        Index extraLd;
+    };
+    const Case cases[] = {
+        {GridOrder::ColumnMajor, 48, 128, 0},
+        {GridOrder::RowMajor, 48, 128, 0},
+        {GridOrder::ColumnMajor, 32, 64, 0},
+        {GridOrder::ColumnMajor, 48, 128, 5},
+    };
+    int compared = 0;
+    for (const Case& c : cases)
+    {
+        PentaSolver::Options options;
+        options.gridOrder = c.order;
+        options.reductionBlockSize = c.reductionBlockSize;
+        options.backTransformBlockSize = c.backTransformBlockSize;
+        for (const Index n : {1, 2, 3, 4, 5, 8, 16, 47, 100, 211, 400})
+        {
+            const std::uint64_t seed = 1000 + static_cast<std::uint64_t>(n);
+            const std::string where = std::string("order ") + (c.order == GridOrder::RowMajor ? 'R' : 'C') +
+                                      ", blocks " + std::to_string(c.reductionBlockSize) + "/" +
+                                      std::to_string(c.backTransformBlockSize) + ", ld + " +
+                                      std::to_string(c.extraLd) + ", n = " + std::to_string(n);
+
+            double residual = 0.0, orthogonality = 0.0;
+            const Solution port = solveWithPentaSolver(n, seed, options, c.extraLd, residual, orthogonality);
+
+            const ProcessGrid grid(MPI_COMM_WORLD, c.order);
+            const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(),
+                                     c.backTransformBlockSize);
+            const Solution reference = solveWithReference(n, seed, options, c.extraLd, layout);
+
+            check(std::memcmp(port.w.data(), reference.w.data(), port.w.size() * sizeof(double)) == 0,
+                  where + ": eigenvalues differ from eigen_sx");
+            const Index ld = layout.ld() + c.extraLd;
+            bool same = true;
+            for (Index j = 0; j < layout.localCols() && same; ++j)
+            {
+                same = std::memcmp(port.z.data() + j * ld, reference.z.data() + j * ld,
+                                   static_cast<std::size_t>(layout.localRows()) * sizeof(double)) == 0;
+            }
+            check(same, where + ": eigenvectors differ from eigen_sx");
+            check(residual < 1e-12, where + ": residual " + std::to_string(residual));
+            check(orthogonality < 1e-12, where + ": orthogonality " + std::to_string(orthogonality));
+            ++compared;
+        }
+    }
+    if (rank == 0)
+    {
+        std::printf("%d solves compared with eigen_sx\n", compared);
+    }
+}
+
+#endif  // EIGENEXA_HAVE_FORTRAN_STAGES
+
+/// Runs one of the modes that are expected to end in Log::fail.
+void runFailureMode(const std::string& mode)
+{
+    const Index n = 10;
+    PentaSolver solver(MPI_COMM_WORLD);
+    const LocalLayout layout = solver.layout(n);
+    std::vector<double> a = testMatrix(n, 1, layout, layout.ld());
+    std::vector<double> w(static_cast<std::size_t>(n));
+    std::vector<double> z(a.size());
+    Index ld = layout.ld();
+    if (mode == "--small-lda")
+    {
+        ld = layout.ld() - 1;
+    }
+    else if (mode == "--threads")
+    {
+        omp_set_num_threads(1 + rank % 2);
+    }
+    else if (mode == "--nan")
+    {
+        // Global element (0, n-1): the scaling checks the upper triangle.
+        if (layout.rowOwner(0) == layout.myGridRow() && layout.colOwner(n - 1) == layout.myGridCol())
+        {
+            a[static_cast<std::size_t>(layout.localRow(0) + layout.localCol(n - 1) * ld)] = std::nan("");
+        }
+    }
+    solver.solve(n, a.data(), ld, w.data(), z.data(), ld);
+    std::printf("rank %d: mode %s did not fail\n", rank, mode.c_str());
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    int provided = MPI_THREAD_SINGLE;
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+
+    if (argc > 1)
+    {
+        runFailureMode(argv[1]);
+        MPI_Finalize();
+        return 1;
+    }
+
+    {
+        const PentaSolver solver(MPI_COMM_WORLD);
+        const ProcessGrid grid(MPI_COMM_WORLD, GridOrder::ColumnMajor);
+        checkLayout(solver, grid);
+    }
+#if EIGENEXA_HAVE_FORTRAN_STAGES
+    compareWithReference();
+#endif
+
+    int totalFailures = 0;
+    MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    if (rank == 0)
+    {
+        std::printf("PentaSolver: %s\n", totalFailures == 0 ? "all checks passed" : "FAILED");
+    }
+    MPI_Finalize();
+    return totalFailures == 0 ? 0 : 1;
+}

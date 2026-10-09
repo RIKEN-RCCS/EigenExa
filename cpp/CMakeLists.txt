@@ -39,7 +39,7 @@ option(EIGENEXA_ILP64
     "Link BLAS/LAPACK/ScaLAPACK with 64-bit integers (ILP64). MKL backend only." OFF)
 
 option(EIGENEXA_WITH_REFERENCE
-    "Link the tests against the Fortran reference EigenExa (built with autotools from ../src)" ON)
+    "Use the Fortran reference EigenExa (built with autotools from ../src): for the stages not ported yet and for comparison in the tests" ON)
 
 set(EIGENEXA_REFERENCE_PREFIX "${PROJECT_SOURCE_DIR}/.." CACHE PATH
     "Install prefix of the Fortran reference (contains lib/libEigenExa.a and include/*.mod)")
@@ -99,6 +99,14 @@ if(NOT EIGENEXA_HAVE_MPI_LARGE_COUNT)
     set(EIGENEXA_HAVE_MPI_LARGE_COUNT OFF)
 endif()
 
+# The Fortran reference: stages not ported yet (library), comparison (tests).
+if(EIGENEXA_WITH_REFERENCE)
+    include(EigenExaReference)   # defines EigenExa::FortranReference
+    set(EIGENEXA_HAVE_FORTRAN_STAGES ON)
+else()
+    set(EIGENEXA_HAVE_FORTRAN_STAGES OFF)
+endif()
+
 # ---------------------------------------------------------------------------
 # Library
 # ---------------------------------------------------------------------------
@@ -111,9 +119,23 @@ add_library(EigenExaPenta
     src/LocalLayout.cpp
     src/Log.cpp
     src/MPI.cpp
+    src/PentaSolver.cpp
     src/ProcessGrid.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
+
+# Stages of the Fortran reference that are not ported yet (D14): C-callable
+# wrappers (they need the reference's stage modules) and the reference itself.
+if(EIGENEXA_HAVE_FORTRAN_STAGES)
+    target_sources(EigenExaPenta PRIVATE
+        src/FortranStages.cpp
+        src/fortran/FortranStages.f90)
+    set_target_properties(EigenExaPenta PROPERTIES
+        Fortran_MODULE_DIRECTORY "${PROJECT_BINARY_DIR}/fortran-modules/stages")
+    target_include_directories(EigenExaPenta PRIVATE
+        "$<$<COMPILE_LANGUAGE:Fortran>:${EIGENEXA_REFERENCE_MODULE_DIR};${EIGENEXA_REFERENCE_BUILD_DIR}>")
+    target_link_libraries(EigenExaPenta PRIVATE EigenExa::FortranReference)
+endif()
 
 target_include_directories(EigenExaPenta PUBLIC
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
@@ -133,9 +155,6 @@ target_compile_definitions(EigenExaPenta PUBLIC MPICH_SKIP_MPICXX OMPI_SKIP_MPIC
 
 include(CTest)
 if(BUILD_TESTING)
-    if(EIGENEXA_WITH_REFERENCE)
-        include(EigenExaReference)   # defines EigenExa::FortranReference
-    endif()
     if(EIGENEXA_PYTHON_TESTS)
         include(EigenExaPython)      # Python 3 with numpy
     endif()
@@ -145,7 +164,7 @@ endif()
 
 message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
-message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE}")
+message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE} (Fortran stages: ${EIGENEXA_HAVE_FORTRAN_STAGES})")
 message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS}")
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")
 message(STATUS "EigenExa: MPI large count = ${EIGENEXA_HAVE_MPI_LARGE_COUNT}")

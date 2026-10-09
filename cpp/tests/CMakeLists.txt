@@ -115,13 +115,9 @@ endif()
 
 # --- Fortran reference: C-callable wrappers and a smoke test.
 if(EIGENEXA_WITH_REFERENCE)
-    # OBJECT library: its object files go directly into each test executable,
-    # so the link order relative to libEigenExa.a does not matter (the LAPACK
-    # aliases are needed by the reference, which comes later on the link line).
+    # OBJECT library: compiled once, its object files go directly into each
+    # test executable.
     add_library(eigenexa_reference_shim OBJECT reference/ReferenceShim.f90)
-    if(EIGENEXA_REFERENCE_NEEDS_LAPACK_ALIASES)
-        target_sources(eigenexa_reference_shim PRIVATE reference/ReferenceLapackAliases.f90)
-    endif()
     target_include_directories(eigenexa_reference_shim PRIVATE "${EIGENEXA_REFERENCE_MODULE_DIR}")
     target_include_directories(eigenexa_reference_shim INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/reference")
     target_link_libraries(eigenexa_reference_shim PUBLIC EigenExa::FortranReference)
@@ -139,4 +135,42 @@ if(EIGENEXA_WITH_REFERENCE)
     add_executable(test_reference_grid test_reference_grid.cpp)
     target_link_libraries(test_reference_grid PRIVATE eigenexa_reference_shim eigenexa_test_support)
     eigenexa_add_mpi_test(reference_grid test_reference_grid)
+endif()
+
+# --- PentaSolver (include/EigenExa/PentaSolver.hpp): identical to the
+# reference's eigen_sx while it calls the Fortran stages (step 1.5).
+add_executable(test_penta_solver test_penta_solver.cpp)
+target_link_libraries(test_penta_solver PRIVATE eigenexa_test_support)
+if(EIGENEXA_WITH_REFERENCE)
+    target_link_libraries(test_penta_solver PRIVATE eigenexa_reference_shim)
+endif()
+eigenexa_add_mpi_test(penta_solver test_penta_solver)
+
+#[[
+eigenexa_add_failure_test(<name> <np> <size> <mode> <message>)
+
+Registers `test_penta_solver <mode>` on <np> processes as the CTest test
+<name>; it passes if rank 0 of a communicator of <size> processes prints a
+FAIL line of Log::fail with <message> (a regular expression). The exit code
+is ignored (MPI_Abort).
+]]
+function(eigenexa_add_failure_test name np size mode message)
+    add_test(NAME ${name}
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} ${mode})
+    set_tests_properties(${name} PROPERTIES
+        PROCESSORS ${np} TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
+        PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}${size}\\] FAIL: ${message}")
+endfunction()
+
+eigenexa_add_failure_test(penta_solver_small_lda 1 1 --small-lda
+    "PentaSolver::solve: leading dimensions lda = [0-9]+, ldz = [0-9]+ must be at least")
+eigenexa_add_failure_test(penta_solver_threads 2 2 --threads
+    "PentaSolver: all processes must run the same number of OpenMP threads \\(between 1 and 2 found\\)")
+if(EIGENEXA_WITH_REFERENCE)
+    eigenexa_add_failure_test(penta_solver_nan 2 2 --nan
+        "PentaSolver::solve: the matrix contains NaN or infinite elements")
+else()
+    eigenexa_add_failure_test(penta_solver_unavailable 1 1 --solve-unavailable
+        "PentaSolver::solve: this build has no solver stages yet")
 endif()

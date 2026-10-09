@@ -28,3 +28,10 @@
  *        (MPI_Bcast_c, ...), 0 otherwise (detected by CMake; see src/MPI.hpp).
  */
 #cmakedefine01 EIGENEXA_HAVE_MPI_LARGE_COUNT
+
+/**
+ * @brief 1 if the library calls the stages of the Fortran reference that are
+ *        not ported yet (built with EIGENEXA_WITH_REFERENCE=ON), 0 otherwise
+ *        (PentaSolver::solve is then unavailable). See doc/C++PORT.md, D14.
+ */
+#cmakedefine01 EIGENEXA_HAVE_FORTRAN_STAGES
