@@ -126,6 +126,25 @@ double pdlange_(const char* norm, const Lapack::Int* m, const Lapack::Int* n, co
                 const Lapack::Int* ia, const Lapack::Int* ja, const Lapack::Int* desca, double* work,
                 std::size_t normLength);
 
+// ---- BLAS ------------------------------------------------------------------
+
+/// DDOT: x^T y.
+double ddot_(const Lapack::Int* n, const double* x, const Lapack::Int* incx, const double* y,
+             const Lapack::Int* incy);
+
+/// DAXPY: y := alpha x + y.
+void daxpy_(const Lapack::Int* n, const double* alpha, const double* x, const Lapack::Int* incx, double* y,
+            const Lapack::Int* incy);
+
+/// DGEMV: y := alpha op(A) x + beta y.
+void dgemv_(const char* trans, const Lapack::Int* m, const Lapack::Int* n, const double* alpha, const double* a,
+            const Lapack::Int* lda, const double* x, const Lapack::Int* incx, const double* beta, double* y,
+            const Lapack::Int* incy, std::size_t transLength);
+
+/// DGER: A := alpha x y^T + A.
+void dger_(const Lapack::Int* m, const Lapack::Int* n, const double* alpha, const double* x,
+           const Lapack::Int* incx, const double* y, const Lapack::Int* incy, double* a, const Lapack::Int* lda);
+
 // ---- LAPACK ----------------------------------------------------------------
 
 /// DSYEVD: all eigenvalues and (optionally) eigenvectors of a symmetric matrix.

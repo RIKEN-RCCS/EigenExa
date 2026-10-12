@@ -659,12 +659,16 @@ they need to be; the ported stage may come out faster than the reference.
 | `MBAND` (2)                | half-bandwidth of `T` (pentadiagonal)             | `kHalfBandwidth`          |
 | `SIGMA`                    | scaling factor                                    | 2^`scaleExponent` (`Scaling::scaleMatrix` returns the exponent) |
 | `RMIN`, `RMAX` (`eigen_scaling`) | bounds of max abs(a_ij) before scaling     | `Scaling::kLowerBound` (2^-200, D15), `upperBound` |
-| `eigen_loop_end(i, 'X')`   | number of local rows with global row <= i         | `Scaling::upperRows`      |
+| `eigen_loop_end(i, 'X')`, `(i, 'Y')` | number of local rows / columns with global index <= i (1-based) | `LocalLayout::localRowCount(i)`, `localColCount(i)` (0-based: global index < i); `Scaling::upperRows` for the upper triangle |
 | `GRID_major` (`'C'`/`'R'`) | rank order in the process grid                    | `GridOrder`               |
 | `CSTAB_get_optdim`         | padded leading dimension (avoids cache thrashing) | `CachePadding::leadingDimension` |
 | `eigen_sx`                 | the solver (driver of the stages)                 | `PentaSolver::solve`      |
 | `nme`                      | offset of the second subdiagonal in `e`           | `lde`                     |
 | `e2`                       | subdiagonals as the D&C expects them              | `shifted`                 |
+| `nsm` (256)                | largest block size of the back-transformation     | `BackTransformation::kMaxBlockSize` |
+| `iblk` (`trbakwy`)         | half-bandwidth of `T`                             | `halfBandwidth`           |
+| `nx` (`trbakwy`)           | number of reflectors applied one by one           | `BackTransformation::singleReflectorCount` |
+| `v1`, `ss1` (`trbakwy`, single reflectors) | one reflector; its products with Z | `m_reflector`, `m_products` |
 
 ---
 
@@ -971,13 +975,32 @@ simplification there is a separate, measured step (3.5).
   workstation and cluster, section 6; D16 decided on the measurements;
   D18 found and implemented (floating-point model,
   `EIGENEXA_FP_CONTRACT`).
-- 3.1 `BackTransformation` (`src/BackTransformation.hpp/.cpp`): workspace,
-  normalisation (1.) and single reflectors (2.). Test
+- 3.1 *(done)* `BackTransformation` (`src/BackTransformation.hpp/.cpp`):
+  workspace, normalisation (1.) and single reflectors (2.); `apply()`
+  fails (`Log::fail`) for n >= m + 2 until the blocks are ported. Test
   (`test_back_transformation`): reflectors from the reference's own
   reduction of test matrices (through `FortranStages::reduction`), Z a test
   matrix; C++ against `eigen_common_trbakwy_dbl` on identical copies, for
-  n < m + 2, where step 2 is the whole stage (n = 1 .. 200, m = 256), all
-  grids; bit for bit. `PentaSolver` still calls the Fortran stage.
+  n < m + 2, where step 2 is the whole stage: m = 256 with n = 1 .. 257,
+  m = 64 and m = 8 with a few n each, both grid orders, 1, 2, 4 processes,
+  1 and 2 threads (CTest runs the 2-thread variant with
+  `OMP_WAIT_POLICY=passive`: oversubscribed, spinning threads made it 300
+  times slower in the sandbox). Z and the normalised beta are bit for bit
+  the reference's in all 44 cases. `PentaSolver` still calls the Fortran
+  stage. Differences from the reference that do not change the arithmetic:
+  - communication outside OpenMP regions: per reflector the main thread
+    broadcasts and reduces, and only the BLAS loops run in parallel
+    regions (the reference keeps one region and lets its master thread
+    communicate). At most m + 1 reflectors are single, so the extra region
+    start-ups cost microseconds; the blocks (3.3) will need the
+    reference's structure for the overlap of communication and computation;
+  - dropped: the `MPI_Barrier`s on both grid communicators per reflector
+    and on `TRD_COMM_WORLD` around the stage (the broadcast and the
+    reduction already synchronise); the `TIMER_PRINT` timings (D17);
+  - `dscal` by beta replaced by a loop: the same single rounded product;
+  - `MPI_Allreduce` in place (D16), no work array `wk`.
+  New in `LocalLayout`: `localRowCount` / `localColCount` (the reference's
+  `eigen_loop_end`).
 - 3.2 Gathering a block of reflectors ("datacast", both paths). Test: the
   gathered V against the reference's `trbakwy_datacast_dbl` (callable after
   `eigen_init`), m divisible by y_nnod and not (e.g. m = 7, 63), including
@@ -1249,7 +1272,10 @@ icpx's default `-fp-model=fast`, which evidently optimised the
 compensation away (the Kahan sums are bit for bit the plain ones, unlike
 with GCC in the sandbox; D18), so they show the cost of the extra memory
 traffic only; real Kahan is slower still. Since D18 the benchmark is
-built without reassociation, so later runs show real Kahan sums.
+built without reassociation, so later runs show real Kahan sums;
+confirmed on the workstation (4 processes, n = 1000 and 65542): correctly
+rounded 85.5 % with `gather_kahan` against 75.3 % with `gather`, 80.3 %
+with `tree_kahan` against 74.8 % with `tree` and `MPI_Allreduce`.
 
 Kon's workstation (Intel MPI 2021.18), the reference configuration: 4
 processes, grid 2 x 2, `OMP_NUM_THREADS=2`, process columns (2 groups of

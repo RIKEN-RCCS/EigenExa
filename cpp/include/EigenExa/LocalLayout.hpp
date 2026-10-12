@@ -107,6 +107,20 @@ public:
     Index localRow(Index globalRow) const { return globalRow / m_gridRows; }
     /// Local column of global column @p globalCol (meaningful if colOwner(globalCol) == myGridCol()).
     Index localCol(Index globalCol) const { return globalCol / m_gridCols; }
+
+    /**
+     * @brief Number of this process's rows among the global rows
+     *        0 .. @p globalRows - 1 (0 for @p globalRows <= 0); the reference's
+     *        eigen_loop_end(globalRows, 'X').
+     */
+    Index localRowCount(Index globalRows) const { return cyclicCount(globalRows, m_gridRows, m_myGridRow); }
+
+    /**
+     * @brief Number of this process's columns among the global columns
+     *        0 .. @p globalCols - 1 (0 for @p globalCols <= 0); the reference's
+     *        eigen_loop_end(globalCols, 'Y').
+     */
+    Index localColCount(Index globalCols) const { return cyclicCount(globalCols, m_gridCols, m_myGridCol); }
 };
 
 }  // namespace EigenExa

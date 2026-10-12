@@ -184,6 +184,23 @@ else()
         "PentaSolver::solve: this build has no solver stages yet")
 endif()
 
+# --- Back-transformation (src/BackTransformation.hpp; roadmap phase 3):
+# bit for bit the reference's eigen_common_trbakwy, with 1 and 2 threads.
+# Passive waiting: with more threads than cores (4 x 2 on 2 cores), spinning
+# threads slowed the run down about 300 times; the results do not depend on it.
+if(EIGENEXA_WITH_REFERENCE)
+    add_executable(test_back_transformation test_back_transformation.cpp)
+    target_link_libraries(test_back_transformation PRIVATE eigenexa_test_support)
+    eigenexa_add_mpi_test(back_transformation test_back_transformation)
+    foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
+        add_test(NAME back_transformation_threads.np${np}
+                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                         ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_back_transformation> ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(back_transformation_threads.np${np} PROPERTIES
+            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 300)
+    endforeach()
+endif()
+
 # --- Scaling stage (src/Scaling.hpp; roadmap phase 2): identical to the
 # reference's eigen_scaling.
 add_executable(test_scaling test_scaling.cpp)
