@@ -25,4 +25,8 @@ build-ilp64:
 test-ilp64:
 	ctest --test-dir build-ilp64 --output-on-failure
 
-.PHONY: config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 test-ilp64 benchmark
+clean:
+	rm -rf build-lp64
+	rm -rf build-ilp64
+
+.PHONY: all config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 test-ilp64 benchmark clean

@@ -10,4 +10,7 @@ build:
 test:
 	ctest --test-dir build --output-on-failure
 
-.PHONY: config build test
+clean:
+	rm -rf build
+
+.PHONY: all config build test clean

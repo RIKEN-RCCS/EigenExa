@@ -35,3 +35,12 @@
  *        (PentaSolver::solve is then unavailable). See doc/C++PORT.md, D14.
  */
 #cmakedefine01 EIGENEXA_HAVE_FORTRAN_STAGES
+
+/**
+ * @brief 1 if the compiler may fuse a * b + c into a fused multiply-add within
+ *        an expression (EIGENEXA_FP_CONTRACT), 0 if it may not. With 1,
+ *        results can differ from the Fortran reference at rounding level, so
+ *        comparisons with it use tolerances instead of bitwise equality.
+ *        See doc/C++PORT.md, D18.
+ */
+#cmakedefine01 EIGENEXA_FP_CONTRACT_ENABLED

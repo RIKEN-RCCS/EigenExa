@@ -449,6 +449,156 @@ NaN; huge ones (> 8.2e76) as accurately as normal ones; results for
 matrices between 2^-200 and 1e-77 (correct in the reference) change at
 rounding level only.
 
+### D16. Sum reductions: `MPI_Allreduce` in place. **Agreed** (measured in step 3.0)
+
+The reference's `reduce` (C++ `src/comm/comm.hpp`, Fortran `reduce_dbl` in
+`src/comm.F`, the same logic) chooses between `MPI_Allreduce` and two
+hand-written algorithms: `ALLREDUCE_sum` (every process sends its vector to
+rank 0, which sums them in rank order; `MPI_Bcast`) and
+`ALLREDUCE_binary_sum` (a binary tree of point-to-point messages towards
+rank 0; `MPI_Bcast`). The choice depends on the compiler:
+
+| Build                         | n < max(p, 32)  | longer vectors  |
+|-------------------------------|-----------------|-----------------|
+| GCC, gfortran, ifx            | `MPI_Allreduce` | `MPI_Allreduce` |
+| icpx (C++ back-transformation) | gather sum      | `MPI_Allreduce` |
+| classic ifort                 | gather sum      | `MPI_Allreduce` |
+| classic ifort, `I_MPI_ADJUST_ALLREDUCE` = 4, 6 or `I_MPI_ADJUST_REDUCE` = 3, 4, 6 | gather sum | binary tree |
+
+The Fortran tests `__INTEL_COMPILER` (classic ifort only), the C++
+`__INTEL_LLVM_COMPILER`. With ifort, `repro_check` reads the
+`I_MPI_ADJUST_*` variables (`src/eigen_libs0.F`), and the communicator gets
+the info `I_MPI_CBWR=2` (reproducible collectives in Intel MPI;
+`eigen_init_comm_setup`, again only under `__INTEL_COMPILER`). That ifx
+falls back to `MPI_Allreduce` is most likely an accident of the recent ifx
+support (Kon): the library was meant to run its own reductions. Both
+hand-written algorithms sum with Kahan compensation, in C++ and Fortran:
+`#define Kahan 0` followed by `#ifdef Kahan` switches it on, probably not
+intended.
+
+Note: our `ProcessGrid` sets `I_MPI_CBWR=2` whenever the MPI is Intel MPI
+(`I_MPI_VERSION`), while the reference built with ifx does not. So far this
+touches only the scaling's and the thread check's tiny `MPI_MAX` reductions
+(the Fortran stages run on the reference's own communicators); for the
+ported stages it may matter, and the benchmark measures it (`--cbwr`).
+
+Kon observed in 2024 (ifort, cluster) that the hand-written reductions
+were faster; he expected `MPI_Allreduce` to be at least as fast. Step 3.0
+measured it (`benchmarks/benchmark_reduction`; results in section 6,
+"Reductions"), on Kon's workstation (Intel MPI 2021.18, 2-8 processes) and
+on the cluster (Intel MPI 2021.14, 32 processes on 4 nodes):
+
+- `MPI_Allreduce` in place is the fastest, or within a few percent of it,
+  for every length on the cluster, both within a node (process columns)
+  and across nodes (all 32 processes). Across nodes the hand-written
+  algorithms lose by far: the tree 1.5-4.4 times slower, the gather up to
+  20 times (it funnels all data through rank 0).
+- The only exceptions are on the workstation, for vectors of about 1M
+  doubles (8 MB) and more: with 2-process communicators the gather is
+  up to 14-22 % faster (around 0.7M: within 3 %), with 8 processes Intel
+  MPI's own `MPI_Reduce` + `MPI_Bcast` up to 24 %. That is the MPI library's algorithm choice on
+  that machine (tunable with `I_MPI_ADJUST_ALLREDUCE`), not a reason to
+  hand-write reductions. In the reference configuration (n = 10000,
+  2 x 2) the 78 block reductions of 705542 doubles take 0.30 s in the
+  reference (out of place) and 0.26 s in place; the gather would save
+  another 8 ms of the 6.67 s back-transformation.
+- In place beats out of place almost everywhere (no copy); on a grid with
+  one process row the reference still copies the whole vector twice.
+- `I_MPI_CBWR=2` costs about 0.2 us on short vectors over 4 processes and
+  nothing measurable on long ones; running from the master thread of an
+  OpenMP region changes nothing.
+- Kahan makes the hand-written sums 20-100 % slower on long vectors. With
+  the p terms of a reduction it can only gain a fraction of an ulp; with 2
+  processes (every process column of the test grids and of the reference
+  configuration) every algorithm returns the correctly rounded sum.
+
+So the 2024 observation does not reproduce with the current Intel MPI;
+its cause (older Intel MPI, `I_MPI_ADJUST_*` settings, the fabric) stays
+unknown.
+
+Decision: every sum reduction goes through `MPI::allreduceInPlace`
+(`MPI_Allreduce` with `MPI_IN_PLACE`); no hand-written algorithms, no
+Kahan, no choice by compiler or length. `ProcessGrid` keeps
+`I_MPI_CBWR=2` (run-to-run reproducibility, as the reference intended,
+for a negligible cost). Consequence for the bit-for-bit tests (GCC builds
+use `MPI_Allreduce` anyway): with 2 processes every algorithm computes the
+same a + b (also with the Kahan correction), and the normalisation sums
+one nonzero value with zeros, exact in any order; so all current test
+grids (process columns of 1 or 2) and the reference configuration (2 x 2)
+stay bit for bit in Intel builds too. A short reduction over a process
+column of 3 or more could differ at rounding level.
+
+### D17. Dead code of the reference's back-transformation is not ported. **Agreed** (Phase 3 plan)
+
+The parts listed in the Phase 3 plan (section 5) as dead or ineffective:
+the overlap auto-tuning compiled out of the C++, the timing values carried
+in the block reductions (their 6 slots stay, as zeros), the
+cache-alignment offsets, the unused `nss` argument and the `TIMER_PRINT`
+output. Everything that determines the arithmetic (BLAS call shapes,
+tiles, padded S, message lengths) is kept.
+
+### D18. Floating-point model of the library. **Agreed** (found and implemented in step 3.0, revised with Kon)
+
+The reference compiles all its C++ (`comm_C.cpp`, `trbakwy4_C.cpp`, the
+FS and D&C helpers, ...) with `CFLAGS0`, i.e. **at `-O0`**, plus
+`-fp-model strict` with Intel compilers (`src/Makefile.am`,
+`configure.ac`: `I_BASE`); its Fortran with `-O3 -fp-model strict` (Intel)
+or `-O3` (gfortran). So in the reference no compiler reassociates
+floating-point operations, and its own code is not contracted into FMAs
+(the default configure passes no architecture flags either, and the x86-64
+baseline has no FMA instruction). icpx's default `-fp-model=fast` does
+both, and may assume that there are no NaNs or infinities: the benchmark's
+Kahan variants, built that way, evidently lost their compensation (their
+results are bit for bit those of the plain sums on the workstation and the
+cluster, while with GCC Kahan does change them; section 6), and a check
+like the scaling's `std::isfinite` could be optimised away.
+
+Decision:
+
+1. **Never reassociate, never assume finite values**, in every build: no
+   `-fp-model=fast`, no `-ffast-math`. icpx gets `-fp-model=precise`;
+   GCC and Clang need nothing for this.
+2. **Contraction to FMA is an option**, `EIGENEXA_FP_CONTRACT`
+   (`AUTO` / `ON` / `OFF`; `EIGENEXA_FP_CONTRACT_ENABLED` in `Config.hpp`):
+   - `OFF` (`-ffp-contract=off`): the default (`AUTO`) of builds with the
+     reference. The port's own arithmetic is then compared bit for bit
+     with the reference (from step 3.1 on).
+   - `ON` (`-ffp-contract=on`, fusion within one expression only, as the
+     C++ standard permits): the default of release builds (without the
+     reference). One rounding instead of two per multiply-add; the gain is
+     speed in compute-bound loops of our own (phase 4), while the accuracy
+     changes at rounding level only (error bounds of the same order).
+     GCC before 14 treats `on` as `off` for C++.
+   - In a build with the reference and contraction `ON`, comparisons with
+     the reference use tolerances instead of bitwise equality (added with
+     the first test that needs it, step 3.1).
+   Turning FMA on in the reference instead is no alternative: which
+   operations a compiler fuses depends on the code's shape, the
+   optimisation level, vectorisation and the front end, so the port (other
+   language, restructured loops) would not fuse the same ones, and bitwise
+   comparison would be lost for the whole port.
+3. **Architecture flags** (`-march=native`, `-xHost`, ...) stay the user's
+   choice through `CMAKE_CXX_FLAGS` for now; without them x86-64 code has
+   no FMA at all. A proper option and its measurement come with our own
+   compute kernels (phase 4) or the cleanup (phase 7).
+4. **Porting rule**: contraction can break exact cancellation and symmetry
+   (`x*x - y*y` with `x == y` becomes `fma(x, x, -(y*y))`, the rounding
+   error of `y*y`, possibly negative; `a*b + c*d` becomes `fma(a, b,
+   c*d)`, not symmetric in the two pairs). Where the reference relies on
+   such identities, the C++ splits the expression into separate statements
+   (which `-ffp-contract=on` never fuses); where an FMA is wanted on
+   purpose, it is written as `std::fma`.
+
+Implemented in `cpp/CMakeLists.txt` (`add_compile_options`, C++ only,
+for this directory tree only, so programs that use the library keep their
+own flags). Cost of no reassociation and no contraction: none
+measurable, since our loops are memory-bound and the heavy work is in BLAS
+(MKL / OpenBLAS keep their own kernels, with FMA).
+
+Side note: since the reference's C++ back-transformation runs at `-O0`,
+its non-BLAS loops (normalisation, copies, the Kahan sums) are slower than
+they need to be; the ported stage may come out faster than the reference.
+
 ---
 
 ## 3. Testing strategy
@@ -747,7 +897,102 @@ solve as fast as the reference; section 6, "After phase 2")*
   reference's `master`, deprecated since OpenMP 5.1 (GCC 16 warns); its
   replacement `masked` would need OpenMP 5.1 compilers.
 
-**Phase 3: back-transformation** (`trbakwy4*`; roughly 3-5 steps)
+**Phase 3: back-transformation** *(plan proposed, waiting for review)*
+
+Z := Q Z, where Q is the product of the Householder reflectors that the
+reduction left in A. About 16 % of the solve (6.7 s of 42 s at
+n = 10000, section 6).
+
+*What the reference actually runs.* `trbakwy4.F` and `trbakwy4_body.F`
+contain the original Fortran, but inside `#if 0`; only their interfaces to
+C++ are compiled. The active code is the C++ translation in
+`src/trbakwy4/trbakwy4.hpp` (about 1300 lines; entry point
+`eigen_common_trbakwy_dbl`, which `eigen_sx` and our `FortranStages`
+call), with the communication helpers of `src/comm/comm.hpp`. That C++ is
+the reference for this phase; the Fortran serves as readable documentation
+of the intent.
+
+*The algorithm* (1-based, as in the reference; `iblk` = half-bandwidth 2,
+`m` = block size, `backTransformBlockSize`, capped at `nsm` = 256):
+
+1. Normalisation, for the reflectors i = 3 .. nx applied one at a time
+   (see 2.): the product a(i-2, i) beta_i (beta: the second half of e from
+   the reduction) is formed by the owner of a(i-2, i), summed over all
+   processes (`reduce` on `TRD_COMM_WORLD`, the other contributions are
+   zero), and beta_i := 1 / product (1 if it is zero). The reflector of
+   column i is a(1 .. i-2, i), distributed element-cyclically like A.
+2. Single reflectors, i = 3 .. nx with nx = min(((n - 2) mod m) + 2, n):
+   broadcast the reflector v along the process row, w := Z^T v (`dot` for a
+   remainder of columns, `gemv` on groups of 8 columns), sum w over the
+   process column, w := beta_i w, Z := Z + v w^T (`axpy` / `ger` on groups
+   of 8). If n < m + 2, this is all there is.
+3. Blocks of m reflectors, i = nx + 1, nx + 1 + m, ... ("datacast"
+   gathers the block V, m columns, from their owners into every process of
+   the row: `MPI_Allgather` if y_nnod divides m, otherwise `bcastw`:
+   one broadcast per owner for up to 4 owners, `MPI_Allgatherv`
+   beyond). Then S := -V^T V (lower triangle, in 16 x 16 tiles), W := V^T Z
+   (64 columns at a time); both summed over the process column in one
+   `reduce` (S padded to nsm x nsm, plus 6 timing values); diag(S) := diag(S)
+   / 2 (1 where zero); V := V S^-1 (`trsm`, lower); Z := Z + V W (`gemm` in
+   128 x 48 tiles). With three buffers V1, V2, V3, the master thread
+   gathers the block two ahead.
+
+OpenMP: one parallel region around the whole stage; the master thread does
+all communication, BLAS calls on tiles are dealt round-robin to the threads
+(each tile entirely by one thread, so the result does not depend on the
+number of threads).
+
+*Dead or ineffective code in the reference* (not ported, D17): the
+auto-tuning of communication / computation overlap
+(`trbk_decide_overlap_level`, `AT_BCAST_OVERLAP`, `AT_REDUCE_OVERLAP`:
+defined only for the Fortran compiler, so compiled out of the C++; it also
+passes `int64_t` arrays as `MPI_INT`); the 6 timing values carried along in
+every block reduction (only read by that auto-tuning; their slots stay in
+the message, as zeros, so that the message length does not change before
+step 3.5); `BOOST_BY_CACHE_ALIGNMENT`
+offsets (off); the unused `nss` argument; the `TIMER_PRINT` output (our
+`Timings` replace it).
+
+*Kept as in the reference, for bit-for-bit equality and speed:* the shapes
+of all BLAS calls (tile sizes 16, 64, 128 x 48, groups of 8), the
+round-robin of tiles over threads, the triple buffering, `nm` from
+`CachePadding::leadingDimension(nma, 9, 64, 96)`, and the padded S in the
+reduction. Changing the message length can change the summation order of
+`MPI_Allreduce` on process columns of 3 or more, so any later
+simplification there is a separate, measured step (3.5).
+
+*Decisions:* D16 (reductions: `MPI_Allreduce` in place, measured in 3.0), D17 (dead code) and D18 (floating-point model: no reassociation; FMA contraction off in builds with the reference, on in release builds; implemented in 3.0) agreed.
+
+*Steps:*
+
+- 3.0 *(done)* Reduction benchmark (`benchmarks/benchmark_reduction`):
+  workstation and cluster, section 6; D16 decided on the measurements;
+  D18 found and implemented (floating-point model,
+  `EIGENEXA_FP_CONTRACT`).
+- 3.1 `BackTransformation` (`src/BackTransformation.hpp/.cpp`): workspace,
+  normalisation (1.) and single reflectors (2.). Test
+  (`test_back_transformation`): reflectors from the reference's own
+  reduction of test matrices (through `FortranStages::reduction`), Z a test
+  matrix; C++ against `eigen_common_trbakwy_dbl` on identical copies, for
+  n < m + 2, where step 2 is the whole stage (n = 1 .. 200, m = 256), all
+  grids; bit for bit. `PentaSolver` still calls the Fortran stage.
+- 3.2 Gathering a block of reflectors ("datacast", both paths). Test: the
+  gathered V against the reference's `trbakwy_datacast_dbl` (callable after
+  `eigen_init`), m divisible by y_nnod and not (e.g. m = 7, 63), including
+  a 1 x 5 grid (5 processes) for the `MPI_Allgatherv` path of `bcastw`.
+- 3.3 Applying blocks (3.): S and W, reduction, diagonal, `trsm`, update;
+  the whole stage. Test: the full stage against the reference for n up to
+  1000, m in {2, 7, 32, 64, 128, 256}, both grid orders, 1, 2, 4
+  processes (and 5, 6 if the sandbox allows), 1 and 2 threads.
+- 3.4 Integration: `PentaSolver` calls `BackTransformation`;
+  `FortranStages::backTransformation` goes. `test_penta_solver` stays bit
+  for bit equal to `eigen_sx` (except where D15 / D16 say otherwise).
+  Benchmark on Kon's workstation, interleaved: back-transformation within
+  the noise of 6.67 s, total within the noise of the reference.
+- 3.5 (optional, measured) Simplifications that change the arithmetic or
+  the messages: reduce only the m x m triangle of S instead of nsm x nsm,
+  a dedicated communication thread for real overlap, fewer buffers. Each
+  only with a measured benefit and Kon's agreement.
 
 **Phase 4: pentadiagonal reduction** (`eigen_prd*`, the most intricate part;
 roughly 6-10 steps)
@@ -992,6 +1237,103 @@ These times are dominated by oversubscription (4 processes x 16 OpenMP
 threads, plus OpenBLAS's own threads, on one laptop) and are not meaningful
 for performance, which is not a concern on macOS (D7). For quicker test runs
 there: `OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1`.
+
+### Reductions (step 3.0, D16)
+
+`benchmark_reduction`, median microseconds per call, the fastest in
+bold. Raw output: `cpp/experiments/` (workstation: `reduction_*.txt`;
+cluster: `bench_7646279.out`). Kahan columns: the benchmark was built with
+icpx's default `-fp-model=fast`, which evidently optimised the
+compensation away (the Kahan sums are bit for bit the plain ones, unlike
+with GCC in the sandbox; D18), so they show the cost of the extra memory
+traffic only; real Kahan is slower still. Since D18 the benchmark is
+built without reassociation, so later runs show real Kahan sums.
+
+Kon's workstation (Intel MPI 2021.18), the reference configuration: 4
+processes, grid 2 x 2, `OMP_NUM_THREADS=2`, process columns (2 groups of
+2, the back-transformation's communicator), called from the master thread
+of an OpenMP region (`--comm col --omp-region`):
+
+| n | allreduce | inplace | reduce_bcast | gather | gather_kahan | tree | tree_kahan |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 5 | 0.62 | **0.61** | 1.02 | 0.89 | 0.86 | 0.84 | 0.83 |
+| 32 | 0.58 | **0.53** | 0.78 | 0.64 | 0.64 | 0.63 | 0.63 |
+| 1024 | 1.80 | **1.58** | 2.30 | 2.35 | 2.62 | 2.75 | 2.88 |
+| 65542 | 111 | **88.6** | 134 | 187 | 249 | 282 | 223 |
+| 225542 | 495 | **468** | 925 | 612 | 968 | 1383 | 1591 |
+| 705542 | 3864 | 3294 | 4077 | **3196** | 4281 | 5234 | 5997 |
+| 2097152 | 11705 | 10374 | 12798 | **10147** | 13140 | 16332 | 17908 |
+| 4194304 | 23248 | 23503 | 26869 | **20068** | 25922 | 31790 | 35554 |
+
+Workstation, all 8 processes (`--comm all`, 2 threads each):
+
+| n | allreduce | inplace | reduce_bcast | gather | gather_kahan | tree | tree_kahan |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 5 | 0.60 | **0.58** | 0.60 | 1.27 | 1.25 | 1.04 | 1.04 |
+| 32 | 0.89 | 0.85 | **0.75** | 1.34 | 1.36 | 1.12 | 1.13 |
+| 1024 | 4.09 | 3.73 | **3.46** | 8.31 | 8.87 | 5.46 | 5.82 |
+| 65542 | 334 | **195** | 243 | 653 | 880 | 782 | 748 |
+| 225542 | 2543 | **1760** | 1799 | 2311 | 3300 | 3996 | 4544 |
+| 705542 | 8334 | 6314 | **5551** | 8977 | 11972 | 13170 | 16573 |
+| 2097152 | 26077 | 19986 | **16563** | 26969 | 37414 | 39915 | 46343 |
+| 4194304 | 52429 | 47477 | **36301** | 55654 | 74848 | 78499 | 89878 |
+
+Cluster (Intel MPI 2021.14), 4 nodes, 8 processes per node, 8 cores per
+process, all 32 processes (across the network):
+
+| n | allreduce | inplace | reduce_bcast | gather | gather_kahan | tree | tree_kahan |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 5 | 4.19 | **3.73** | 5.19 | 8.73 | 8.65 | 6.35 | 6.41 |
+| 32 | 5.46 | **5.39** | 6.98 | 10.7 | 10.9 | 8.57 | 8.69 |
+| 1024 | 16.8 | **16.2** | 18.3 | 41.2 | 43.5 | 24.2 | 25.2 |
+| 65542 | 212 | **177** | 404 | 3406 | 4206 | 784 | 899 |
+| 225542 | 893 | **777** | 1377 | 9670 | 11915 | 2702 | 3148 |
+| 705542 | 3361 | **2296** | 4261 | 33653 | 41462 | 9445 | 19189 |
+| 2097152 | 11473 | **7980** | 13788 | 100012 | 152434 | 36419 | 62410 |
+| 4194304 | 23506 | **18729** | 28065 | 223494 | 367966 | 71627 | 93430 |
+
+Cluster, process columns (8 groups of 4; with order C each column lies
+within one node):
+
+| n | allreduce | inplace | reduce_bcast | gather | gather_kahan | tree | tree_kahan |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 5 | 1.28 | 1.23 | **1.12** | 1.48 | 1.46 | 1.59 | 1.59 |
+| 32 | 1.26 | **1.24** | 1.30 | 1.64 | 1.65 | 1.60 | 1.61 |
+| 1024 | 4.63 | **3.95** | 4.52 | 7.01 | 7.74 | 6.44 | 6.83 |
+| 65542 | 131 | **103** | 163 | 356 | 465 | 343 | 391 |
+| 225542 | 582 | **422** | 527 | 1365 | 1735 | 1424 | 1549 |
+| 705542 | 2317 | **1236** | 2086 | 5609 | 7848 | 5792 | 9571 |
+| 2097152 | 7967 | **4411** | 6780 | 19022 | 26654 | 20464 | 28670 |
+| 4194304 | 14217 | **8725** | 11764 | 38320 | 55218 | 38630 | 47430 |
+
+Further runs, same picture: workstation with 2, 4 processes and process
+columns of 2 processes under 2, 4, 8 processes; `--cbwr` (workstation: no
+change; cluster columns: +0.2 us on short vectors, long ones unchanged);
+`--omp-region` on the cluster (no change). Accuracy: identical for all
+algorithms within the noise of the summation order (largest error
+2-6 eps sum|x| with 32 processes, 2-3 with 8; with 2 processes always the
+correctly rounded sum). Conclusions: D16.
+
+Claude's sandbox (2 cores, Open MPI 4.1.6, 2 processes on shared memory;
+only indicative, and p = 2 is the least favourable case for a tree):
+
+|       n | allreduce | inplace | reduce_bcast | gather | gather_kahan |  tree | tree_kahan |
+|--------:|----------:|--------:|-------------:|-------:|-------------:|------:|-----------:|
+|       5 |      0.78 |    0.74 |         1.30 |   1.29 |         1.30 |  1.30 |       1.29 |
+|      32 |      1.13 |    1.07 |         1.70 |   1.65 |         1.67 |  1.62 |       1.65 |
+|    1024 |      7.05 |    7.94 |         9.89 |   9.44 |        10.13 | 10.52 |      11.07 |
+|   65542 |       143 |      89 |          185 |    193 |          247 |   298 |        333 |
+|  225542 |       606 |     311 |          723 |    731 |          876 |  1076 |       1142 |
+|  705542 |      2071 |    1057 |         2492 |   2740 |         3473 |  4435 |       4255 |
+| 2097152 |      7489 |    3180 |         8278 |   8598 |        12469 | 16075 |      17190 |
+
+With `--allocate` (work arrays allocated per call, as the reference's C++)
+the tree takes about twice as long for long vectors (tree_kahan: 618 us at
+65542, 8941 us at 705542). Accuracy: with p = 2 all algorithms give the
+correctly rounded sum; with 8 processes (oversubscribed) 64 % of the
+elements are correctly rounded with `MPI_Allreduce` or the plain tree,
+60 % with the plain gather, 70-78 % with Kahan; the largest error is about
+1-3 eps sum|x| for all.
 
 ## 7. Open questions
 

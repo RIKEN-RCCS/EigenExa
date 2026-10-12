@@ -1,7 +1,24 @@
-# Benchmark driver: time (total and per stage), peak memory and accuracy of
-# PentaSolver or the Fortran reference on the deterministic test matrices
-# (doc/C++PORT.md, roadmap steps 0.5 and 1.6). Small runs are also
-# registered as tests.
+# Benchmark drivers (doc/C++PORT.md, roadmap steps 0.5, 1.6 and 3.0). Small
+# runs are also registered as tests.
+
+# Sum reductions: MPI_Allreduce against the reference's hand-written ones (D16).
+# Needs MPI and OpenMP only.
+add_executable(benchmark_reduction benchmark_reduction.cpp)
+target_link_libraries(benchmark_reduction PRIVATE MPI::MPI_CXX OpenMP::OpenMP_CXX)
+target_compile_definitions(benchmark_reduction PRIVATE MPICH_SKIP_MPICXX OMPI_SKIP_MPICXX)
+foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
+    foreach(comm IN ITEMS all col)
+        add_test(NAME reduction_benchmark.${comm}.np${np}
+                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
+                         $<TARGET_FILE:benchmark_reduction> ${MPIEXEC_POSTFLAGS}
+                         --comm ${comm} --sizes 1,5,33,1000,65542 --repeat 3)
+        set_tests_properties(reduction_benchmark.${comm}.np${np} PROPERTIES
+            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
+    endforeach()
+endforeach()
+
+# Solver: time (total and per stage), peak memory and accuracy of
+# PentaSolver or the Fortran reference on the deterministic test matrices.
 
 if(EIGENEXA_WITH_REFERENCE)
     add_executable(benchmark_solver benchmark_solver.cpp)

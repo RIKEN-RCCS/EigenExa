@@ -129,6 +129,29 @@ costs about twice the solve; leave it off for large runs. Compare the two
 solvers on the same machine, in the same session, with the same processes
 and threads.
 
+`benchmarks/benchmark_reduction` (needs only MPI and OpenMP) compares
+`MPI_Allreduce` with the reference's hand-written sum reductions (doc
+D16): a table of median times per vector length and algorithm, the
+accuracy, and `RESULT` lines. For a picture of a machine, run it over all
+processes and over process columns (the back-transformation's
+communicator), with a few process counts, e.g. with Intel MPI:
+
+```sh
+B=cpp/build/benchmarks/benchmark_reduction
+for np in 2 4 8; do
+  mpiexec -n $np $B --comm all > reduction_all_np$np.txt
+  mpiexec -n $np $B --comm col > reduction_col_np$np.txt
+done
+mpiexec -n 4 $B --comm col --omp-region   # with OMP_NUM_THREADS as in the solver runs
+mpiexec -n 4 $B --comm col --cbwr          # with I_MPI_CBWR=2 on the communicator
+mpiexec -n 4 $B --comm col --allocate      # work arrays per call, as the reference's C++
+```
+
+Options: `--comm all|col|row`, `--order C|R`, `--sizes N,N,...` (default
+1 .. 4194304), `--repeat R`, `--algorithms allreduce,inplace,reduce_bcast,
+gather,gather_kahan,tree,tree_kahan`, `--omp-region`, `--cbwr`,
+`--allocate`.
+
 In your own program, `PentaSolver::Options::logTimings = true` prints the
 stage times of every `solve()` (one `INFO` line from rank 0), and
 `PentaSolver::lastTimings()` returns them.
@@ -156,6 +179,7 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `EIGENEXA_REFERENCE_EXTRA_LIBRARIES` | empty                           | Extra libraries the reference needs on some platforms (see below) |
 | `EIGENEXA_SCALAPACK_LIBRARY`         | searched                        | ScaLAPACK library (Generic backend) |
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
+| `EIGENEXA_FP_CONTRACT`               | `AUTO`                          | Fusing `a * b + c` into FMA within an expression: `AUTO` = `OFF` with the reference (bit-for-bit tests), `ON` without it; FMA needs a target that has it, e.g. `-DCMAKE_CXX_FLAGS=-march=native` (`-xHost` for icpx). Never reassociates (doc D18) |
 | `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids 1x1, 1x2, 2x2) |
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
 | `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above 2^31 elements (about 2.2 GB per process; `ctest -L large`) |

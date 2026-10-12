@@ -53,6 +53,12 @@ option(EIGENEXA_LARGE_TESTS
 option(EIGENEXA_PYTHON_TESTS
     "Build the tests that compare with Python/numpy (requires Python 3 with numpy)" ON)
 
+# Contraction of a * b + c to fused multiply-add (D18): AUTO = off with the
+# reference (bit-for-bit comparisons), on without it (release builds).
+set(EIGENEXA_FP_CONTRACT AUTO CACHE STRING
+    "Let the compiler fuse a * b + c into FMA within an expression: AUTO (OFF with EIGENEXA_WITH_REFERENCE, else ON), ON, OFF")
+set_property(CACHE EIGENEXA_FP_CONTRACT PROPERTY STRINGS AUTO ON OFF)
+
 if(EIGENEXA_ILP64 AND NOT EIGENEXA_MATH_BACKEND STREQUAL "MKL")
     message(FATAL_ERROR "EIGENEXA_ILP64=ON requires EIGENEXA_MATH_BACKEND=MKL.")
 endif()
@@ -106,6 +112,44 @@ if(EIGENEXA_WITH_REFERENCE)
 else()
     set(EIGENEXA_HAVE_FORTRAN_STAGES OFF)
 endif()
+
+# ---------------------------------------------------------------------------
+# Floating-point model (doc/C++PORT.md, D18)
+# ---------------------------------------------------------------------------
+
+# Never reassociate and never assume that there are no NaNs or infinities
+# (icpx's default -fp-model=fast does both; GCC and Clang do neither without
+# -ffast-math). Contraction to FMA is allowed within one expression only
+# (-ffp-contract=on, as the C++ standard permits) or not at all (off, for
+# bit-for-bit comparisons with the reference, whose own code is never
+# contracted). On x86-64 the compiler emits FMA only for targets that have it
+# (e.g. -march=native or -xHost in CMAKE_CXX_FLAGS). GCC before 14 treats
+# "on" as "off" for C++. Set for this directory tree only, so the flags do not
+# reach programs that use the library.
+string(TOUPPER "${EIGENEXA_FP_CONTRACT}" _eigenexa_fp_contract)
+if(_eigenexa_fp_contract STREQUAL "AUTO")
+    if(EIGENEXA_WITH_REFERENCE)
+        set(EIGENEXA_FP_CONTRACT_ENABLED OFF)
+    else()
+        set(EIGENEXA_FP_CONTRACT_ENABLED ON)
+    endif()
+elseif(_eigenexa_fp_contract STREQUAL "ON")
+    set(EIGENEXA_FP_CONTRACT_ENABLED ON)
+elseif(_eigenexa_fp_contract STREQUAL "OFF")
+    set(EIGENEXA_FP_CONTRACT_ENABLED OFF)
+else()
+    message(FATAL_ERROR "EIGENEXA_FP_CONTRACT must be AUTO, ON or OFF (got '${EIGENEXA_FP_CONTRACT}').")
+endif()
+if(EIGENEXA_FP_CONTRACT_ENABLED)
+    set(_eigenexa_contract_flag "-ffp-contract=on")
+else()
+    set(_eigenexa_contract_flag "-ffp-contract=off")
+endif()
+# Order matters for icpx: -fp-model=precise sets contraction to "on", the
+# explicit -ffp-contract after it decides.
+add_compile_options(
+    "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:-fp-model=precise>"
+    "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM,GNU,Clang,AppleClang>:${_eigenexa_contract_flag}>")
 
 # ---------------------------------------------------------------------------
 # Library
@@ -165,6 +209,7 @@ endif()
 
 message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
+message(STATUS "EigenExa: FMA contraction = ${EIGENEXA_FP_CONTRACT_ENABLED} (EIGENEXA_FP_CONTRACT=${EIGENEXA_FP_CONTRACT})")
 message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE} (Fortran stages: ${EIGENEXA_HAVE_FORTRAN_STAGES})")
 message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS}")
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")
