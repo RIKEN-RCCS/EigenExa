@@ -12,7 +12,23 @@
  *  - beta, normalised in place, is bit for bit the reference's;
  *  - Z has changed (for n >= 4; up to n = 3 the matrix is already
  *    pentadiagonal and Q = I).
- * CTest also runs it with 2 OpenMP threads per process.
+ *
+ * Step 3.2: gathering a block of reflectors. For block sizes 7, 8, 63, 64,
+ * 128 and 256 (divisible by the number of grid columns or not; the
+ * reference then takes another path) and n = 3 blockSize + 5, every block
+ * of reflectors (here simply the columns of a test matrix) is gathered by
+ * the reference's trbakwy_datacast and by BackTransformation::gatherBlock
+ * into zeroed buffers with the reference's leading dimension:
+ *  - the rows of the block (as many as its longest reflector has locally)
+ *    are bit for bit equal;
+ *  - the port leaves the rows below untouched. (The reference may leave
+ *    data there: when the grid row's size divides the block size, it packs
+ *    the columns for MPI_Allgather into V itself, and the first column keeps
+ *    some of that below its rows. The application of the block only reads
+ *    the block's rows.)
+ *
+ * CTest also runs it with 2 OpenMP threads per process, and on 5 processes
+ * (a 1 x 5 grid, where the reference gathers with MPI_Allgatherv).
  *
  * Needs the Fortran stages (builds with the reference). Returns 0 on every
  * rank if all checks pass.
@@ -21,17 +37,44 @@
 #include "EigenExa/LocalLayout.hpp"
 #include "FortranStages.hpp"
 #include "ProcessGrid.hpp"
+#include "Reference.hpp"
 #include "TestMatrix.hpp"
 
 #include <mpi.h>
 #include <omp.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace EigenExa::Testing
+{
+
+/// Access to the parts of BackTransformation (a friend of it).
+class BackTransformationAccess
+{
+public:
+    BackTransformationAccess() = delete;
+
+    static Index singleReflectorCount(const BackTransformation& backTransformation)
+    {
+        return backTransformation.singleReflectorCount();
+    }
+
+    static Index blockLeadingDimension(Index lda) { return BackTransformation::blockLeadingDimension(lda); }
+
+    static void gatherBlock(BackTransformation& backTransformation, Index first, const double* a, Index lda,
+                            double* v, Index ldv)
+    {
+        backTransformation.gatherBlock(first, a, lda, v, ldv);
+    }
+};
+
+}  // namespace EigenExa::Testing
 
 using namespace EigenExa;
 using namespace EigenExa::Testing;
@@ -108,6 +151,53 @@ void checkOne(const ProcessGrid& grid, char order, Index n, Index blockSize)
     }
 }
 
+/// Step 3.2: every block of n x n reflectors gathered by the reference and by the port.
+int checkGather(const ProcessGrid& grid, char order, Index n, Index blockSize)
+{
+    constexpr Index halfBandwidth = 2;
+    const std::string where =
+        "order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " + std::to_string(blockSize);
+    const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), blockSize);
+    const Index ld = layout.ld();
+    const std::vector<double> a = testMatrix(n, 5, layout);
+
+    BackTransformation backTransformation(grid, n, blockSize, halfBandwidth);
+    const Index ldv = BackTransformationAccess::blockLeadingDimension(ld);
+    int referenceLdv = 0;
+    CSTAB_get_optdim_c(static_cast<int>(ld), 9, 64, 96, &referenceLdv);
+    check(ldv == referenceLdv, where + ": leading dimension of V " + std::to_string(ldv) + ", reference " +
+                                   std::to_string(referenceLdv));
+
+    const Index m = std::min<Index>(blockSize, 256);
+    trbakwy_alloc_buffer(static_cast<int>(m * ldv));
+    std::vector<double> ss(static_cast<std::size_t>(layout.localCols() * m + 65542));
+    int blocks = 0;
+    for (Index first = BackTransformationAccess::singleReflectorCount(backTransformation); first < n; first += m)
+    {
+        std::vector<double> vReference(static_cast<std::size_t>(ldv * m), 0.0);
+        std::vector<double> vPort(vReference.size(), 0.0);
+        trbakwy_datacast_dbl(static_cast<int>(layout.localCols()), static_cast<int>(m), static_cast<int>(first + 1),
+                             a.data(), static_cast<int>(ld), vReference.data(), static_cast<int>(ldv), ss.data(),
+                             static_cast<int>(halfBandwidth));
+        BackTransformationAccess::gatherBlock(backTransformation, first, a.data(), ld, vPort.data(), ldv);
+        const Index rows = layout.localRowCount(first + m - halfBandwidth);
+        bool same = true;
+        bool untouched = true;
+        for (Index j = 0; j < m; ++j)
+        {
+            const double* reference = vReference.data() + j * ldv;
+            const double* port = vPort.data() + j * ldv;
+            same = same && std::memcmp(port, reference, static_cast<std::size_t>(rows) * sizeof(double)) == 0;
+            untouched = untouched && std::all_of(port + rows, port + ldv, [](double x) { return x == 0.0; });
+        }
+        check(same, where + ": block at column " + std::to_string(first) + " differs from the reference's");
+        check(untouched, where + ": block at column " + std::to_string(first) + ": rows below the block written");
+        ++blocks;
+    }
+    check(blocks >= 3, where + ": only " + std::to_string(blocks) + " blocks");
+    return blocks;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -122,7 +212,10 @@ int main(int argc, char** argv)
         {64, {3, 10, 63, 65}},
         {8, {3, 5, 9}},
     };
+    // n = 3 blockSize + 5: three blocks after the single reflectors (step 3.2).
+    const std::vector<Index> blockSizes = {7, 8, 63, 64, 128, 256};
     int count = 0;
+    int blocks = 0;
     for (const char order : {'C', 'R'})
     {
         const GridOrder gridOrder = order == 'R' ? GridOrder::RowMajor : GridOrder::ColumnMajor;
@@ -137,6 +230,10 @@ int main(int argc, char** argv)
                     ++count;
                 }
             }
+            for (const Index blockSize : blockSizes)
+            {
+                blocks += checkGather(grid, order, 3 * blockSize + 5, blockSize);
+            }
         }
         FortranStages::free();
     }
@@ -145,7 +242,8 @@ int main(int argc, char** argv)
     MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
     if (rank == 0)
     {
-        std::printf("BackTransformation: %d cases with %d thread(s): %s\n", count, omp_get_max_threads(),
+        std::printf("BackTransformation: %d cases of single reflectors and %d gathered blocks with %d thread(s): %s\n",
+                    count, blocks, omp_get_max_threads(),
                     totalFailures == 0 ? "all bit for bit equal to the reference" : "FAILED");
     }
     MPI_Finalize();

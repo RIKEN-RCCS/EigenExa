@@ -91,4 +91,23 @@ void eigenexa_reference_scaling(int n, double* a, int lda, double* sigma);
 /// @brief Releases the reference's resources (eigen_free and what it leaves behind).
 void eigenexa_reference_free();
 
+// ---- Parts of the reference's back-transformation (C++, src/trbakwy4/) ----
+// Called directly; they need the reference's state from eigen_init
+// (eigenexa_reference_init or FortranStages::init). 1-based indices.
+
+/**
+ * @brief Allocates the reference's gather buffer trbk_buf (@p size doubles);
+ *        trbakwy_datacast_dbl needs blockSize * ldv of them.
+ */
+void trbakwy_alloc_buffer(int size);
+
+/**
+ * @brief The reference's trbakwy_datacast: gathers the block of reflectors
+ *        of global columns i .. i + m - 1 (1-based) into @p v (leading
+ *        dimension @p nm) on every process of the grid row; also zeroes
+ *        ss[0 .. iloopEnd * m + 65542).
+ */
+void trbakwy_datacast_dbl(int iloopEnd, int m, int i, const double* a, int nma, double* v, int nm, double* ss,
+                          int iblk);
+
 }

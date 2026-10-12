@@ -19,7 +19,8 @@
  *     where that product is 0, for the first singleReflectorCount() columns;
  *  2. single reflectors: the first singleReflectorCount() reflectors one by
  *     one (this file, step 3.1);
- *  3. blocks of blockSize reflectors (steps 3.2 and 3.3).
+ *  3. blocks of blockSize reflectors: gathering a block (step 3.2),
+ *     applying it (step 3.3).
  *
  * Bit for bit equal to the reference (D18: no contraction in builds with the
  * reference): the BLAS calls have the reference's shapes (ddot on the first
@@ -44,10 +45,17 @@ namespace EigenExa
 
 class ProcessGrid;
 
+namespace Testing
+{
+class BackTransformationAccess;  // Test access to the parts (defined in tests/test_back_transformation.cpp).
+}
+
 /// Back-transformation of the eigenvectors for one matrix size; owns its workspace.
 class BackTransformation
 {
 private:
+    friend class Testing::BackTransformationAccess;
+
     /// Largest block size (the reference's nsm).
     static constexpr Index kMaxBlockSize = 256;
 
@@ -65,6 +73,12 @@ private:
 
     /// w = Z^T v for the local columns of Z (the reference's ss1).
     std::vector<double> m_products;
+
+    /// This process's columns of a block of reflectors, packed for the gather.
+    std::vector<double> m_packed;
+
+    /// The packed columns of all processes of the grid row (the reference's trbk_buf).
+    std::vector<double> m_gathered;
 
     /**
      * Number of leading columns whose reflectors are applied one by one
@@ -85,6 +99,32 @@ private:
      *        with the reflector v of that column. Collective over the grid.
      */
     void applySingleReflector(Index column, double scale, const double* a, Index lda, double* z, Index ldz);
+
+    /**
+     * Leading dimension of a block of reflectors V for reflectors stored with
+     * leading dimension @p lda (the reference's nm: padded against cache
+     * thrashing, CachePadding).
+     */
+    static Index blockLeadingDimension(Index lda);
+
+    /**
+     * @brief Part 3, first step: gathers the block of reflectors of global
+     *        columns first .. first + blockSize - 1 into every process of
+     *        the grid row (the reference's trbakwy_datacast). Collective over
+     *        the grid row.
+     *
+     * Column j of @p v gets the local rows of a(:, first + j) whose global
+     * row is below first + blockSize - halfBandwidth (as many as the longest
+     * reflector of the block has); of these, the rows with global row
+     * >= first + j are set to 0. Rows of @p v below that are not touched.
+     *
+     * @param first Global column of the block's first reflector.
+     * @param a     The reflectors (local part of A).
+     * @param lda   Leading dimension of @p a.
+     * @param v     Output: the block, blockSize columns.
+     * @param ldv   Leading dimension of @p v, at least the local rows.
+     */
+    void gatherBlock(Index first, const double* a, Index lda, double* v, Index ldv);
 
 public:
     /**

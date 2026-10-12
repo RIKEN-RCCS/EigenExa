@@ -190,7 +190,7 @@ endif()
 # threads slowed the run down about 300 times; the results do not depend on it.
 if(EIGENEXA_WITH_REFERENCE)
     add_executable(test_back_transformation test_back_transformation.cpp)
-    target_link_libraries(test_back_transformation PRIVATE eigenexa_test_support)
+    target_link_libraries(test_back_transformation PRIVATE eigenexa_test_support eigenexa_reference_shim)
     eigenexa_add_mpi_test(back_transformation test_back_transformation)
     foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
         add_test(NAME back_transformation_threads.np${np}
@@ -199,6 +199,13 @@ if(EIGENEXA_WITH_REFERENCE)
         set_tests_properties(back_transformation_threads.np${np} PROPERTIES
             PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 300)
     endforeach()
+    # A 1 x 5 grid: the reference gathers blocks of reflectors with
+    # MPI_Allgatherv there (more than 4 grid columns, block size not divisible).
+    add_test(NAME back_transformation.np5
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 5
+                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_back_transformation> ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(back_transformation.np5 PROPERTIES
+        PROCESSORS 5 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
 endif()
 
 # --- Scaling stage (src/Scaling.hpp; roadmap phase 2): identical to the

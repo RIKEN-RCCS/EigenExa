@@ -601,6 +601,25 @@ Side note: since the reference's C++ back-transformation runs at `-O0`,
 its non-BLAS loops (normalisation, copies, the Kahan sums) are slower than
 they need to be; the ported stage may come out faster than the reference.
 
+### D19. One `MPI_Allgather` gathers a block of reflectors. **Agreed** (step 3.2)
+
+The reference's `trbakwy_datacast` (with `USE_BCASTW`, its only active
+variant) has two paths: if the grid row's size y_nnod divides the block
+size m, every process packs its columns of the block and one
+`MPI_Allgather` collects them; otherwise it broadcasts the block in groups
+of y_nnod columns, one `MPI_Bcast` per column for groups of up to 4, one
+`MPI_Allgatherv` per group beyond. Decision: always the first path, with
+equal shares of ceil(m / y_nnod) columns per process (the last one unused
+where a process owns fewer columns). It is the reference's own path
+whenever y_nnod divides m (with the default m = 128: whenever the number
+of grid columns is a power of two), one collective instead of up to m
+otherwise, and only `MPI::allgather` is needed (no `MPI_Allgatherv` with
+64-bit counts).
+The data moved per process grows by at most one column. Since the
+datacast only moves data, V is the same either way (tested on 1-6
+processes, both paths of the reference). Kon: one call is better than
+many unless proven otherwise.
+
 ---
 
 ## 3. Testing strategy
@@ -669,6 +688,9 @@ they need to be; the ported stage may come out faster than the reference.
 | `iblk` (`trbakwy`)         | half-bandwidth of `T`                             | `halfBandwidth`           |
 | `nx` (`trbakwy`)           | number of reflectors applied one by one           | `BackTransformation::singleReflectorCount` |
 | `v1`, `ss1` (`trbakwy`, single reflectors) | one reflector; its products with Z | `m_reflector`, `m_products` |
+| `trbakwy_datacast`         | gathers a block of reflectors into the grid row   | `BackTransformation::gatherBlock` |
+| `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
+| `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 
 ---
 
@@ -1001,10 +1023,25 @@ simplification there is a separate, measured step (3.5).
   - `MPI_Allreduce` in place (D16), no work array `wk`.
   New in `LocalLayout`: `localRowCount` / `localColCount` (the reference's
   `eigen_loop_end`).
-- 3.2 Gathering a block of reflectors ("datacast", both paths). Test: the
-  gathered V against the reference's `trbakwy_datacast_dbl` (callable after
-  `eigen_init`), m divisible by y_nnod and not (e.g. m = 7, 63), including
-  a 1 x 5 grid (5 processes) for the `MPI_Allgatherv` path of `bcastw`.
+- 3.2 *(done)* Gathering a block of reflectors ("datacast"):
+  `BackTransformation::gatherBlock`, with one `MPI_Allgather` for every
+  block size (D19). Test: every block of n = 3m + 5 test-matrix
+  columns gathered by the reference's `trbakwy_datacast_dbl` (called
+  directly, after `trbakwy_alloc_buffer`) and by the port, m in {7, 8, 63,
+  64, 128, 256} (divisible by y_nnod and not), both grid orders; CTest on
+  1, 2, 4 processes and on 5 (a 1 x 5 grid: the reference's
+  `MPI_Allgatherv` path), also run here on 3 and 6. The block's rows are
+  bit for bit equal in all 36 blocks; the leading dimension of V equals the
+  reference's `nm`. Findings and differences:
+  - the reference leaves data below the block's rows in V's first column
+    when y_nnod divides m (it packs the columns for `MPI_Allgather` into V
+    itself); harmless, since the application of the block reads only the
+    block's rows (`j_2 .. j_3`), and the port does not write there;
+  - not ported: the inactive variant without `USE_BCASTW` (D17), the
+    `min(..., nm)` on the number of rows (never smaller: the local rows fit
+    into lda <= nm), the timing; the zeroing of the S/W buffer that the
+    reference does in the datacast moves to the block application (3.3);
+  - the 2-thread and 5-process CTest runs use `OMP_WAIT_POLICY=passive`.
 - 3.3 Applying blocks (3.): S and W, reduction, diagonal, `trsm`, update;
   the whole stage. Test: the full stage against the reference for n up to
   1000, m in {2, 7, 32, 64, 128, 256}, both grid orders, 1, 2, 4

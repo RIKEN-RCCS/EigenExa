@@ -651,7 +651,11 @@ double timedCall(const Options& o, Algorithm a, MPI_Comm comm, std::int64_t n, c
     {
 #pragma omp parallel
         {
-#pragma omp master
+            // The main thread, as `omp master` (deprecated since OpenMP 5.1)
+            // or `omp masked` (5.1) would select it; `single` might pick
+            // another thread, and with MPI_THREAD_FUNNELED only the main
+            // thread may call MPI.
+            if (omp_get_thread_num() == 0)
             {
                 MPI_Barrier(MPI_COMM_WORLD);
                 const double t0 = MPI_Wtime();
