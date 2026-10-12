@@ -591,7 +591,9 @@ Decision:
 
 Implemented in `cpp/CMakeLists.txt` (`add_compile_options`, C++ only,
 for this directory tree only, so programs that use the library keep their
-own flags). Cost of no reassociation and no contraction: none
+own flags). icpx reports `-ffp-contract=off` after `-fp-model=precise` as
+overriding the model (`-Woverriding-option`); since only the contraction
+is meant to change, that warning is silenced in exactly this case. Cost of no reassociation and no contraction: none
 measurable, since our loops are memory-bound and the heavy work is in BLAS
 (MKL / OpenBLAS keep their own kernels, with FMA).
 

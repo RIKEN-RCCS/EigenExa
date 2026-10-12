@@ -140,16 +140,21 @@ elseif(_eigenexa_fp_contract STREQUAL "OFF")
 else()
     message(FATAL_ERROR "EIGENEXA_FP_CONTRACT must be AUTO, ON or OFF (got '${EIGENEXA_FP_CONTRACT}').")
 endif()
+# icpx: -fp-model=precise (no reassociation, NaNs and infinities honoured)
+# implies contraction "on"; an -ffp-contract=off after it switches only the
+# contraction off, which icpx reports as overriding the model
+# (-Woverriding-option). That override is intended, so the warning is
+# silenced in that case only.
 if(EIGENEXA_FP_CONTRACT_ENABLED)
-    set(_eigenexa_contract_flag "-ffp-contract=on")
+    set(_eigenexa_contract_flags "-ffp-contract=on")
+    set(_eigenexa_intel_flags "-fp-model=precise")
 else()
-    set(_eigenexa_contract_flag "-ffp-contract=off")
+    set(_eigenexa_contract_flags "-ffp-contract=off")
+    set(_eigenexa_intel_flags "-fp-model=precise;-ffp-contract=off;-Wno-overriding-option")
 endif()
-# Order matters for icpx: -fp-model=precise sets contraction to "on", the
-# explicit -ffp-contract after it decides.
 add_compile_options(
-    "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:-fp-model=precise>"
-    "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM,GNU,Clang,AppleClang>:${_eigenexa_contract_flag}>")
+    "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:${_eigenexa_intel_flags}>"
+    "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:${_eigenexa_contract_flags}>")
 
 # ---------------------------------------------------------------------------
 # Library
