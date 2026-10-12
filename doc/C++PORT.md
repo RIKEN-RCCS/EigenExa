@@ -695,9 +695,11 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
   - Measured on Kon's Linux workstation in the reference configuration:
     port and reference equally fast; section 6, "Baseline of the port".
 
-**Phase 2: scaling** (warm-up)
+**Phase 2: scaling** (warm-up) *(complete: the scaling is C++, with bounds the
+solver can handle (D15); 2.6 times faster than the Fortran stage, the whole
+solve as fast as the reference; section 6, "After phase 2")*
 
-- 2.1 *(done, waiting for review)* The scaling in C++: `Scaling`
+- 2.1 *(done)* The scaling in C++: `Scaling`
   (`src/Scaling.hpp`, `src/Scaling.cpp`) replaces `eigen_scaling` and the
   unscaling of the eigenvalues at the end of `eigen_sx`; `solve()` calls
   it, and `FortranStages::scaling` (with its Fortran wrapper) is gone. Same
@@ -720,10 +722,8 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
   `eigen_sx`. For 1e-150 the result of both is NaN (D15), so only the
   equality is checked there. `benchmark_solver` got `--magnitude`.
 
-  Performance: the scaling takes about 0.1 % of the solve (0.029 s of
-  42 s at n = 10000); to be confirmed on Kon's workstation in interleaved
-  runs.
-- 2.2 *(done, waiting for review)* Bounds the solver can handle, exact
+  Performance: section 6, "After phase 2".
+- 2.2 *(done)* Bounds the solver can handle, exact
   power-of-two factors (D15). `Scaling::scaleMatrix` returns the exponent
   k of the factor 2^k (0: not scaled) and scales with `std::ldexp` (a
   multiplication by 2^k would not do for a subnormal max |a_ij|, where k >
@@ -743,9 +743,9 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
   Accuracy of the port across magnitudes: section 6, "Tiny matrices break
   the reference".
 
-  Phase 2 is complete once the interleaved benchmark on Kon's workstation
-  confirms the timing (scaling about 0.03 s at n = 10000, as the
-  reference).
+  Also: the OpenMP thread check uses `#pragma omp single` instead of the
+  reference's `master`, deprecated since OpenMP 5.1 (GCC 16 warns); its
+  replacement `masked` would need OpenMP 5.1 compilers.
 
 **Phase 3: back-transformation** (`trbakwy4*`; roughly 3-5 steps)
 
@@ -860,6 +860,33 @@ production inside a dedicated communicator.
   Harmless: the call has nothing to do, LAPACK only prints the message and
   returns, and the results are correct. The tests include n = 2, so the
   message appears in their output.
+
+### After phase 2 (C++ scaling)
+
+Same configuration and procedure as "Baseline of the port", Kon's
+workstation, n = 10000, `--repeat 2`, interleaved:
+
+| run | impl      | time [s] (best of 2) | scaling [s] | reduction [s] | D&C [s] | back-transf. [s] |
+|-----|-----------|----------------------|-------------|---------------|---------|------------------|
+| 1   | penta     | 42.095               | 0.011       | 20.71         | 14.71   | 6.67             |
+| 2   | reference | 42.027               | -           | -             | -       | -                |
+| 3   | penta     | 42.186               | 0.011       | 20.73         | 14.71   | 6.73             |
+| 4   | reference | 42.219               | -           | -             | -       | -                |
+
+- The C++ scaling takes 0.011 s instead of the Fortran stage's 0.029 s
+  (phase 1 baseline), for the same work (one pass over the upper triangle
+  and one reduction). Probably the vectorisation of the search for max
+  |a_ij|: the reference is compiled with `-fp-model strict`, which
+  restricts how the compiler may reorder floating-point reductions (not
+  verified). The unscaling of the eigenvalues is
+  negligible either way. (These are matrices inside the bounds, which are
+  not scaled; a scaled matrix adds one pass over the upper triangle.)
+- Totals: port and reference equal within the noise; the differences
+  change sign between the pairs. Run 3 had one disturbed repeat (mean
+  45.1 s against a best of 42.2 s), which is why the best of the repeats
+  is compared.
+- The other stages are unchanged (still Fortran) and take the same time
+  as in the baseline.
 
 ### Tiny matrices break the reference (found in step 2.1)
 
