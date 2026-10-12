@@ -4,10 +4,12 @@
  *        Fortran stages).
  *
  * Default mode, in builds with the Fortran stages: for both grid orders,
- * several block sizes and matrix sizes n = 1 .. 400 (test matrices), and
- * with leading dimensions larger than layout(n).ld():
+ * several block sizes and matrix sizes n = 1 .. 400 (test matrices), with
+ * leading dimensions larger than layout(n).ld(), and with small and large
+ * matrices (magnitudes 1e-150 .. 1e100):
  *  - PentaSolver::solve gives bit-for-bit the eigenvalues and eigenvectors
- *    of the reference's eigen_sx on the same input;
+ *    of the reference's eigen_sx on the same input, except for matrices that
+ *    the port's scaling scales (outside [2^-200, 8.2e76], D15);
  *  - the residual and the orthogonality error are below 1e-12;
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
  *  - the stage times (lastTimings()) are non-negative and add up to at most
@@ -65,12 +67,20 @@ void check(bool condition, const std::string& what)
     }
 }
 
-/// The test matrix with seed @p seed in the local layout, leading dimension @p ld.
-std::vector<double> testMatrix(Index n, std::uint64_t seed, const LocalLayout& layout, Index ld)
+/// @p magnitude times the test matrix with seed @p seed in the local layout, leading dimension @p ld.
+std::vector<double> testMatrix(Index n, std::uint64_t seed, const LocalLayout& layout, Index ld,
+                               double magnitude = 1.0)
 {
     std::vector<double> a(static_cast<std::size_t>(ld * layout.colCapacity()), 0.0);
     TestMatrix::fillLocal(n, seed, layout.gridRows(), layout.gridCols(), layout.myGridRow(), layout.myGridCol(),
                           a.data(), ld);
+    if (magnitude != 1.0)
+    {
+        for (double& value : a)
+        {
+            value *= magnitude;
+        }
+    }
     return a;
 }
 
@@ -99,12 +109,12 @@ struct Solution
 
 /// Solves with PentaSolver (a solver alive only during this call).
 Solution solveWithPentaSolver(Index n, std::uint64_t seed, const PentaSolver::Options& options, Index extraLd,
-                              double& residual, double& orthogonality)
+                              double magnitude, double& residual, double& orthogonality)
 {
     PentaSolver solver(MPI_COMM_WORLD, options);
     const LocalLayout layout = solver.layout(n);
     const Index ld = layout.ld() + extraLd;
-    std::vector<double> a = testMatrix(n, seed, layout, ld);
+    std::vector<double> a = testMatrix(n, seed, layout, ld, magnitude);
     Solution s{std::vector<double>(static_cast<std::size_t>(n)),
                std::vector<double>(static_cast<std::size_t>(ld * layout.colCapacity()))};
     solver.solve(n, a.data(), ld, s.w.data(), s.z.data(), ld);
@@ -116,7 +126,7 @@ Solution solveWithPentaSolver(Index n, std::uint64_t seed, const PentaSolver::Op
           "stage times, n = " + std::to_string(n));
 
     const ProcessGrid grid(MPI_COMM_WORLD, options.gridOrder);
-    a = testMatrix(n, seed, layout, ld);
+    a = testMatrix(n, seed, layout, ld, magnitude);
     residual = Verification::relativeResidual(grid, n, a.data(), ld, s.w.data(), s.z.data(), ld);
     orthogonality = Verification::orthogonalityError(grid, n, s.z.data(), ld);
     return s;
@@ -124,12 +134,12 @@ Solution solveWithPentaSolver(Index n, std::uint64_t seed, const PentaSolver::Op
 
 /// Solves with the reference's eigen_sx (eigen_init / eigen_free around it).
 Solution solveWithReference(Index n, std::uint64_t seed, const PentaSolver::Options& options, Index extraLd,
-                            const LocalLayout& layout)
+                            double magnitude, const LocalLayout& layout)
 {
     eigenexa_reference_init(static_cast<int>(MPI_Comm_c2f(MPI_COMM_WORLD)),
                             options.gridOrder == GridOrder::RowMajor ? 'R' : 'C');
     const Index ld = layout.ld() + extraLd;
-    std::vector<double> a = testMatrix(n, seed, layout, ld);
+    std::vector<double> a = testMatrix(n, seed, layout, ld, magnitude);
     Solution s{std::vector<double>(static_cast<std::size_t>(n)),
                std::vector<double>(static_cast<std::size_t>(ld * layout.colCapacity()))};
     eigenexa_reference_sx(static_cast<int>(n), a.data(), static_cast<int>(ld), s.w.data(), s.z.data(),
@@ -148,14 +158,26 @@ void compareWithReference()
         Index reductionBlockSize;
         Index backTransformBlockSize;
         Index extraLd;
+        double magnitude;  // the matrix is the test matrix times this (scaling stage)
+        bool sameAsReference;  // compared bit for bit with eigen_sx (false where the scaling differs, D15)
     };
     const Case cases[] = {
-        {GridOrder::ColumnMajor, 48, 128, 0},
-        {GridOrder::RowMajor, 48, 128, 0},
-        {GridOrder::ColumnMajor, 32, 64, 0},
+        {GridOrder::ColumnMajor, 48, 128, 0, 1.0, true},
+        {GridOrder::RowMajor, 48, 128, 0, 1.0, true},
+        {GridOrder::ColumnMajor, 32, 64, 0, 1.0, true},
         // Extra padding by a multiple of 8: the reference's Intel-compiled
         // code assumes 64-byte aligned columns (doc/C++PORT.md, D14).
-        {GridOrder::ColumnMajor, 48, 128, 32},
+        {GridOrder::ColumnMajor, 48, 128, 32, 1.0, true},
+        // Small and large matrices inside the scaling bounds [2^-200, 8.2e76]:
+        // neither the port nor the reference scales them.
+        {GridOrder::ColumnMajor, 48, 128, 0, 1e-50, true},
+        {GridOrder::RowMajor, 48, 128, 0, 1e70, true},
+        // Outside the bounds the port scales by a power of two (D15), so the
+        // results differ from eigen_sx; only the accuracy is checked. For
+        // 1e-150 the reference returns NaN, for 1e-70 it does not scale.
+        {GridOrder::ColumnMajor, 48, 128, 0, 1e-70, false},
+        {GridOrder::ColumnMajor, 48, 128, 0, 1e-150, false},
+        {GridOrder::RowMajor, 48, 128, 0, 1e100, false},
     };
     int compared = 0;
     for (const Case& c : cases)
@@ -170,7 +192,9 @@ void compareWithReference()
             const std::string where = std::string("order ") + (c.order == GridOrder::RowMajor ? 'R' : 'C') +
                                       ", blocks " + std::to_string(c.reductionBlockSize) + "/" +
                                       std::to_string(c.backTransformBlockSize) + ", ld + " +
-                                      std::to_string(c.extraLd) + ", n = " + std::to_string(n);
+                                      std::to_string(c.extraLd) +
+                                      (c.magnitude != 1.0 ? ", magnitude " + std::to_string(c.magnitude) : "") +
+                                      ", n = " + std::to_string(n);
 
             // Progress, so that the output of a crashed run shows the case.
             if (rank == 0)
@@ -179,7 +203,15 @@ void compareWithReference()
                 std::fflush(stdout);
             }
             double residual = 0.0, orthogonality = 0.0;
-            const Solution port = solveWithPentaSolver(n, seed, options, c.extraLd, residual, orthogonality);
+            const Solution port = solveWithPentaSolver(n, seed, options, c.extraLd, c.magnitude, residual,
+                                                       orthogonality);
+
+            check(residual < 1e-12, where + ": residual " + std::to_string(residual));
+            check(orthogonality < 1e-12, where + ": orthogonality " + std::to_string(orthogonality));
+            if (!c.sameAsReference)
+            {
+                continue;
+            }
 
             const ProcessGrid grid(MPI_COMM_WORLD, c.order);
             const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(),
@@ -189,7 +221,7 @@ void compareWithReference()
                 std::printf("%s: eigen_sx\n", where.c_str());
                 std::fflush(stdout);
             }
-            const Solution reference = solveWithReference(n, seed, options, c.extraLd, layout);
+            const Solution reference = solveWithReference(n, seed, options, c.extraLd, c.magnitude, layout);
 
             // Bit-for-bit comparison; the largest difference is reported if any.
             double maxDiffW = 0.0;
@@ -220,14 +252,12 @@ void compareWithReference()
                                        std::to_string(maxDiffW) + ")");
             check(maxDiffZ == 0.0, where + ": eigenvectors differ from eigen_sx (max difference " +
                                        std::to_string(maxDiffZ) + ")");
-            check(residual < 1e-12, where + ": residual " + std::to_string(residual));
-            check(orthogonality < 1e-12, where + ": orthogonality " + std::to_string(orthogonality));
             ++compared;
         }
     }
     if (rank == 0)
     {
-        std::printf("%d solves compared with eigen_sx\n", compared);
+        std::printf("%d solves compared with eigen_sx (the others checked for accuracy)\n", compared);
     }
 }
 

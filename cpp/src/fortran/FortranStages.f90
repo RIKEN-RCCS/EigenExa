@@ -18,7 +18,6 @@ module eigenexa_fortran_stages
     use eigen_libs_mod, only : eigen_init, eigen_free
     use eigen_libs0_mod, only : eigen_free0
     use eigen_blacs_mod, only : eigen_blacs_exit
-    use eigen_scaling_mod, only : eigen_scaling
     use eigen_prd_mod, only : eigen_prd
     use dcx_mod, only : eigen_dcx
     implicit none
@@ -47,16 +46,6 @@ contains
         call eigen_blacs_exit()
         call eigen_free0()
     end subroutine fortran_free
-
-    !> eigen_scaling(n, a, lda, sigma) (src/eigen_scaling.F): scales A so that
-    !> its largest element lies in a safe range; sigma is multiplied by the
-    !> factor applied (NaN if A contains NaN).
-    subroutine fortran_scaling(n, a, lda, sigma) bind(C, name="eigenexa_fortran_scaling")
-        integer(c_int), value, intent(in) :: n, lda
-        real(c_double), intent(inout) :: a(lda, *)
-        real(c_double), intent(inout) :: sigma
-        call eigen_scaling(int(n), a, int(lda), sigma)
-    end subroutine fortran_scaling
 
     !> eigen_prd(n, a, lda, d, e, lde, block_size) (src/eigen_prd.F): reduction
     !> of A to pentadiagonal form. On exit, a holds the Householder

@@ -13,6 +13,7 @@ module eigenexa_reference_shim
     use eigen_libs_mod, only : eigen_init, eigen_free, eigen_get_matdims, eigen_sx
     use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id, eigen_get_matdims0, eigen_free0
     use eigen_blacs_mod, only : eigen_blacs_exit
+    use eigen_scaling_mod, only : eigen_scaling
     implicit none
     private
 
@@ -97,6 +98,21 @@ contains
         call eigen_sx(int(n), int(n), a, int(lda), w, z, int(ldz), &
                       int(m_forward), int(m_backward), 'A')
     end subroutine reference_sx
+
+    !> Calls eigen_scaling(n, a, lda, sigma) (src/eigen_scaling.F), the
+    !> reference's scaling stage (after eigenexa_reference_init).
+    !> @param n     Matrix size.
+    !> @param a     Local part of A; the upper triangle is scaled in place.
+    !> @param lda   Leading dimension of a.
+    !> @param sigma Output: the factor applied (1 if none; NaN if the upper
+    !>              triangle contains a NaN or an infinite element).
+    subroutine reference_scaling(n, a, lda, sigma) bind(C, name="eigenexa_reference_scaling")
+        integer(c_int), value, intent(in) :: n, lda
+        real(c_double), intent(inout) :: a(lda, *)
+        real(c_double), intent(out) :: sigma
+        sigma = 1.0d0
+        call eigen_scaling(int(n), a, int(lda), sigma)
+    end subroutine reference_scaling
 
     !> Calls eigen_free(), then releases what it leaves behind (reference
     !> bugs, see src/fortran/FortranStages.f90): the BLACS grid and the

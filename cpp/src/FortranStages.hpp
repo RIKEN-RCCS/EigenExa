@@ -57,16 +57,6 @@ public:
     static void free();
 
     /**
-     * @brief Scaling (eigen_scaling, src/eigen_scaling.F): multiplies A by a
-     *        factor that brings its largest element into a safe range.
-     * @param n   Matrix size.
-     * @param a   Local part of A (element-cyclic layout); scaled in place.
-     * @param lda Leading dimension of @p a.
-     * @return The factor applied (1 if none; NaN if A contains a NaN).
-     */
-    static double scaling(Index n, double* a, Index lda);
-
-    /**
      * @brief Reduction to pentadiagonal form (eigen_prd, src/eigen_prd.F):
      *        A = Q T Q^T with T pentadiagonal (half-bandwidth 2).
      * @param n         Matrix size.

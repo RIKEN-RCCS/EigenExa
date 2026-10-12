@@ -121,6 +121,8 @@ python3 cpp/tests/python/eigenexa_check.py eigenvalues --file w.bin --n 2000 --s
 ```
 
 Options: `--impl penta|reference`, `--n` (default 1000), `--seed` (1),
+`--magnitude M` (the test matrix times M, default 1; e.g. to exercise the
+scaling),
 `--order C|R`, `--mf` / `--mb` (block sizes, 48 / 128), `--repeat`, `--check`,
 `--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`. `--check`
 costs about twice the solve; leave it off for large runs. Compare the two

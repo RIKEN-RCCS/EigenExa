@@ -118,7 +118,8 @@ if(EIGENEXA_WITH_REFERENCE)
     # OBJECT library: compiled once, its object files go directly into each
     # test executable.
     add_library(eigenexa_reference_shim OBJECT reference/ReferenceShim.f90)
-    target_include_directories(eigenexa_reference_shim PRIVATE "${EIGENEXA_REFERENCE_MODULE_DIR}")
+    target_include_directories(eigenexa_reference_shim PRIVATE
+        "${EIGENEXA_REFERENCE_MODULE_DIR}" "${EIGENEXA_REFERENCE_BUILD_DIR}")
     target_include_directories(eigenexa_reference_shim INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/reference")
     target_link_libraries(eigenexa_reference_shim PUBLIC EigenExa::FortranReference)
 
@@ -147,25 +148,25 @@ endif()
 eigenexa_add_mpi_test(penta_solver test_penta_solver)
 
 #[[
-eigenexa_add_failure_test(<name> <np> <size> <mode> <message>)
+eigenexa_add_failure_test(<name> <target> <np> <size> <mode> <message>)
 
-Registers `test_penta_solver <mode>` on <np> processes as the CTest test
+Registers `<target> <mode>` on <np> processes as the CTest test
 <name>; it passes if rank 0 of a communicator of <size> processes prints a
 FAIL line of Log::fail with <message> (a regular expression). The exit code
 is ignored (MPI_Abort).
 ]]
-function(eigenexa_add_failure_test name np size mode message)
+function(eigenexa_add_failure_test name target np size mode message)
     add_test(NAME ${name}
              COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
-                     $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} ${mode})
+                     $<TARGET_FILE:${target}> ${MPIEXEC_POSTFLAGS} ${mode})
     set_tests_properties(${name} PROPERTIES
         PROCESSORS ${np} TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
         PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}${size}\\] FAIL: ${message}")
 endfunction()
 
-eigenexa_add_failure_test(penta_solver_small_lda 1 1 --small-lda
+eigenexa_add_failure_test(penta_solver_small_lda test_penta_solver 1 1 --small-lda
     "PentaSolver::solve: leading dimensions lda = [0-9]+, ldz = [0-9]+ must be at least")
-eigenexa_add_failure_test(penta_solver_threads 2 2 --threads
+eigenexa_add_failure_test(penta_solver_threads test_penta_solver 2 2 --threads
     "PentaSolver: all processes must run the same number of OpenMP threads \\(between 1 and 2 found\\)")
 if(EIGENEXA_WITH_REFERENCE)
     # Options::logTimings: the INFO line with the stage times (rank 0 only).
@@ -176,9 +177,20 @@ if(EIGENEXA_WITH_REFERENCE)
         PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
         PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, divide-and-conquer [0-9.]+ s, back-transformation [0-9.]+ s, total [0-9.]+ s"
         FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
-    eigenexa_add_failure_test(penta_solver_nan 2 2 --nan
-        "PentaSolver::solve: the matrix contains NaN or infinite elements")
+    eigenexa_add_failure_test(penta_solver_nan test_penta_solver 2 2 --nan
+        "Scaling: the matrix contains NaN or infinite elements")
 else()
-    eigenexa_add_failure_test(penta_solver_unavailable 1 1 --solve-unavailable
+    eigenexa_add_failure_test(penta_solver_unavailable test_penta_solver 1 1 --solve-unavailable
         "PentaSolver::solve: this build has no solver stages yet")
 endif()
+
+# --- Scaling stage (src/Scaling.hpp; roadmap phase 2): identical to the
+# reference's eigen_scaling.
+add_executable(test_scaling test_scaling.cpp)
+target_link_libraries(test_scaling PRIVATE eigenexa_test_support)
+if(EIGENEXA_WITH_REFERENCE)
+    target_link_libraries(test_scaling PRIVATE eigenexa_reference_shim)
+endif()
+eigenexa_add_mpi_test(scaling test_scaling)
+eigenexa_add_failure_test(scaling_inf test_scaling 2 2 --inf
+    "Scaling: the matrix contains NaN or infinite elements")

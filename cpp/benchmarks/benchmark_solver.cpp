@@ -4,12 +4,14 @@
  *        time (total and per stage), memory, accuracy.
  *
  * Usage (under mpiexec):
- *   benchmark_solver [--impl penta|reference] [--n N] [--seed S] [--order C|R]
+ *   benchmark_solver [--impl penta|reference] [--n N] [--seed S] [--magnitude M] [--order C|R]
  *                    [--mf M] [--mb M] [--repeat R] [--check] [--eigenvalues FILE]
  *                    [--tol-residual T] [--tol-orthogonality T]
  *
  *   --impl           solver: PentaSolver (penta, default) or the reference's eigen_sx
  *   --n, --seed      test matrix (support/TestMatrix.hpp); default 1000, 1
+ *   --magnitude      the matrix is the test matrix times M (default 1), e.g. to
+ *                    exercise the scaling stage
  *   --order          process grid order; default C
  *   --mf, --mb       block sizes of reduction / back-transformation; default 48, 128
  *   --repeat         number of timed solves (A is refilled before each); default 1
@@ -63,6 +65,7 @@ struct Options
     std::string impl = "penta";
     Index n = 1000;
     std::uint64_t seed = 1;
+    double magnitude = 1.0;
     char order = 'C';
     int mForward = 48;
     int mBackward = 128;
@@ -91,6 +94,10 @@ Options parse(int argc, char** argv, int rank)
         else if (arg == "--seed" && hasValue)
         {
             o.seed = std::strtoull(argv[++i], nullptr, 10);
+        }
+        else if (arg == "--magnitude" && hasValue)
+        {
+            o.magnitude = std::strtod(argv[++i], nullptr);
         }
         else if (arg == "--order" && hasValue)
         {
@@ -288,9 +295,22 @@ int main(int argc, char** argv)
             std::fflush(stdout);
         }
 
-        for (int r = 0; r < o.repeat; ++r)
+        // The test matrix times the magnitude.
+        const auto fill = [&]()
         {
             TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, solver.myRow(), solver.myCol(), a.data(), ld);
+            if (o.magnitude != 1.0)
+            {
+                for (double& value : a)
+                {
+                    value *= o.magnitude;
+                }
+            }
+        };
+
+        for (int r = 0; r < o.repeat; ++r)
+        {
+            fill();
             MPI_Barrier(MPI_COMM_WORLD);
             const double t0 = MPI_Wtime();
             const PentaSolver::Timings timings = solver.solve(a.data(), w.data(), z.data());
@@ -333,8 +353,7 @@ int main(int argc, char** argv)
                 std::fprintf(stderr, "rank %d: ProcessGrid differs from the solver's grid\n", rank);
                 MPI_Abort(MPI_COMM_WORLD, 1);
             }
-            TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, solver.myRow(), solver.myCol(), a.data(),
-                                  ld);  // A was destroyed
+            fill();  // A was destroyed
             residual = Verification::relativeResidual(grid, o.n, a.data(), ld, w.data(), z.data(), ld);
             orthogonality = Verification::orthogonalityError(grid, o.n, z.data(), ld);
             passed = residual <= o.tolResidual && orthogonality <= o.tolOrthogonality;

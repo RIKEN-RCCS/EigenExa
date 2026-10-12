@@ -76,7 +76,19 @@ void eigenexa_reference_get_grid(int* rows, int* cols, int* myRow, int* myCol);
 void eigenexa_reference_sx(int n, double* a, int lda, double* w, double* z, int ldz, int mForward,
                            int mBackward);
 
-/// @brief Releases the reference's resources (eigen_free).
+/**
+ * @brief The reference's scaling stage, eigen_scaling(n, a, lda, sigma)
+ *        (after eigenexa_reference_init): scales the upper triangle of A into
+ *        a safe range.
+ * @param n     Matrix size.
+ * @param a     Local part of A (element-cyclic layout), scaled in place.
+ * @param lda   Leading dimension of @p a.
+ * @param sigma Output: the factor applied (1 if none; NaN if the upper
+ *              triangle contains a NaN or an infinite element).
+ */
+void eigenexa_reference_scaling(int n, double* a, int lda, double* sigma);
+
+/// @brief Releases the reference's resources (eigen_free and what it leaves behind).
 void eigenexa_reference_free();
 
 }

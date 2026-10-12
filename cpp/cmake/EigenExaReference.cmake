@@ -14,7 +14,8 @@ set(_ref_mod_dir "${EIGENEXA_REFERENCE_PREFIX}/include")
 
 # `make install` installs only the module files of the public interface
 # (eigen_libs_mod, ...). The stage modules (eigen_scaling_mod, eigen_prd_mod,
-# dcx_mod) stay in the reference's build directory.
+# dcx_mod), used by the library's bridge to the Fortran stages and by the
+# tests' wrappers around the reference, stay in its build directory.
 set(EIGENEXA_REFERENCE_BUILD_DIR "${PROJECT_SOURCE_DIR}/../src" CACHE PATH
     "Build directory of the Fortran reference (contains the stage modules eigen_prd_mod.mod etc.)")
 

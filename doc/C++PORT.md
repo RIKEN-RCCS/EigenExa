@@ -418,6 +418,37 @@ Behaviour compared with `eigen_sx` (mode `'A'`):
   and the same number of OpenMP threads on all processes (as `eigen_init`
   did, but at every `solve()`, since the number can change in between).
 
+### D15. Scaling bounds that the solver can actually handle. **Agreed** (proposed in step 2.1, implemented in 2.2)
+
+Found while porting the scaling (step 2.1; measurements in section 6,
+"Other reference bugs"). The reference scales A when max |a_ij| lies
+outside [rmin, rmax], with LAPACK's bounds rmin = sqrt(s / p) ~ 1.5e-146
+and rmax = min(sqrt(p / s), s^(-1/4)) ~ 8.2e76 (s = safe minimum 2^-1022,
+p = precision 2^-52). Its own reduction, however, fails (NaN) already for
+max |a_ij| below about 1e-77 = s^(1/4): somewhere it forms products of four
+matrix-sized numbers. So the upper bound was chosen with that in mind, the
+lower one was not: every matrix the reference scales *up* (max |a_ij| <
+rmin) ends up at max |a_ij| = rmin, deep in the failing range, and so does
+every matrix between rmin and 1e-77, which it leaves alone. In addition,
+scaling *down* by rmax / max |a_ij| rounds every element once and costs
+about one decimal digit in the residual (3e-14 instead of 2e-15, n = 200).
+
+Decision (step 2.2):
+
+- lower bound 2^-200 (~ 6.2e-61), far from the failure at 1e-77 and from
+  rounding trouble; upper bound unchanged (rmax ~ 8.2e76);
+- outside the bounds, scale by an **exact power of two** that brings
+  max |a_ij| into [1, 2): multiplying by 2^k changes no significant bit,
+  neither in A nor, when unscaling, in the eigenvalues;
+- inside the bounds nothing changes, so results stay bit for bit those of
+  `eigen_sx` for every matrix the reference handles correctly (all but the
+  tiny ones), and the end-to-end comparisons in the tests keep working.
+
+Effect: tiny matrices (max |a_ij| < 1e-77) are solved instead of returning
+NaN; huge ones (> 8.2e76) as accurately as normal ones; results for
+matrices between 2^-200 and 1e-77 (correct in the reference) change at
+rounding level only.
+
 ---
 
 ## 3. Testing strategy
@@ -474,7 +505,9 @@ Behaviour compared with `eigen_sx` (mode `'A'`):
 | `m_backward` (128)         | block size of the back-transformation             | `backTransformBlockSize`  |
 | `eigen_NB` (64)            | ScaLAPACK block size inside D&C                   | `dcBlockSize`             |
 | `MBAND` (2)                | half-bandwidth of `T` (pentadiagonal)             | `kHalfBandwidth`          |
-| `SIGMA`                    | scaling factor                                    | `scale`                   |
+| `SIGMA`                    | scaling factor                                    | 2^`scaleExponent` (`Scaling::scaleMatrix` returns the exponent) |
+| `RMIN`, `RMAX` (`eigen_scaling`) | bounds of max abs(a_ij) before scaling     | `Scaling::kLowerBound` (2^-200, D15), `upperBound` |
+| `eigen_loop_end(i, 'X')`   | number of local rows with global row <= i         | `Scaling::upperRows`      |
 | `GRID_major` (`'C'`/`'R'`) | rank order in the process grid                    | `GridOrder`               |
 | `CSTAB_get_optdim`         | padded leading dimension (avoids cache thrashing) | `CachePadding::leadingDimension` |
 | `eigen_sx`                 | the solver (driver of the stages)                 | `PentaSolver::solve`      |
@@ -662,7 +695,57 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
   - Measured on Kon's Linux workstation in the reference configuration:
     port and reference equally fast; section 6, "Baseline of the port".
 
-**Phase 2: scaling** (warm-up; one step)
+**Phase 2: scaling** (warm-up)
+
+- 2.1 *(done, waiting for review)* The scaling in C++: `Scaling`
+  (`src/Scaling.hpp`, `src/Scaling.cpp`) replaces `eigen_scaling` and the
+  unscaling of the eigenvalues at the end of `eigen_sx`; `solve()` calls
+  it, and `FortranStages::scaling` (with its Fortran wrapper) is gone. Same
+  algorithm, constants, OpenMP structure and MPI reduction as the
+  reference: max |a_ij| over the upper triangle (global row <= global
+  column), a NaN / infinity check, then the upper triangle times
+  rmin / max or rmax / max if max |a_ij| lies outside [rmin, rmax]. A
+  NaN or infinity now fails inside `Scaling` (message "Scaling: the matrix
+  contains NaN or infinite elements").
+
+  Tests (`test_scaling`, 1, 2, 4 processes): magnitudes 0, 1, 1e-150,
+  1e-300, 1e100, 1e200, 1e300 times the test matrix, n = 1 .. 257, both
+  grid orders: factor and scaled matrix bit for bit those of the
+  reference's `eigen_scaling` (new test-shim wrapper
+  `eigenexa_reference_scaling`); upper triangle scaled, lower triangle and
+  padding untouched; max |a_ij| afterwards in the safe range; a NaN in the
+  lower triangle ignored (as the reference); unscaling; an infinity fails
+  (`scaling_inf`). `test_penta_solver` also solves matrices that get
+  scaled (magnitudes 1e-150 and 1e100) and stays bit for bit equal to
+  `eigen_sx`. For 1e-150 the result of both is NaN (D15), so only the
+  equality is checked there. `benchmark_solver` got `--magnitude`.
+
+  Performance: the scaling takes about 0.1 % of the solve (0.029 s of
+  42 s at n = 10000); to be confirmed on Kon's workstation in interleaved
+  runs.
+- 2.2 *(done, waiting for review)* Bounds the solver can handle, exact
+  power-of-two factors (D15). `Scaling::scaleMatrix` returns the exponent
+  k of the factor 2^k (0: not scaled) and scales with `std::ldexp` (a
+  multiplication by 2^k would not do for a subnormal max |a_ij|, where k >
+  1023); `unscaleEigenvalues(k, ...)` multiplies by 2^-k. Lower bound
+  2^-200, upper bound the reference's rmax.
+
+  Tests: `test_scaling` now checks the exponent against an independent
+  computation for magnitudes 0, 4e-320 (subnormal) .. 1e300 and for
+  matrices whose largest element is exactly 2^-200 (not scaled) or just
+  below (scaled); upper triangle exactly times 2^k, max |a_ij| afterwards
+  in [1, 2); matrices inside the bounds still bit for bit as the
+  reference's `eigen_scaling`. `test_penta_solver`: magnitudes 1e-50 and
+  1e70 (inside the bounds) bit for bit as `eigen_sx`; 1e-70, 1e-150 and
+  1e100 (scaled by the port) checked for residual and orthogonality, now
+  also for 1e-150, where the reference returns NaN.
+
+  Accuracy of the port across magnitudes: section 6, "Tiny matrices break
+  the reference".
+
+  Phase 2 is complete once the interleaved benchmark on Kon's workstation
+  confirms the timing (scaling about 0.03 s at n = 10000, as the
+  reference).
 
 **Phase 3: back-transformation** (`trbakwy4*`; roughly 3-5 steps)
 
@@ -777,6 +860,39 @@ production inside a dedicated communicator.
   Harmless: the call has nothing to do, LAPACK only prints the message and
   returns, and the results are correct. The tests include n = 2, so the
   message appears in their output.
+
+### Tiny matrices break the reference (found in step 2.1)
+
+`benchmark_solver --impl reference --check --magnitude M` (test matrix times
+M), p = 2, Claude's sandbox:
+
+| M (max \|a_ij\| ~ M) | n = 50                | n = 200               |
+|------------------------|-----------------------|-----------------------|
+| 1e-60 .. 1e-76         | residual ~2e-15       | residual ~2e-15       |
+| 1e-77                  | residual 1.7e-15      | **NaN**               |
+| 1e-78 .. 1e-300        | **NaN**               | **NaN**               |
+| 1e60 .. 1e76           | residual ~2e-15       | residual ~2e-15       |
+| 1e77 .. 1e300 (scaled down) | -                | residual ~3e-14       |
+
+The failure sets in at about s^(1/4) ~ 1.2e-77 (s = 2^-1022), the
+mirror image of the upper bound s^(-1/4) ~ 8.2e76 that the reference does
+use. Matrices with max |a_ij| below rmin ~ 1.5e-146 are scaled *up to*
+rmin, still in the failing range. Fix: D15 (step 2.2).
+
+The port after step 2.2, same runs (`--impl penta`): residual 1.6e-15 ..
+2.2e-15 and orthogonality about 2e-16 for every M from 1e-300 to 1e300,
+n = 50 and 200 (M = 1e-60, 1e-76, 1e-78, 1e-100, 1e-150, 1e-300, 1e76,
+1e77, 1e100, 1e300). Only a subnormal matrix (M = 4e-320, elements with
+a few significant bits) gives residual 4e-4 .. 9e-4: its eigenvalues are
+subnormal too and cannot be represented to more than a few bits; the
+eigenvectors stay orthogonal (2e-16).
+
+A related oddity in the reference's C++ part: the Fortran interfaces of
+`eigen_loop_start_C`, `eigen_loop_end_C`, `eigen_translate_l2g_C`, ...
+(`eigen_libs0.F`) declare `integer(c_int)` arguments and results, while
+the C++ definitions (`eigen/eigen_libs0_C.cpp`) take and return `int64_t`.
+That works on x86-64 only because 32-bit register writes clear the upper
+half; it is undefined behaviour. The port does not use these functions.
 
 ### Linux workstation (Kon): the performance target
 

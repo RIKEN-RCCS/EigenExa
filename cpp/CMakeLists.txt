@@ -121,6 +121,7 @@ add_library(EigenExaPenta
     src/MPI.cpp
     src/PentaSolver.cpp
     src/ProcessGrid.cpp
+    src/Scaling.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
 

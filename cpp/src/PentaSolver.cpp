@@ -8,6 +8,7 @@
 #include "EigenExa/Log.hpp"
 #include "MPI.hpp"
 #include "ProcessGrid.hpp"
+#include "Scaling.hpp"
 
 #if EIGENEXA_HAVE_FORTRAN_STAGES
 #include "FortranStages.hpp"
@@ -15,7 +16,6 @@
 
 #include <omp.h>
 
-#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -63,10 +63,12 @@ LocalLayout PentaSolver::layout(Index n) const
 void PentaSolver::checkThreads() const
 {
     // As the reference (eigen_init_omp_setup): the size of a parallel team.
+    // `single` rather than the reference's `master` (deprecated since
+    // OpenMP 5.1; its replacement `masked` needs 5.1 compilers).
     int threads = 1;
 #pragma omp parallel
     {
-#pragma omp master
+#pragma omp single
         threads = omp_get_num_threads();
     }
     int extremes[2] = {threads, -threads};  // max of both: max and -min
@@ -115,15 +117,11 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
 #if EIGENEXA_HAVE_FORTRAN_STAGES
     // The former body of eigen_sx (src/eigen_sx.F), mode 'A'.
 
-    // Scaling: A := scale A.
+    // Scaling into a safe range: A := 2^scaleExponent A (upper triangle).
+    // Fails on NaN or infinite elements (the reference returned NaN
+    // eigenvalues; Kon, step 1.5 review).
     double t0 = MPI_Wtime();
-    const double scale = FortranStages::scaling(n, a, lda);
-    if (std::isnan(scale))
-    {
-        // The reference returned NaN eigenvalues; a NaN in the input means an
-        // error before the solver, so fail early instead (Kon, step 1.5 review).
-        Log::fail("PentaSolver::solve: the matrix contains NaN or infinite elements", comm, 3);
-    }
+    const int scaleExponent = Scaling::scaleMatrix(*m_grid, n, a, lda);
 
     // Reduction to pentadiagonal form: diagonal d, subdiagonals in e (two
     // parts of length lde, a multiple of 4 as in the reference: nme).
@@ -173,16 +171,8 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     t0 = MPI_Wtime();
     m_timings.backTransformation = t0 - t1;
 
-    // Undo the scaling of the eigenvalues (as DSCAL in the reference: one
-    // multiplication by the reciprocal).
-    if (scale != 1.0 && scale != 0.0)
-    {
-        const double inverse = 1.0 / scale;
-        for (Index i = 0; i < n; ++i)
-        {
-            w[i] = inverse * w[i];
-        }
-    }
+    // Eigenvalues of A from those of the scaled matrix.
+    Scaling::unscaleEigenvalues(scaleExponent, n, w);
     m_timings.scaling += MPI_Wtime() - t0;
     m_timings.total = MPI_Wtime() - start;
     if (m_options.logTimings)
