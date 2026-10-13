@@ -930,7 +930,7 @@ solve as fast as the reference; section 6, "After phase 2")*
   reference's `master`, deprecated since OpenMP 5.1 (GCC 16 warns); its
   replacement `masked` would need OpenMP 5.1 compilers.
 
-**Phase 3: back-transformation** *(in progress: steps 3.0-3.3 done, 3.4 implemented and waiting for the benchmark)*
+**Phase 3: back-transformation** *(complete: the back-transformation is C++, bit for bit equal to the reference for block sizes divisible by 16, 4 % faster; section 6, "After phase 3")*
 
 Z := Q Z, where Q is the product of the Householder reflectors that the
 reduction left in A. About 16 % of the solve (6.7 s of 42 s at
@@ -1089,19 +1089,17 @@ simplification there is a separate, measured step (3.5).
 - 3.4 Integration: `PentaSolver` calls `BackTransformation`;
   `FortranStages::backTransformation` goes (`test_back_transformation`
   calls the reference's `eigen_common_trbakwy_dbl` directly, declared in
-  `tests/reference/Reference.hpp`). *(Implemented; benchmark pending.)*
-  `test_penta_solver` stays bit for bit equal to `eigen_sx` (66 solves,
-  back-transformation block sizes 128 and 64, also with 2 threads on 1, 2
-  and 4 processes in the sandbox). Benchmark on Kon's workstation,
-  interleaved: back-transformation within the noise of 6.67 s (or
-  faster: the reference's C++ runs at `-O0`, D18), total within the noise
-  of the reference.
-- 3.5 (optional, measured) Simplifications that change the arithmetic or
-  the messages: reduce only the m x m triangle of S instead of nsm x nsm,
-  a dedicated communication thread for real overlap. Each only with a
-  measured benefit and Kon's agreement. (Fewer buffers: done in 3.3, since
-  the reference's did not overlap; S tiles without the reference's
-  off-by-one: done in 3.3, since it reads beyond V.)
+  `tests/reference/Reference.hpp`). *(done)* `test_penta_solver` stays
+  bit for bit equal to `eigen_sx` (66 solves, back-transformation block
+  sizes 128 and 64, also with 2 threads on 1, 2 and 4 processes in the
+  sandbox). Benchmark on Kon's workstation, interleaved (section 6, "After
+  phase 3"): back-transformation 6.35 s against 6.67 s, total 1 % faster
+  than the reference, peak memory 40 MiB less per process.
+- 3.5 Optimisations: moved to phase 8 (Kon: the basics first, then the
+  optimisations, together). (Done in 3.3 because they were not
+  optimisations: one buffer instead of three, since the reference's did not
+  overlap; S tiles without the reference's off-by-one, since it reads
+  beyond V.)
 
 **Phase 4: pentadiagonal reduction** (`eigen_prd*`, the most intricate part;
 roughly 6-10 steps)
@@ -1115,7 +1113,27 @@ the huge-`lda` test, then a real run beyond the `int32` limit.
 **Phase 7: cleanup**: remove the Fortran from the library build (it stays as
 the test reference), port the benchmark, user documentation.
 
-Phases 3-5 are split into concrete steps when each phase starts, after
+**Phase 8: optimisation**: changes that only make the port faster (or
+leaner), each measured and agreed with Kon, once the whole solver is C++
+and its bit-for-bit equality with the reference is established. They may
+change the arithmetic at rounding level, so the comparison with the
+reference moves to tolerances where they do. Candidates, collected as
+they are found:
+- back-transformation (from 3.5): reduce only the m x m triangle of S
+  instead of the padded nsm x nsm (65542 values per block, about a tenth
+  of the message for n = 10000 on 2 x 2, where W has 640000) and drop the
+  6 timing slots; overlap the
+  gather of the next block and the reduction with computation (a
+  dedicated communication thread), which the reference only pretended to
+  do;
+- `CachePadding`: its cache parameters look tuned for Fujitsu processors
+  (doc of `CachePadding.hpp`); measure on x86;
+- release builds: architecture flags (`-march=native`, `-xHost`), which
+  bring FMA and wider vectors (D18, point 3);
+- MPI: Intel MPI's `MPI_Allreduce` for vectors above about 1M doubles on
+  the workstation (D16; `I_MPI_ADJUST_ALLREDUCE`).
+
+Phases 4, 5 and 8 are split into concrete steps when each phase starts, after
 reading the Fortran in detail.
 
 ---
@@ -1249,6 +1267,30 @@ workstation, n = 10000, `--repeat 2`, interleaved:
   is compared.
 - The other stages are unchanged (still Fortran) and take the same time
   as in the baseline.
+
+### After phase 3 (C++ back-transformation)
+
+Same configuration and procedure, Kon's workstation, n = 10000,
+`--repeat 2`, interleaved:
+
+| run | impl      | time [s] (best of 2) | reduction [s] | D&C [s] | back-transf. [s] | peak RSS / process |
+|-----|-----------|----------------------|---------------|---------|------------------|--------------------|
+| 1   | penta     | 41.664               | 20.70         | 14.60   | 6.35             | 957 MiB            |
+| 2   | reference | 42.155               | -             | -       | -                | 1006 MiB           |
+| 3   | penta     | 41.861               | 20.74         | 14.67   | 6.43             | 966 MiB            |
+| 4   | reference | 42.312               | -             | -       | -                | 992 MiB            |
+
+- The C++ back-transformation takes 6.35-6.43 s instead of 6.67-6.73 s
+  (Fortran stage, "After phase 2"), about 4 % less. Likely the
+  reference's C++ being built at `-O0` (D18): its own loops (copies,
+  normalisation) are unoptimised, the BLAS calls are the same.
+- Totals: the port is 0.45-0.49 s (1.1 %) faster than the reference in
+  both pairs, including the pair where it runs first (the drift during a
+  session makes later runs slower, "Baseline of the port"). The other
+  stages are unchanged (reduction 20.70 s, D&C 14.60-14.67 s).
+- Peak memory about 40 MiB less per process: one buffer for V and one for
+  S / W instead of three each (3.3), and no work array for the
+  reductions (D16).
 
 ### Tiny matrices break the reference (found in step 2.1)
 
