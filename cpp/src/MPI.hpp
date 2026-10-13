@@ -42,17 +42,10 @@
 namespace EigenExa
 {
 
-namespace Testing
-{
-class MPIAccess;  // Test access to the chunk limit (defined in tests/test_mpi_wrappers.cpp).
-}
-
 /// MPI with 64-bit element counts (stateless: static members only).
 class MPI
 {
-private:
-    friend class Testing::MPIAccess;
-
+protected:
     /// Type-erased implementations of the templates below (MPI.cpp).
     class Typeless;
 
@@ -94,7 +87,7 @@ private:
      * @brief Sets the chunk limit and whether large-count functions may be
      *        used, so that tests can exercise all three paths with small
      *        messages. resetLimits() restores the defaults. For tests only
-     *        (through Testing::MPIAccess).
+     *        (tests/test_mpi_wrappers.cpp derives from MPI).
      */
     static void setLimits(Index chunkLimit, bool useLargeCount);
 

@@ -4,6 +4,8 @@
  */
 #include "CachePadding.hpp"
 
+#include "Math.hpp"
+
 #include <cstdlib>
 
 namespace EigenExa
@@ -38,7 +40,7 @@ Index CachePadding::leadingDimension(Index minimumSize, Index unroll, Index wind
     while (true)
     {
         // Round up to an odd multiple of the L1 line.
-        ld = (ld - 1) / kL1Line + 1;
+        ld = Math::ceilDiv(ld, kL1Line);
         ld = (ld / 2) * 2 + 1;
         ld *= kL1Line;
 

@@ -66,6 +66,11 @@
  * Exits with 1 if an error exceeds p (a wrong result) or if an algorithm
  * that broadcasts its result does not give identical results.
  */
+#include "CommandLine.hpp"
+#include "EigenExa/Log.hpp"
+#include "ProcessGrid.hpp"
+#include "TestMatrix.hpp"
+
 #include <mpi.h>
 #include <omp.h>
 
@@ -76,12 +81,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <sstream>
 #include <string>
 #include <vector>
 
-namespace
+namespace EigenExa::Benchmarks
 {
+
+using Testing::CommandLine;
+using Testing::TestMatrix;
 
 /**
  * Ports of the reference's hand-written sum reductions (src/comm/comm.hpp;
@@ -316,515 +323,508 @@ public:
     }
 };
 
-/// The algorithms compared; each leaves the sum in buf and wrk.
-enum class Algorithm
+/// The reduction benchmark (static members only).
+class ReductionBenchmark
 {
-    Allreduce,
-    InPlace,
-    ReduceBcast,
-    Gather,
-    GatherKahan,
-    Tree,
-    TreeKahan
-};
+private:
+    /// Name in the messages about the command line.
+    static inline const std::string kProgram = "benchmark_reduction";
 
-const char* nameOf(Algorithm a)
-{
-    switch (a)
+    /// The algorithms compared; each leaves the sum in buf and wrk.
+    enum class Algorithm
     {
-    case Algorithm::Allreduce: return "allreduce";
-    case Algorithm::InPlace: return "inplace";
-    case Algorithm::ReduceBcast: return "reduce_bcast";
-    case Algorithm::Gather: return "gather";
-    case Algorithm::GatherKahan: return "gather_kahan";
-    case Algorithm::Tree: return "tree";
-    case Algorithm::TreeKahan: return "tree_kahan";
-    }
-    return "?";
-}
+        Allreduce,
+        InPlace,
+        ReduceBcast,
+        Gather,
+        GatherKahan,
+        Tree,
+        TreeKahan
+    };
 
-const std::vector<Algorithm> kAllAlgorithms = {Algorithm::Allreduce, Algorithm::InPlace,     Algorithm::ReduceBcast,
-                                               Algorithm::Gather,    Algorithm::GatherKahan, Algorithm::Tree,
-                                               Algorithm::TreeKahan};
-
-/// Whether every process is guaranteed the same bits (the result is broadcast from rank 0).
-bool broadcastsResult(Algorithm a)
-{
-    return a != Algorithm::Allreduce && a != Algorithm::InPlace;
-}
-
-void run(Algorithm a, MPI_Comm comm, std::int64_t n, double* buf, double* wrk)
-{
-    const int count = static_cast<int>(n);
-    switch (a)
+    /// Name of an algorithm on the command line and in the output.
+    static const char* nameOf(Algorithm a)
     {
-    case Algorithm::Allreduce:
-        MPI_Allreduce(buf, wrk, count, MPI_DOUBLE, MPI_SUM, comm);
-        std::copy(wrk, wrk + n, buf);
-        break;
-    case Algorithm::InPlace:
-        MPI_Allreduce(MPI_IN_PLACE, buf, count, MPI_DOUBLE, MPI_SUM, comm);
-        break;
-    case Algorithm::ReduceBcast:
-    {
-        int rank = 0;
-        MPI_Comm_rank(comm, &rank);
-        MPI_Reduce(rank == 0 ? MPI_IN_PLACE : buf, buf, count, MPI_DOUBLE, MPI_SUM, 0, comm);
-        MPI_Bcast(buf, count, MPI_DOUBLE, 0, comm);
-        std::copy(buf, buf + n, wrk);
-        break;
-    }
-    case Algorithm::Gather:
-    case Algorithm::GatherKahan:
-        ReferenceReductions::gatherSum(comm, n, buf, wrk, a == Algorithm::GatherKahan);
-        break;
-    case Algorithm::Tree:
-    case Algorithm::TreeKahan:
-        ReferenceReductions::binaryTreeSum(comm, n, buf, wrk, a == Algorithm::TreeKahan);
-        break;
-    }
-}
-
-/**
- * Input element i of the process with rank r in its communicator: a
- * deterministic mix of signs and magnitudes 2^-20 .. 2^20, so that the
- * summation order matters.
- */
-double inputValue(int r, std::int64_t i)
-{
-    std::uint64_t z = (static_cast<std::uint64_t>(r) << 40) ^ static_cast<std::uint64_t>(i);
-    z += 0x9e3779b97f4a7c15ULL;
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-    z ^= z >> 31;
-    const double unit = static_cast<double>(z >> 11) * 0x1p-53 * 2.0 - 1.0;  // [-1, 1)
-    const int exponent = static_cast<int>((z & 0x3f) % 41) - 20;
-    return std::ldexp(unit, exponent);
-}
-
-/// Sum of the inputs of all @p p processes for element i, correctly rounded (double-double accumulation).
-double exactSum(int p, std::int64_t i, double& absSum)
-{
-    double hi = 0.0, lo = 0.0;
-    absSum = 0.0;
-    for (int r = 0; r < p; ++r)
-    {
-        const double x = inputValue(r, i);
-        absSum += std::abs(x);
-        const double s = hi + x;  // TwoSum
-        const double bb = s - hi;
-        const double err = (hi - (s - bb)) + (x - bb);
-        hi = s;
-        lo += err;
-    }
-    return hi + lo;
-}
-
-struct Options
-{
-    std::string comm = "all";
-    char order = 'C';
-    std::vector<std::int64_t> sizes;
-    int repeat = 0;  // 0: automatic
-    std::vector<Algorithm> algorithms = kAllAlgorithms;
-    bool ompRegion = false;
-    bool cbwr = false;
-    bool allocate = false;
-};
-
-[[noreturn]] void usageError(const std::string& message, int rank)
-{
-    if (rank == 0)
-    {
-        std::fprintf(stderr, "benchmark_reduction: %s\n", message.c_str());
-    }
-    MPI_Abort(MPI_COMM_WORLD, 2);
-    std::exit(2);
-}
-
-std::vector<std::string> splitList(const std::string& text)
-{
-    std::vector<std::string> items;
-    std::stringstream stream(text);
-    std::string item;
-    while (std::getline(stream, item, ','))
-    {
-        if (!item.empty())
+        switch (a)
         {
-            items.push_back(item);
+        case Algorithm::Allreduce:
+            return "allreduce";
+        case Algorithm::InPlace:
+            return "inplace";
+        case Algorithm::ReduceBcast:
+            return "reduce_bcast";
+        case Algorithm::Gather:
+            return "gather";
+        case Algorithm::GatherKahan:
+            return "gather_kahan";
+        case Algorithm::Tree:
+            return "tree";
+        case Algorithm::TreeKahan:
+            return "tree_kahan";
+        }
+        return "?";
+    }
+
+    static inline const std::vector<Algorithm> kAllAlgorithms = {
+        Algorithm::Allreduce,   Algorithm::InPlace, Algorithm::ReduceBcast, Algorithm::Gather,
+        Algorithm::GatherKahan, Algorithm::Tree,    Algorithm::TreeKahan};
+
+    /// Whether every process is guaranteed the same bits (the result is broadcast from rank 0).
+    static bool broadcastsResult(Algorithm a) { return a != Algorithm::Allreduce && a != Algorithm::InPlace; }
+
+    /// One reduction of @p n doubles over @p comm with algorithm @p a: buf and wrk both get the sum.
+    static void reduce(Algorithm a, MPI_Comm comm, std::int64_t n, double* buf, double* wrk)
+    {
+        const int count = static_cast<int>(n);
+        switch (a)
+        {
+        case Algorithm::Allreduce:
+            MPI_Allreduce(buf, wrk, count, MPI_DOUBLE, MPI_SUM, comm);
+            std::copy(wrk, wrk + n, buf);
+            break;
+        case Algorithm::InPlace:
+            MPI_Allreduce(MPI_IN_PLACE, buf, count, MPI_DOUBLE, MPI_SUM, comm);
+            break;
+        case Algorithm::ReduceBcast:
+        {
+            int rank = 0;
+            MPI_Comm_rank(comm, &rank);
+            MPI_Reduce(rank == 0 ? MPI_IN_PLACE : buf, buf, count, MPI_DOUBLE, MPI_SUM, 0, comm);
+            MPI_Bcast(buf, count, MPI_DOUBLE, 0, comm);
+            std::copy(buf, buf + n, wrk);
+            break;
+        }
+        case Algorithm::Gather:
+        case Algorithm::GatherKahan:
+            ReferenceReductions::gatherSum(comm, n, buf, wrk, a == Algorithm::GatherKahan);
+            break;
+        case Algorithm::Tree:
+        case Algorithm::TreeKahan:
+            ReferenceReductions::binaryTreeSum(comm, n, buf, wrk, a == Algorithm::TreeKahan);
+            break;
         }
     }
-    return items;
-}
 
-std::vector<std::int64_t> defaultSizes()
-{
-    // Short vectors (the reduction's 3, 5, ..., the gather path below 32),
-    // powers of two, and the back-transformation's block reductions
-    // ns0 + localColumns * m = 65542 + k * 128 (e.g. k = 1250 for n = 10000
-    // on 2 grid columns: 225542).
-    return {1,    2,    3,     5,     8,     16,     31,     32,     64,     128,    256,     512,     1024,
-            2048, 4096, 8192,  16384, 32768, 65542,  131072, 225542, 524288, 705542, 1048576, 2097152, 4194304};
-}
-
-Options parse(int argc, char** argv, int rank)
-{
-    Options o;
-    o.sizes = defaultSizes();
-    for (int i = 1; i < argc; ++i)
+    /**
+     * Input element i of the process with rank r in its communicator: a
+     * deterministic mix of signs and magnitudes 2^-20 .. 2^20, so that the
+     * summation order matters.
+     */
+    static double inputValue(int r, std::int64_t i)
     {
-        const std::string arg = argv[i];
-        const bool hasValue = i + 1 < argc;
-        if (arg == "--comm" && hasValue)
+        const std::uint64_t z =
+            TestMatrix::splitMix64((static_cast<std::uint64_t>(r) << 40) ^ static_cast<std::uint64_t>(i));
+        const double unit = static_cast<double>(z >> 11) * 0x1p-53 * 2.0 - 1.0;  // [-1, 1)
+        const int exponent = static_cast<int>((z & 0x3f) % 41) - 20;
+        return std::ldexp(unit, exponent);
+    }
+
+    /// Sum of the inputs of all @p p processes for element i, correctly rounded (double-double accumulation).
+    static double exactSum(int p, std::int64_t i, double& absSum)
+    {
+        double hi = 0.0, lo = 0.0;
+        absSum = 0.0;
+        for (int r = 0; r < p; ++r)
         {
-            o.comm = argv[++i];
-            if (o.comm != "all" && o.comm != "col" && o.comm != "row")
-            {
-                usageError("--comm must be all, col or row", rank);
-            }
+            const double x = inputValue(r, i);
+            absSum += std::abs(x);
+            const double s = hi + x;  // TwoSum
+            const double bb = s - hi;
+            const double err = (hi - (s - bb)) + (x - bb);
+            hi = s;
+            lo += err;
         }
-        else if (arg == "--order" && hasValue)
+        return hi + lo;
+    }
+
+    /// The command-line options (see the file comment).
+    struct Options
+    {
+        std::string comm = "all";
+        char order = 'C';
+        std::vector<std::int64_t> sizes;
+        int repeat = 0;  // 0: automatic
+        std::vector<Algorithm> algorithms = kAllAlgorithms;
+        bool ompRegion = false;
+        bool cbwr = false;
+        bool allocate = false;
+    };
+
+    /// The default vector lengths.
+    static std::vector<std::int64_t> defaultSizes()
+    {
+        // Short vectors (the reduction's 3, 5, ..., the gather path below 32),
+        // powers of two, and the back-transformation's block reductions
+        // ns0 + localColumns * m = 65542 + k * 128 (e.g. k = 1250 for n = 10000
+        // on 2 grid columns: 225542).
+        return {1,    2,    3,    5,     8,     16,    31,     32,     64,     128,    256,     512,     1024,
+                2048, 4096, 8192, 16384, 32768, 65542, 131072, 225542, 524288, 705542, 1048576, 2097152, 4194304};
+    }
+
+    /// The options from the command line; ends the job (Log::fail, error code 2) on a wrong one.
+    static Options parse(int argc, char** argv)
+    {
+        Options o;
+        o.sizes = defaultSizes();
+        for (int i = 1; i < argc; ++i)
         {
-            o.order = argv[++i][0];
-            if (o.order != 'C' && o.order != 'R')
+            const std::string arg = argv[i];
+            const bool hasValue = i + 1 < argc;
+            if (arg == "--comm" && hasValue)
             {
-                usageError("--order must be C or R", rank);
-            }
-        }
-        else if (arg == "--sizes" && hasValue)
-        {
-            o.sizes.clear();
-            for (const std::string& item : splitList(argv[++i]))
-            {
-                const long long n = std::strtoll(item.c_str(), nullptr, 10);
-                if (n < 1 || n > std::numeric_limits<int>::max())
+                o.comm = argv[++i];
+                if (o.comm != "all" && o.comm != "col" && o.comm != "row")
                 {
-                    usageError("sizes must be in [1, 2^31)", rank);
+                    Log::fail(kProgram + ": --comm must be all, col or row", MPI_COMM_WORLD, 2);
                 }
-                o.sizes.push_back(n);
             }
-        }
-        else if (arg == "--repeat" && hasValue)
-        {
-            o.repeat = std::max(1, std::atoi(argv[++i]));
-        }
-        else if (arg == "--algorithms" && hasValue)
-        {
-            o.algorithms.clear();
-            for (const std::string& item : splitList(argv[++i]))
+            else if (arg == "--order" && hasValue)
             {
-                const auto found = std::find_if(kAllAlgorithms.begin(), kAllAlgorithms.end(),
-                                                [&](Algorithm a) { return item == nameOf(a); });
-                if (found == kAllAlgorithms.end())
+                o.order = argv[++i][0];
+                if (o.order != 'C' && o.order != 'R')
                 {
-                    usageError("unknown algorithm " + item, rank);
+                    Log::fail(kProgram + ": --order must be C or R", MPI_COMM_WORLD, 2);
                 }
-                o.algorithms.push_back(*found);
+            }
+            else if (arg == "--sizes" && hasValue)
+            {
+                o.sizes.clear();
+                for (const std::string& item : CommandLine::splitList(argv[++i]))
+                {
+                    const long long n = std::strtoll(item.c_str(), nullptr, 10);
+                    if (n < 1 || n > std::numeric_limits<int>::max())
+                    {
+                        Log::fail(kProgram + ": sizes must be in [1, 2^31)", MPI_COMM_WORLD, 2);
+                    }
+                    o.sizes.push_back(n);
+                }
+            }
+            else if (arg == "--repeat" && hasValue)
+            {
+                o.repeat = std::max(1, std::atoi(argv[++i]));
+            }
+            else if (arg == "--algorithms" && hasValue)
+            {
+                o.algorithms.clear();
+                for (const std::string& item : CommandLine::splitList(argv[++i]))
+                {
+                    const auto found = std::find_if(kAllAlgorithms.begin(), kAllAlgorithms.end(),
+                                                    [&](Algorithm a) { return item == nameOf(a); });
+                    if (found == kAllAlgorithms.end())
+                    {
+                        Log::fail(kProgram + ": unknown algorithm " + item, MPI_COMM_WORLD, 2);
+                    }
+                    o.algorithms.push_back(*found);
+                }
+            }
+            else if (arg == "--omp-region")
+            {
+                o.ompRegion = true;
+            }
+            else if (arg == "--cbwr")
+            {
+                o.cbwr = true;
+            }
+            else if (arg == "--allocate")
+            {
+                o.allocate = true;
+            }
+            else
+            {
+                Log::fail(kProgram + ": unknown or incomplete option: " + arg, MPI_COMM_WORLD, 2);
             }
         }
-        else if (arg == "--omp-region")
+        if (o.sizes.empty() || o.algorithms.empty())
         {
-            o.ompRegion = true;
+            Log::fail(kProgram + ": no sizes or no algorithms", MPI_COMM_WORLD, 2);
         }
-        else if (arg == "--cbwr")
+        return o;
+    }
+
+    /**
+     * The communicator to reduce over (a new one; the caller frees it) and the
+     * number of such communicators. The grid is the solver's (ProcessGrid); the
+     * communicators are split from MPI_COMM_WORLD here, so that --cbwr alone
+     * decides about I_MPI_CBWR.
+     */
+    static MPI_Comm makeCommunicator(const Options& o, int& groups)
+    {
+        const ProcessGrid grid(MPI_COMM_WORLD, ProcessGrid::orderFromLetter(o.order));
+        MPI_Comm comm = MPI_COMM_NULL;
+        if (o.comm == "col")
         {
-            o.cbwr = true;
+            MPI_Comm_split(MPI_COMM_WORLD, grid.myCol(), grid.myRow(), &comm);
+            groups = grid.cols();
         }
-        else if (arg == "--allocate")
+        else if (o.comm == "row")
         {
-            o.allocate = true;
+            MPI_Comm_split(MPI_COMM_WORLD, grid.myRow(), grid.myCol(), &comm);
+            groups = grid.rows();
         }
         else
         {
-            usageError("unknown or incomplete option: " + arg, rank);
+            MPI_Comm_dup(MPI_COMM_WORLD, &comm);
+            groups = 1;
         }
-    }
-    if (o.sizes.empty() || o.algorithms.empty())
-    {
-        usageError("no sizes or no algorithms", rank);
-    }
-    return o;
-}
-
-/// The communicator to reduce over (a new one; the caller frees it) and the number of such communicators.
-MPI_Comm makeCommunicator(const Options& o, int& groups)
-{
-    int p = 0, rank = 0;
-    MPI_Comm_size(MPI_COMM_WORLD, &p);
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-    int rows = 1;
-    for (int d = 1; d * d <= p; ++d)
-    {
-        if (p % d == 0)
+        if (o.cbwr)
         {
-            rows = d;
+            MPI_Info info;
+            MPI_Info_create(&info);
+            MPI_Info_set(info, "I_MPI_CBWR", "2");
+            MPI_Comm_set_info(comm, info);
+            MPI_Info_free(&info);
         }
+        return comm;
     }
-    const int cols = p / rows;
-    const int myRow = o.order == 'R' ? rank / cols : rank % rows;
-    const int myCol = o.order == 'R' ? rank % cols : rank / rows;
 
-    MPI_Comm comm = MPI_COMM_NULL;
-    if (o.comm == "col")
+    /// Median of @p values.
+    static double median(std::vector<double> values)
     {
-        MPI_Comm_split(MPI_COMM_WORLD, myCol, myRow, &comm);
-        groups = cols;
+        std::sort(values.begin(), values.end());
+        const std::size_t m = values.size() / 2;
+        return values.size() % 2 == 1 ? values[m] : 0.5 * (values[m - 1] + values[m]);
     }
-    else if (o.comm == "row")
-    {
-        MPI_Comm_split(MPI_COMM_WORLD, myRow, myCol, &comm);
-        groups = rows;
-    }
-    else
-    {
-        MPI_Comm_dup(MPI_COMM_WORLD, &comm);
-        groups = 1;
-    }
-    if (o.cbwr)
-    {
-        MPI_Info info;
-        MPI_Info_create(&info);
-        MPI_Info_set(info, "I_MPI_CBWR", "2");
-        MPI_Comm_set_info(comm, info);
-        MPI_Info_free(&info);
-    }
-    return comm;
-}
 
-double median(std::vector<double> values)
-{
-    std::sort(values.begin(), values.end());
-    const std::size_t m = values.size() / 2;
-    return values.size() % 2 == 1 ? values[m] : 0.5 * (values[m - 1] + values[m]);
-}
-
-struct Measurement
-{
-    double medianUs = 0.0;
-    double minUs = 0.0;
-    double error = 0.0;    // in eps * sum |x|
-    double rounded = 0.0;  // fraction of elements equal to the correctly rounded sum
-    bool identical = true;
-};
-
-/**
- * Error (in eps * sum |x|) of @p result, the fraction of its elements that
- * are correctly rounded, and whether it has the same bits on all processes
- * of @p comm.
- */
-void checkResult(MPI_Comm comm, std::int64_t n, const double* result, Measurement& m)
-{
-    int p = 0;
-    MPI_Comm_size(comm, &p);
-    double error = 0.0;
-    double rounded = 0.0;
-    for (std::int64_t i = 0; i < n; ++i)
+    /// Result of one algorithm for one size.
+    struct Measurement
     {
-        double absSum = 0.0;
-        const double exact = exactSum(p, i, absSum);
-        rounded += result[i] == exact ? 1.0 : 0.0;
-        if (absSum > 0.0)
+        double medianUs = 0.0;
+        double minUs = 0.0;
+        double error = 0.0;    // in eps * sum |x|
+        double rounded = 0.0;  // fraction of elements equal to the correctly rounded sum
+        bool identical = true;
+    };
+
+    /**
+     * Error (in eps * sum |x|) of @p result, the fraction of its elements that
+     * are correctly rounded, and whether it has the same bits on all processes
+     * of @p comm.
+     */
+    static void checkResult(MPI_Comm comm, std::int64_t n, const double* result, Measurement& m)
+    {
+        int p = 0;
+        MPI_Comm_size(comm, &p);
+        double error = 0.0;
+        double rounded = 0.0;
+        for (std::int64_t i = 0; i < n; ++i)
         {
-            error = std::max(error, std::abs(result[i] - exact) / (absSum * std::numeric_limits<double>::epsilon()));
-        }
-    }
-    std::vector<double> root(result, result + n);
-    MPI_Bcast(root.data(), static_cast<int>(n), MPI_DOUBLE, 0, comm);
-    int differs = std::memcmp(root.data(), result, static_cast<std::size_t>(n) * sizeof(double)) != 0;
-    MPI_Allreduce(MPI_IN_PLACE, &differs, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-    MPI_Allreduce(MPI_IN_PLACE, &error, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    MPI_Allreduce(MPI_IN_PLACE, &rounded, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-    int worldSize = 0;
-    MPI_Comm_size(MPI_COMM_WORLD, &worldSize);
-    m.error = error;
-    m.rounded = rounded / (static_cast<double>(n) * worldSize);
-    m.identical = differs == 0;
-}
-
-/// One timed call: restore the input, barrier, reduce; returns the seconds this process spent.
-double timedCall(const Options& o, Algorithm a, MPI_Comm comm, std::int64_t n, const std::vector<double>& input,
-                 std::vector<double>& buf, std::vector<double>& wrk)
-{
-    std::copy(input.begin(), input.end(), buf.begin());
-    double seconds = 0.0;
-    if (o.ompRegion)
-    {
-#pragma omp parallel
-        {
-            // The main thread, as `omp master` (deprecated since OpenMP 5.1)
-            // or `omp masked` (5.1) would select it; `single` might pick
-            // another thread, and with MPI_THREAD_FUNNELED only the main
-            // thread may call MPI.
-            if (omp_get_thread_num() == 0)
+            double absSum = 0.0;
+            const double exact = exactSum(p, i, absSum);
+            rounded += result[i] == exact ? 1.0 : 0.0;
+            if (absSum > 0.0)
             {
-                MPI_Barrier(MPI_COMM_WORLD);
-                const double t0 = MPI_Wtime();
-                run(a, comm, n, buf.data(), wrk.data());
-                seconds = MPI_Wtime() - t0;
+                error =
+                    std::max(error, std::abs(result[i] - exact) / (absSum * std::numeric_limits<double>::epsilon()));
             }
+        }
+        std::vector<double> root(result, result + n);
+        MPI_Bcast(root.data(), static_cast<int>(n), MPI_DOUBLE, 0, comm);
+        int differs = std::memcmp(root.data(), result, static_cast<std::size_t>(n) * sizeof(double)) != 0;
+        MPI_Allreduce(MPI_IN_PLACE, &differs, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+        MPI_Allreduce(MPI_IN_PLACE, &error, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+        MPI_Allreduce(MPI_IN_PLACE, &rounded, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+        int worldSize = 0;
+        MPI_Comm_size(MPI_COMM_WORLD, &worldSize);
+        m.error = error;
+        m.rounded = rounded / (static_cast<double>(n) * worldSize);
+        m.identical = differs == 0;
+    }
+
+    /// One timed call: restore the input, barrier, reduce; returns the seconds this process spent.
+    static double timedCall(const Options& o, Algorithm a, MPI_Comm comm, std::int64_t n,
+                            const std::vector<double>& input, std::vector<double>& buf, std::vector<double>& wrk)
+    {
+        std::copy(input.begin(), input.end(), buf.begin());
+        double seconds = 0.0;
+        if (o.ompRegion)
+        {
+#pragma omp parallel
+            {
+                // The main thread, as `omp master` (deprecated since OpenMP 5.1)
+                // or `omp masked` (5.1) would select it; `single` might pick
+                // another thread, and with MPI_THREAD_FUNNELED only the main
+                // thread may call MPI.
+                if (omp_get_thread_num() == 0)
+                {
+                    MPI_Barrier(MPI_COMM_WORLD);
+                    const double t0 = MPI_Wtime();
+                    reduce(a, comm, n, buf.data(), wrk.data());
+                    seconds = MPI_Wtime() - t0;
+                }
 #pragma omp barrier
+            }
         }
-    }
-    else
-    {
-        MPI_Barrier(MPI_COMM_WORLD);
-        const double t0 = MPI_Wtime();
-        run(a, comm, n, buf.data(), wrk.data());
-        seconds = MPI_Wtime() - t0;
-    }
-    return seconds;
-}
-
-std::vector<Measurement> measure(const Options& o, MPI_Comm comm, std::int64_t n)
-{
-    int rankInComm = 0;
-    MPI_Comm_rank(comm, &rankInComm);
-    std::vector<double> input(static_cast<std::size_t>(n));
-    for (std::int64_t i = 0; i < n; ++i)
-    {
-        input[static_cast<std::size_t>(i)] = inputValue(rankInComm, i);
-    }
-    std::vector<double> buf(input.size()), wrk(input.size());
-
-    const std::size_t count = o.algorithms.size();
-    std::vector<Measurement> results(count);
-    // Warm-up and check: one untimed call per algorithm.
-    for (std::size_t k = 0; k < count; ++k)
-    {
-        timedCall(o, o.algorithms[k], comm, n, input, buf, wrk);
-        checkResult(comm, n, buf.data(), results[k]);
-        if (std::memcmp(buf.data(), wrk.data(), buf.size() * sizeof(double)) != 0)
+        else
         {
-            results[k].error = std::numeric_limits<double>::infinity();  // buf and wrk must both hold the sum
+            MPI_Barrier(MPI_COMM_WORLD);
+            const double t0 = MPI_Wtime();
+            reduce(a, comm, n, buf.data(), wrk.data());
+            seconds = MPI_Wtime() - t0;
         }
+        return seconds;
     }
 
-    const int repeat = o.repeat > 0 ? o.repeat : static_cast<int>(std::clamp<std::int64_t>(20000000 / n, 10, 500));
-    std::vector<double> seconds(count * static_cast<std::size_t>(repeat));
-    for (int r = 0; r < repeat; ++r)
+    /// Accuracy check and timed calls of all algorithms for vectors of @p n doubles.
+    static std::vector<Measurement> measure(const Options& o, MPI_Comm comm, std::int64_t n)
     {
-        for (std::size_t j = 0; j < count; ++j)
+        int rankInComm = 0;
+        MPI_Comm_rank(comm, &rankInComm);
+        std::vector<double> input(static_cast<std::size_t>(n));
+        for (std::int64_t i = 0; i < n; ++i)
         {
-            const std::size_t k = (j + static_cast<std::size_t>(r)) % count;  // rotating order
-            seconds[k * static_cast<std::size_t>(repeat) + static_cast<std::size_t>(r)] =
-                timedCall(o, o.algorithms[k], comm, n, input, buf, wrk);
+            input[static_cast<std::size_t>(i)] = inputValue(rankInComm, i);
         }
-    }
-    MPI_Allreduce(MPI_IN_PLACE, seconds.data(), static_cast<int>(seconds.size()), MPI_DOUBLE, MPI_MAX,
-                  MPI_COMM_WORLD);
-    for (std::size_t k = 0; k < count; ++k)
-    {
-        const std::vector<double> mine(seconds.begin() + static_cast<std::ptrdiff_t>(k * repeat),
-                                       seconds.begin() + static_cast<std::ptrdiff_t>((k + 1) * repeat));
-        results[k].medianUs = 1e6 * median(mine);
-        results[k].minUs = 1e6 * *std::min_element(mine.begin(), mine.end());
-    }
-    return results;
-}
+        std::vector<double> buf(input.size()), wrk(input.size());
 
-std::string mpiLibrary()
-{
-    char version[MPI_MAX_LIBRARY_VERSION_STRING] = {};
-    int length = 0;
-    MPI_Get_library_version(version, &length);
-    std::string text(version, static_cast<std::size_t>(length));
-    const std::size_t end = text.find_first_of("\n,");
-    return end == std::string::npos ? text : text.substr(0, end);
-}
-
-}  // namespace
-
-int main(int argc, char** argv)
-{
-    int provided = MPI_THREAD_SINGLE;
-    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
-    int worldSize = 0, rank = 0;
-    MPI_Comm_size(MPI_COMM_WORLD, &worldSize);
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-
-    const Options o = parse(argc, argv, rank);
-    ReferenceReductions::setAllocatePerCall(o.allocate);
-    int groups = 1;
-    MPI_Comm comm = makeCommunicator(o, groups);
-    int p = 0;
-    MPI_Comm_size(comm, &p);
-
-    if (rank == 0)
-    {
-        std::printf("# reduction benchmark: %d processes, comm=%s (%d communicator(s) of %d), order %c, "
-                    "%d thread(s), omp-region %s, cbwr %s, allocate %s\n",
-                    worldSize, o.comm.c_str(), groups, p, o.order, omp_get_max_threads(), o.ompRegion ? "yes" : "no",
-                    o.cbwr ? "yes" : "no", o.allocate ? "yes" : "no");
-        std::printf("# MPI: %s\n", mpiLibrary().c_str());
-        std::printf("# median time per call [us]\n%9s", "n");
-        for (const Algorithm a : o.algorithms)
+        const std::size_t count = o.algorithms.size();
+        std::vector<Measurement> results(count);
+        // Warm-up and check: one untimed call per algorithm.
+        for (std::size_t k = 0; k < count; ++k)
         {
-            std::printf(" %13s", nameOf(a));
+            timedCall(o, o.algorithms[k], comm, n, input, buf, wrk);
+            checkResult(comm, n, buf.data(), results[k]);
+            if (std::memcmp(buf.data(), wrk.data(), buf.size() * sizeof(double)) != 0)
+            {
+                results[k].error = std::numeric_limits<double>::infinity();  // buf and wrk must both hold the sum
+            }
         }
-        std::printf("\n");
-        std::fflush(stdout);
+
+        const int repeat = o.repeat > 0 ? o.repeat : static_cast<int>(std::clamp<std::int64_t>(20000000 / n, 10, 500));
+        std::vector<double> seconds(count * static_cast<std::size_t>(repeat));
+        for (int r = 0; r < repeat; ++r)
+        {
+            for (std::size_t j = 0; j < count; ++j)
+            {
+                const std::size_t k = (j + static_cast<std::size_t>(r)) % count;  // rotating order
+                seconds[k * static_cast<std::size_t>(repeat) + static_cast<std::size_t>(r)] =
+                    timedCall(o, o.algorithms[k], comm, n, input, buf, wrk);
+            }
+        }
+        MPI_Allreduce(MPI_IN_PLACE, seconds.data(), static_cast<int>(seconds.size()), MPI_DOUBLE, MPI_MAX,
+                      MPI_COMM_WORLD);
+        for (std::size_t k = 0; k < count; ++k)
+        {
+            const std::vector<double> mine(seconds.begin() + static_cast<std::ptrdiff_t>(k * repeat),
+                                           seconds.begin() + static_cast<std::ptrdiff_t>((k + 1) * repeat));
+            results[k].medianUs = 1e6 * median(mine);
+            results[k].minUs = 1e6 * *std::min_element(mine.begin(), mine.end());
+        }
+        return results;
     }
 
-    std::vector<std::vector<Measurement>> all;
-    for (const std::int64_t n : o.sizes)
+    /// The first line of the MPI library's version string.
+    static std::string mpiLibrary()
     {
-        all.push_back(measure(o, comm, n));
+        char version[MPI_MAX_LIBRARY_VERSION_STRING] = {};
+        int length = 0;
+        MPI_Get_library_version(version, &length);
+        std::string text(version, static_cast<std::size_t>(length));
+        const std::size_t end = text.find_first_of("\n,");
+        return end == std::string::npos ? text : text.substr(0, end);
+    }
+
+public:
+    ReductionBenchmark() = delete;
+
+    /// Runs the benchmark; returns the exit code (1 if a result was wrong).
+    static int run(int argc, char** argv)
+    {
+        int provided = MPI_THREAD_SINGLE;
+        MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+        int worldSize = 0, rank = 0;
+        MPI_Comm_size(MPI_COMM_WORLD, &worldSize);
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+
+        const Options o = parse(argc, argv);
+        ReferenceReductions::setAllocatePerCall(o.allocate);
+        int groups = 1;
+        MPI_Comm comm = makeCommunicator(o, groups);
+        int p = 0;
+        MPI_Comm_size(comm, &p);
+
         if (rank == 0)
         {
-            std::printf("%9lld", static_cast<long long>(n));
-            for (const Measurement& m : all.back())
+            std::printf("# reduction benchmark: %d processes, comm=%s (%d communicator(s) of %d), order %c, "
+                        "%d thread(s), omp-region %s, cbwr %s, allocate %s\n",
+                        worldSize, o.comm.c_str(), groups, p, o.order, omp_get_max_threads(),
+                        o.ompRegion ? "yes" : "no", o.cbwr ? "yes" : "no", o.allocate ? "yes" : "no");
+            std::printf("# MPI: %s\n", mpiLibrary().c_str());
+            std::printf("# median time per call [us]\n%9s", "n");
+            for (const Algorithm a : o.algorithms)
             {
-                std::printf(" %13.2f", m.medianUs);
+                std::printf(" %13s", nameOf(a));
             }
             std::printf("\n");
             std::fflush(stdout);
         }
-    }
 
-    bool failed = false;
-    if (rank == 0)
-    {
-        std::printf("# accuracy over all sizes: largest error in eps * sum|x|, share of correctly rounded "
-                    "elements, whether all processes got the same bits\n");
-        for (std::size_t k = 0; k < o.algorithms.size(); ++k)
+        std::vector<std::vector<Measurement>> all;
+        for (const std::int64_t n : o.sizes)
         {
-            double error = 0.0, rounded = 0.0, elements = 0.0;
-            bool identical = true;
-            for (std::size_t s = 0; s < o.sizes.size(); ++s)
+            all.push_back(measure(o, comm, n));
+            if (rank == 0)
             {
-                const Measurement& m = all[s][k];
-                error = std::max(error, m.error);
-                rounded += m.rounded * static_cast<double>(o.sizes[s]);
-                elements += static_cast<double>(o.sizes[s]);
-                identical = identical && m.identical;
+                std::printf("%9lld", static_cast<long long>(n));
+                for (const Measurement& m : all.back())
+                {
+                    std::printf(" %13.2f", m.medianUs);
+                }
+                std::printf("\n");
+                std::fflush(stdout);
             }
-            std::printf("# %13s  error %6.3f  correctly rounded %6.2f%%  identical %s\n", nameOf(o.algorithms[k]),
-                        error, 100.0 * rounded / elements, identical ? "yes" : "no");
         }
-        for (std::size_t s = 0; s < o.sizes.size(); ++s)
+
+        bool failed = false;
+        if (rank == 0)
         {
+            std::printf("# accuracy over all sizes: largest error in eps * sum|x|, share of correctly rounded "
+                        "elements, whether all processes got the same bits\n");
             for (std::size_t k = 0; k < o.algorithms.size(); ++k)
             {
-                const Measurement& m = all[s][k];
-                const Algorithm a = o.algorithms[k];
-                std::printf("RESULT comm=%s p=%d groups=%d threads=%d omp_region=%d cbwr=%d allocate=%d n=%lld "
-                            "algo=%s median_us=%.3f min_us=%.3f error=%.3f rounded=%.4f identical=%d\n",
-                            o.comm.c_str(), p, groups, omp_get_max_threads(), o.ompRegion ? 1 : 0, o.cbwr ? 1 : 0,
-                            o.allocate ? 1 : 0,
-                            static_cast<long long>(o.sizes[s]), nameOf(a), m.medianUs, m.minUs, m.error,
-                            m.rounded, m.identical ? 1 : 0);
-                if (!(m.error <= p) || (broadcastsResult(a) && !m.identical))
+                double error = 0.0, rounded = 0.0, elements = 0.0;
+                bool identical = true;
+                for (std::size_t s = 0; s < o.sizes.size(); ++s)
                 {
-                    std::printf("FAILED: %s, n = %lld: error %.3f, identical %d\n", nameOf(a),
-                                static_cast<long long>(o.sizes[s]), m.error, m.identical ? 1 : 0);
-                    failed = true;
+                    const Measurement& m = all[s][k];
+                    error = std::max(error, m.error);
+                    rounded += m.rounded * static_cast<double>(o.sizes[s]);
+                    elements += static_cast<double>(o.sizes[s]);
+                    identical = identical && m.identical;
+                }
+                std::printf("# %13s  error %6.3f  correctly rounded %6.2f%%  identical %s\n", nameOf(o.algorithms[k]),
+                            error, 100.0 * rounded / elements, identical ? "yes" : "no");
+            }
+            for (std::size_t s = 0; s < o.sizes.size(); ++s)
+            {
+                for (std::size_t k = 0; k < o.algorithms.size(); ++k)
+                {
+                    const Measurement& m = all[s][k];
+                    const Algorithm a = o.algorithms[k];
+                    std::printf("RESULT comm=%s p=%d groups=%d threads=%d omp_region=%d cbwr=%d allocate=%d n=%lld "
+                                "algo=%s median_us=%.3f min_us=%.3f error=%.3f rounded=%.4f identical=%d\n",
+                                o.comm.c_str(), p, groups, omp_get_max_threads(), o.ompRegion ? 1 : 0, o.cbwr ? 1 : 0,
+                                o.allocate ? 1 : 0, static_cast<long long>(o.sizes[s]), nameOf(a), m.medianUs, m.minUs,
+                                m.error, m.rounded, m.identical ? 1 : 0);
+                    if (!(m.error <= p) || (broadcastsResult(a) && !m.identical))
+                    {
+                        std::printf("FAILED: %s, n = %lld: error %.3f, identical %d\n", nameOf(a),
+                                    static_cast<long long>(o.sizes[s]), m.error, m.identical ? 1 : 0);
+                        failed = true;
+                    }
                 }
             }
         }
+        int status = failed ? 1 : 0;
+        MPI_Bcast(&status, 1, MPI_INT, 0, MPI_COMM_WORLD);
+        MPI_Comm_free(&comm);
+        MPI_Finalize();
+        return status;
     }
-    int status = failed ? 1 : 0;
-    MPI_Bcast(&status, 1, MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Comm_free(&comm);
-    MPI_Finalize();
-    return status;
+};
+
+}  // namespace EigenExa::Benchmarks
+
+int main(int argc, char** argv)
+{
+    return EigenExa::Benchmarks::ReductionBenchmark::run(argc, argv);
 }

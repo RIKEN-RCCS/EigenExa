@@ -77,6 +77,14 @@ ones calculated in Python using `numpy.linalg.eigh` (for small cases).
 
 For benchmark and smoke tests, something similar to `benchmark_sorbus/main.cpp` can be used.
 
+# Coding Style
+
+1. Curly brackets for scopes should be in the new lines. Exception: one-line inlined class methods.
+2. There should be no orphaned functions in namespaces: all helper functions should be members of classes.
+   Exception: bridges with LAPACK and Fortran version of EigenExa.
+3. No one function should ever be reimplemented in the final code base. If only a private function from one class is
+   needed somewhere else, it should be refactored out to a helper class (depends on the context) and reused.
+
 # Code of Conduct
 
 1. All the architectural decisions should be dicussed with Kon and documented in `docs/C++PORT.md`.

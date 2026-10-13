@@ -6,6 +6,7 @@
 
 #include "EigenExa/LocalLayout.hpp"
 #include "MPI.hpp"
+#include "Math.hpp"
 #include "ProcessGrid.hpp"
 
 #include <algorithm>
@@ -13,20 +14,6 @@
 
 namespace EigenExa
 {
-
-namespace
-{
-
-/// ceil(a / b) for a >= 0, b > 0.
-Index ceilDiv(Index a, Index b) { return (a + b - 1) / b; }
-
-/// Number of indices in [0, n) with index mod nProcs == iProc.
-Index cyclicCount(Index n, Index nProcs, Index iProc)
-{
-    return iProc < n ? (n - iProc + nProcs - 1) / nProcs : 0;
-}
-
-}  // namespace
 
 VectorRedistribution::VectorRedistribution(const ProcessGrid& grid, Index maxLength)
     : m_grid(grid),
@@ -49,15 +36,15 @@ VectorRedistribution::VectorRedistribution(const ProcessGrid& grid, Index maxLen
     if (sources > 1)
     {
         m_singleSource = -1;
-        m_send.resize(static_cast<std::size_t>(2 * ceilDiv(maxLength, m_period)));
+        m_send.resize(static_cast<std::size_t>(2 * Math::ceilDiv(maxLength, m_period)));
     }
-    m_receive.resize(static_cast<std::size_t>(2 * ceilDiv(maxLength, grid.cols())));
+    m_receive.resize(static_cast<std::size_t>(2 * Math::ceilDiv(maxLength, grid.cols())));
 }
 
 Index VectorRedistribution::sharedCount(std::size_t row, Index length) const
 {
     const Index first = m_firstShared[row];
-    return first >= 0 && first < length ? (length - 1 - first) / m_period + 1 : 0;
+    return first >= 0 ? Math::cyclicCount(length, m_period, first) : 0;
 }
 
 void VectorRedistribution::pack(Index length, const double* x0, const double* x1, double* packed) const
@@ -126,13 +113,13 @@ void VectorRedistribution::rowsToColumns(Index length, const double* x0, const d
 void VectorRedistribution::padRows(double* x, Index length) const
 {
     const Index rows = m_grid.rows();
-    std::fill(x + cyclicCount(length, rows, m_grid.myRow()), x + ceilDiv(length, rows), 0.0);
+    std::fill(x + Math::cyclicCount(length, rows, m_grid.myRow()), x + Math::ceilDiv(length, rows), 0.0);
 }
 
 void VectorRedistribution::padColumns(double* y, Index length) const
 {
     const Index cols = m_grid.cols();
-    std::fill(y + cyclicCount(length, cols, m_grid.myCol()), y + ceilDiv(length, cols), 0.0);
+    std::fill(y + Math::cyclicCount(length, cols, m_grid.myCol()), y + Math::ceilDiv(length, cols), 0.0);
 }
 
 }  // namespace EigenExa

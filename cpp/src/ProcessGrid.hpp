@@ -67,6 +67,15 @@ public:
     /// Number of grid rows for @p nProcs processes: largest divisor not above sqrt(nProcs).
     static int rowsFor(int nProcs);
 
+    /// The reference's letter for a grid order: 'R' (row-major) or 'C' (column-major), as in eigen_init.
+    static char orderLetter(GridOrder order) { return order == GridOrder::RowMajor ? 'R' : 'C'; }
+
+    /// The grid order of the reference's letter: RowMajor for 'R', ColumnMajor otherwise.
+    static GridOrder orderFromLetter(char letter)
+    {
+        return letter == 'R' ? GridOrder::RowMajor : GridOrder::ColumnMajor;
+    }
+
     MPI_Comm comm() const { return m_comm; }        ///< Duplicate of the caller's communicator.
     MPI_Comm colComm() const { return m_colComm; }  ///< Processes of my grid column; my rank there is myRow().
     MPI_Comm rowComm() const { return m_rowComm; }  ///< Processes of my grid row; my rank there is myCol().

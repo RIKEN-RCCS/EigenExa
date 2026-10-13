@@ -6,6 +6,7 @@
 
 #include "EigenExa/Log.hpp"
 #include "MPI.hpp"
+#include "Math.hpp"
 #include "ProcessGrid.hpp"
 
 #include <algorithm>
@@ -27,12 +28,12 @@ double Scaling::upperBound()
 Index Scaling::upperRows(const ProcessGrid& grid, Index globalCol)
 {
     // Global rows 0 .. globalCol owned by this grid row (eigen_loop_end(i, 'X')).
-    return (globalCol + grid.rows() - grid.myRow()) / grid.rows();
+    return Math::cyclicCount(globalCol + 1, grid.rows(), grid.myRow());
 }
 
 int Scaling::scaleMatrix(const ProcessGrid& grid, Index n, double* a, Index lda)
 {
-    const Index localCols = (n + grid.cols() - 1 - grid.myCol()) / grid.cols();
+    const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
 
     // Largest absolute finite element of the upper triangle, and whether
     // there is a non-finite one (as doubles, for one MPI reduction).

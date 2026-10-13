@@ -129,7 +129,7 @@ costs about twice the solve; leave it off for large runs. Compare the two
 solvers on the same machine, in the same session, with the same processes
 and threads.
 
-`benchmarks/benchmark_reduction` (needs only MPI and OpenMP) compares
+`benchmarks/benchmark_reduction` (built with the tests) compares
 `MPI_Allreduce` with the reference's hand-written sum reductions (doc
 D16): a table of median times per vector length and algorithm, the
 accuracy, and `RESULT` lines. For a picture of a machine, run it over all

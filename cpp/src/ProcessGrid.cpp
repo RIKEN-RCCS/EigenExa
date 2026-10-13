@@ -80,7 +80,7 @@ ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
     m_blacsContext = static_cast<Lapack::Int>(MPI_Comm_c2f(m_comm));
     const Lapack::Int nprow = m_rows;
     const Lapack::Int npcol = m_cols;
-    const char blacsOrder = (m_order == GridOrder::RowMajor) ? 'R' : 'C';
+    const char blacsOrder = orderLetter(m_order);
     blacs_gridinit_(&m_blacsContext, &blacsOrder, &nprow, &npcol, 1);
 
     Lapack::Int r = 0, c = 0, pr = 0, pc = 0;

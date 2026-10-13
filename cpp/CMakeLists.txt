@@ -172,6 +172,7 @@ add_library(EigenExaPenta
     src/Log.cpp
     src/MPI.cpp
     src/PentaSolver.cpp
+    src/PentadiagonalReduction.cpp
     src/ProcessGrid.cpp
     src/Scaling.cpp
     src/VectorRedistribution.cpp

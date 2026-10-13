@@ -7,6 +7,7 @@
 #include "CachePadding.hpp"
 #include "Lapack.hpp"
 #include "MPI.hpp"
+#include "Math.hpp"
 #include "ProcessGrid.hpp"
 
 #include <omp.h>
@@ -153,7 +154,7 @@ void BackTransformation::gatherBlock(Index first, const double* a, Index lda, do
     // every block size. Only data is moved, so V is the same either way.
     const Index cols = m_layout.gridCols();
     const Index rows = m_layout.localRowCount(first + m_blockSize - m_halfBandwidth);
-    const Index slots = (m_blockSize + cols - 1) / cols;
+    const Index slots = Math::ceilDiv(m_blockSize, cols);
     const Index share = slots * rows;
     m_packed.resize(static_cast<std::size_t>(std::max<Index>(share, 1)));
     m_gathered.resize(static_cast<std::size_t>(std::max<Index>(cols * share, 1)));
@@ -212,7 +213,7 @@ void BackTransformation::applyBlock(Index first, double* z, Index ldz, Index ldv
     if (rows > 0)
     {
         std::vector<std::pair<Index, Index>> sTiles;  // (first row, first column), lower triangle
-        const Index sTileRows = (m + kSTile - 1) / kSTile;
+        const Index sTileRows = Math::ceilDiv(m, kSTile);
         sTiles.reserve(static_cast<std::size_t>(sTileRows * (sTileRows + 1) / 2));
         for (Index i0 = 0; i0 < m; i0 += kSTile)
         {
@@ -258,15 +259,14 @@ void BackTransformation::applyBlock(Index first, double* z, Index ldz, Index ldv
 
     if (rows > 0)
     {
-        const Index rowTiles = (rows + kUpdateTileRows - 1) / kUpdateTileRows;
-        const Index updateTileCount = rowTiles * ((cols + kUpdateTileColumns - 1) / kUpdateTileColumns);
+        const Index rowTiles = Math::ceilDiv(rows, kUpdateTileRows);
+        const Index updateTileCount = rowTiles * Math::ceilDiv(cols, kUpdateTileColumns);
 #pragma omp parallel
         {
             // V := V S^-1: the rows of V split over the threads as in the
             // reference (shares rounded up to multiples of kSolveRowMultiple).
             const Index threads = omp_get_num_threads();
-            Index share = (rows - 1) / threads + 1;
-            share = ((share - 1) / kSolveRowMultiple + 1) * kSolveRowMultiple;
+            const Index share = Math::roundUp(Math::ceilDiv(rows, threads), kSolveRowMultiple);
             const Index start = share * omp_get_thread_num();
             const Index count = std::min(share, rows - start);
             if (count > 0)

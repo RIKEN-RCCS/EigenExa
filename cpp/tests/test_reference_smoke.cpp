@@ -10,12 +10,15 @@
  *
  * Returns 0 on every rank if all checks pass.
  */
+#include "Checks.hpp"
 #include "Reference.hpp"
 
 #include <mpi.h>
 
 #include <cstdio>
-#include <vector>
+#include <string>
+
+using EigenExa::Testing::Checks;
 
 int main(int argc, char** argv)
 {
@@ -29,33 +32,25 @@ int main(int argc, char** argv)
 
     eigenexa_reference_init(MPI_Comm_c2f(MPI_COMM_WORLD), 'C');
 
-    int failures = 0;
     for (const int n : {1, 10, 1000, 10000})
     {
         int nx = 0;
         int ny = 0;
         eigenexa_reference_get_matdims(n, &nx, &ny, 48, 128, 'O');
 
-        const bool plausible = nx > 0 && ny > 0 &&
-                               static_cast<long long>(nx) * ny >=
-                                   static_cast<long long>(n) * n / size;
-        if (!plausible)
-        {
-            std::fprintf(stderr, "rank %d: n = %d: implausible nx = %d, ny = %d\n",
-                         rank, n, nx, ny);
-            ++failures;
-        }
+        const bool plausible =
+            nx > 0 && ny > 0 && static_cast<long long>(nx) * ny >= static_cast<long long>(n) * n / size;
+        Checks::check(plausible, "n = " + std::to_string(n) + ": implausible nx = " + std::to_string(nx) +
+                                     ", ny = " + std::to_string(ny));
         if (rank == 0)
         {
-            std::printf("reference eigen_get_matdims: p = %d, n = %d -> nx = %d, ny = %d\n",
-                        size, n, nx, ny);
+            std::printf("reference eigen_get_matdims: p = %d, n = %d -> nx = %d, ny = %d\n", size, n, nx, ny);
         }
     }
 
     eigenexa_reference_free();
 
-    int totalFailures = 0;
-    MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    const int result = Checks::summarise("reference smoke test");
     MPI_Finalize();
-    return totalFailures == 0 ? 0 : 1;
+    return result;
 }

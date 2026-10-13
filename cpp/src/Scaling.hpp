@@ -41,7 +41,7 @@ class ProcessGrid;
 /// Scaling into a safe range (stateless: static members only).
 class Scaling
 {
-private:
+protected:
     /// Smallest max |a_ij| that is not scaled: 2^-200 (instead of the reference's RMIN, D15).
     static constexpr double kLowerBound = 0x1p-200;
 

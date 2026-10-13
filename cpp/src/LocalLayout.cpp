@@ -5,6 +5,7 @@
 #include "EigenExa/LocalLayout.hpp"
 
 #include "CachePadding.hpp"
+#include "Math.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -14,9 +15,9 @@ namespace EigenExa
 
 Index LocalLayout::workspaceExtent(Index n, Index nProcs, Index blockSize)
 {
-    const Index local = ceilDiv(n, nProcs);
-    const Index roundedUpPlusOne = ceilDiv(local, blockSize) * blockSize + 1;
-    const Index blocksPerProcess = ceilDiv(ceilDiv(n, blockSize), nProcs) * blockSize;
+    const Index local = Math::ceilDiv(n, nProcs);
+    const Index roundedUpPlusOne = Math::roundUp(local, blockSize) + 1;
+    const Index blocksPerProcess = Math::ceilDiv(Math::ceilDiv(n, blockSize), nProcs) * blockSize;
     return std::max(roundedUpPlusOne, blocksPerProcess);
 }
 
@@ -40,23 +41,43 @@ LocalLayout::LocalLayout(Index n, int gridRows, int gridCols, int myGridRow, int
       m_gridCols(gridCols),
       m_myGridRow(myGridRow),
       m_myGridCol(myGridCol),
-      m_localRows(cyclicCount(n, gridRows, myGridRow)),
-      m_localCols(cyclicCount(n, gridCols, myGridCol))
+      m_localRows(Math::cyclicCount(n, gridRows, myGridRow)),
+      m_localCols(Math::cyclicCount(n, gridCols, myGridCol))
 {
     // Leading dimension: the maximum number of local rows, padded against
     // cache thrashing (CSTAB_get_optdim(n1, 6, 16*4, 16*4*2) in the reference).
-    m_ld = CachePadding::leadingDimension(ceilDiv(n, gridRows), 6, 64, 128);
+    m_ld = CachePadding::leadingDimension(Math::ceilDiv(n, gridRows), 6, 64, 128);
 
     // Total size of the local array: also the internal workspace, which is
     // laid out with blocks of size max(backTransformBlockSize, 64).
     const Index blockSize = std::max(backTransformBlockSize, kMinimumBlockSize);
     const Index rowsNeeded = std::max(workspaceExtent(n, gridRows, blockSize), m_ld);
     const Index colsNeeded = workspaceExtent(n, gridCols, blockSize);
-    m_colCapacity = ceilDiv(rowsNeeded * colsNeeded, m_ld);
+    m_colCapacity = Math::ceilDiv(rowsNeeded * colsNeeded, m_ld);
 
     // Own diagonal elements.
     m_diagonalPeriod = std::lcm(Index{gridRows}, Index{gridCols});
     m_firstDiagonal = firstDiagonal(gridRows, gridCols, myGridRow, myGridCol);
+}
+
+Index LocalLayout::localRowCount(Index globalRows) const
+{
+    return Math::cyclicCount(globalRows, m_gridRows, m_myGridRow);
+}
+
+Index LocalLayout::localColCount(Index globalCols) const
+{
+    return Math::cyclicCount(globalCols, m_gridCols, m_myGridCol);
+}
+
+Index LocalLayout::firstOwnDiagonal(Index from) const
+{
+    if (m_firstDiagonal < 0)
+    {
+        return -1;
+    }
+    return from <= m_firstDiagonal ? m_firstDiagonal
+                                   : m_firstDiagonal + Math::roundUp(from - m_firstDiagonal, m_diagonalPeriod);
 }
 
 }  // namespace EigenExa

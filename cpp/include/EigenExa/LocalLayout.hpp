@@ -45,15 +45,6 @@ private:
     /// Block size the reference uses at least for the workspace estimate (eigen_NB).
     static constexpr Index kMinimumBlockSize = 64;
 
-    /// ceil(a / b) for a >= 0, b > 0.
-    static Index ceilDiv(Index a, Index b) { return (a + b - 1) / b; }
-
-    /// Number of indices in [0, n) with index mod nProcs == iProc.
-    static Index cyclicCount(Index n, Index nProcs, Index iProc)
-    {
-        return iProc < n ? (n - iProc + nProcs - 1) / nProcs : 0;
-    }
-
     /**
      * Rows (or columns) per process that the internal workspace needs along one
      * grid dimension with nProcs processes: the larger of
@@ -115,14 +106,14 @@ public:
      *        0 .. @p globalRows - 1 (0 for @p globalRows <= 0); the reference's
      *        eigen_loop_end(globalRows, 'X').
      */
-    Index localRowCount(Index globalRows) const { return cyclicCount(globalRows, m_gridRows, m_myGridRow); }
+    Index localRowCount(Index globalRows) const;
 
     /**
      * @brief Number of this process's columns among the global columns
      *        0 .. @p globalCols - 1 (0 for @p globalCols <= 0); the reference's
      *        eigen_loop_end(globalCols, 'Y').
      */
-    Index localColCount(Index globalCols) const { return cyclicCount(globalCols, m_gridCols, m_myGridCol); }
+    Index localColCount(Index globalCols) const;
 
     /**
      * @brief Period of this process's diagonal elements: lcm(gridRows,
@@ -149,16 +140,7 @@ public:
      *        myGridCol differ modulo gcd(gridRows, gridCols)). Not bounded
      *        by n.
      */
-    Index firstOwnDiagonal(Index from) const
-    {
-        if (m_firstDiagonal < 0)
-        {
-            return -1;
-        }
-        return from <= m_firstDiagonal
-                   ? m_firstDiagonal
-                   : m_firstDiagonal + ceilDiv(from - m_firstDiagonal, m_diagonalPeriod) * m_diagonalPeriod;
-    }
+    Index firstOwnDiagonal(Index from) const;
 };
 
 }  // namespace EigenExa

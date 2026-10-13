@@ -9,16 +9,18 @@
  * see doc/C++PORT.md, section 6.)
  * Returns 0 on every rank if all checks pass.
  */
-#include "Reference.hpp"
+#include "Checks.hpp"
 #include "ProcessGrid.hpp"
+#include "Reference.hpp"
 
 #include <mpi.h>
 
 #include <cstdio>
-#include <vector>
+#include <string>
 
 using EigenExa::GridOrder;
 using EigenExa::ProcessGrid;
+using EigenExa::Testing::Checks;
 
 int main(int argc, char** argv)
 {
@@ -27,7 +29,6 @@ int main(int argc, char** argv)
     int rank = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-    int failures = 0;
     for (const char order : {'C', 'R'})
     {
         eigenexa_reference_init(MPI_Comm_c2f(MPI_COMM_WORLD), order);
@@ -35,25 +36,22 @@ int main(int argc, char** argv)
         eigenexa_reference_get_grid(&rows, &cols, &myRow, &myCol);
         eigenexa_reference_free();
 
-        const ProcessGrid grid(MPI_COMM_WORLD, order == 'R' ? GridOrder::RowMajor : GridOrder::ColumnMajor);
-        if (rows != grid.rows() || cols != grid.cols() || myRow != grid.myRow() ||
-            myCol != grid.myCol())
+        const ProcessGrid grid(MPI_COMM_WORLD, ProcessGrid::orderFromLetter(order));
+        const auto position = [](int r, int c, int i, int j)
         {
-            std::fprintf(stderr,
-                         "rank %d, order %c: reference grid %d x %d at (%d, %d), "
-                         "ProcessGrid %d x %d at (%d, %d)\n",
-                         rank, order, rows, cols, myRow, myCol, grid.rows(), grid.cols(),
-                         grid.myRow(), grid.myCol());
-            ++failures;
-        }
+            return std::to_string(r) + " x " + std::to_string(c) + " at (" + std::to_string(i) + ", " +
+                   std::to_string(j) + ")";
+        };
+        Checks::check(rows == grid.rows() && cols == grid.cols() && myRow == grid.myRow() && myCol == grid.myCol(),
+                      std::string("order ") + order + ": reference grid " + position(rows, cols, myRow, myCol) +
+                          ", ProcessGrid " + position(grid.rows(), grid.cols(), grid.myRow(), grid.myCol()));
         if (rank == 0)
         {
             std::printf("order %c: grid %d x %d\n", order, rows, cols);
         }
     }
 
-    int totalFailures = 0;
-    MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    const int result = Checks::summarise("ProcessGrid against the reference's grid");
     MPI_Finalize();
-    return totalFailures == 0 ? 0 : 1;
+    return result;
 }

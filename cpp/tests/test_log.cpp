@@ -21,6 +21,7 @@
  * then std::abort); it cannot be tested, as returning from a [[noreturn]]
  * function is undefined behaviour.
  */
+#include "Checks.hpp"
 #include "EigenExa/Log.hpp"
 #include "Lapack.hpp"
 
@@ -34,154 +35,150 @@
 #include <string>
 #include <vector>
 
-using namespace EigenExa;
-
-namespace
+namespace EigenExa::Testing
 {
 
-int failures = 0;
-
-void check(bool condition, const std::string& what, int rank)
+/// The tests of Log and Lapack::toInt (static members only).
+class LogTest
 {
-    if (!condition)
+private:
+    /// Runs `body` with this process's stderr redirected; returns what was written.
+    template <typename Body>
+    static std::string captureStderr(Body body)
     {
-        std::fprintf(stdout, "rank %d: FAILED: %s\n", rank, what.c_str());
-        ++failures;
+        std::fflush(stderr);
+        std::FILE* capture = std::tmpfile();
+        const int saved = dup(fileno(stderr));
+        dup2(fileno(capture), fileno(stderr));
+
+        body();
+
+        std::fflush(stderr);
+        dup2(saved, fileno(stderr));
+        close(saved);
+        std::string text;
+        std::rewind(capture);
+        char buffer[4096];
+        std::size_t length = 0;
+        while ((length = std::fread(buffer, 1, sizeof(buffer), capture)) > 0)
+        {
+            text.append(buffer, length);
+        }
+        std::fclose(capture);
+        return text;
     }
-}
 
-/// Runs `body` with this process's stderr redirected; returns what was written.
-template <typename Body>
-std::string captureStderr(Body body)
-{
-    std::fflush(stderr);
-    std::FILE* capture = std::tmpfile();
-    const int saved = dup(fileno(stderr));
-    dup2(fileno(capture), fileno(stderr));
-
-    body();
-
-    std::fflush(stderr);
-    dup2(saved, fileno(stderr));
-    close(saved);
-    std::string text;
-    std::rewind(capture);
-    char buffer[4096];
-    std::size_t length = 0;
-    while ((length = std::fread(buffer, 1, sizeof(buffer), capture)) > 0)
+    static std::vector<std::string> lines(const std::string& text)
     {
-        text.append(buffer, length);
+        std::vector<std::string> result;
+        std::size_t start = 0;
+        while (start < text.size())
+        {
+            const std::size_t end = text.find('\n', start);
+            result.push_back(text.substr(start, end - start));
+            start = (end == std::string::npos) ? text.size() : end + 1;
+        }
+        return result;
     }
-    std::fclose(capture);
-    return text;
-}
 
-std::vector<std::string> lines(const std::string& text)
-{
-    std::vector<std::string> result;
-    std::size_t start = 0;
-    while (start < text.size())
+    static bool matchesLine(const std::string& line, int rank, int size, const std::string& levelAndMessage)
     {
-        const std::size_t end = text.find('\n', start);
-        result.push_back(text.substr(start, end - start));
-        start = (end == std::string::npos) ? text.size() : end + 1;
+        const std::regex pattern(R"(^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[EigenExa rank )" +
+                                 std::to_string(rank) + "/" + std::to_string(size) + R"(\] )" + levelAndMessage + "$");
+        return std::regex_match(line, pattern);
     }
-    return result;
-}
 
-bool matchesLine(const std::string& line, int rank, int size, const std::string& levelAndMessage)
-{
-    const std::regex pattern(R"(^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[EigenExa rank )" +
-                             std::to_string(rank) + "/" + std::to_string(size) + R"(\] )" +
-                             levelAndMessage + "$");
-    return std::regex_match(line, pattern);
-}
-
-void checkLogOn(MPI_Comm comm, const std::string& name, int worldRank)
-{
-    int rank = 0, size = 0;
-    MPI_Comm_rank(comm, &rank);
-    MPI_Comm_size(comm, &size);
-
-    const std::string output = captureStderr([&]
+    static void checkLogOn(MPI_Comm comm, const std::string& name)
     {
-        Log::info("info message", comm);
-        Log::warning("warning message", comm);
-    });
+        int rank = 0, size = 0;
+        MPI_Comm_rank(comm, &rank);
+        MPI_Comm_size(comm, &size);
 
-    const std::vector<std::string> got = lines(output);
-    std::vector<std::string> expected;
-    if (rank == 0)
-    {
-        expected.push_back("INFO: info message");
+        const std::string output = captureStderr(
+            [&]
+            {
+                Log::info("info message", comm);
+                Log::warning("warning message", comm);
+            });
+
+        const std::vector<std::string> got = lines(output);
+        std::vector<std::string> expected;
+        if (rank == 0)
+        {
+            expected.push_back("INFO: info message");
+        }
+        expected.push_back("WARNING: warning message");
+
+        Checks::check(got.size() == expected.size(), name + ": expected " + std::to_string(expected.size()) +
+                                                         " lines, got " + std::to_string(got.size()) + ":\n" + output);
+        for (std::size_t i = 0; i < std::min(got.size(), expected.size()); ++i)
+        {
+            Checks::check(matchesLine(got[i], rank, size, expected[i]), name + ": unexpected line: " + got[i]);
+        }
     }
-    expected.push_back("WARNING: warning message");
 
-    check(got.size() == expected.size(),
-          name + ": expected " + std::to_string(expected.size()) + " lines, got " +
-              std::to_string(got.size()) + ":\n" + output,
-          worldRank);
-    for (std::size_t i = 0; i < std::min(got.size(), expected.size()); ++i)
+    static void checkLapackToInt()
     {
-        check(matchesLine(got[i], rank, size, expected[i]), name + ": unexpected line: " + got[i],
-              worldRank);
+        const Index inRange[] = {0, 1, -1, 2147483647, -2147483647 - 1};
+        for (const Index v : inRange)
+        {
+            Checks::check(static_cast<Index>(Lapack::toInt(v, "value", MPI_COMM_WORLD)) == v,
+                          "Lapack::toInt(" + std::to_string(v) + ")");
+        }
     }
-}
 
-void checkLapackToInt(int worldRank)
-{
-    const Index inRange[] = {0, 1, -1, 2147483647, -2147483647 - 1};
-    for (const Index v : inRange)
+public:
+    LogTest() = delete;
+
+    /**
+     * Runs the test (or, with --fail / --overflow, the mode expected to end
+     * the job); returns the exit code.
+     */
+    static int run(int argc, char** argv)
     {
-        check(static_cast<Index>(Lapack::toInt(v, "value", MPI_COMM_WORLD)) == v,
-              "Lapack::toInt(" + std::to_string(v) + ")", worldRank);
-    }
-}
+        int provided = MPI_THREAD_SINGLE;
+        MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+        int rank = 0;
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-}  // namespace
+        if (argc == 2 && (std::strcmp(argv[1], "--fail") == 0 || std::strcmp(argv[1], "--overflow") == 0))
+        {
+            if (rank == 0)
+            {
+                if (std::strcmp(argv[1], "--fail") == 0)
+                {
+                    Log::fail("deliberate failure", MPI_COMM_WORLD, 7);
+                }
+                else
+                {
+                    const Lapack::Int converted = Lapack::toInt(Index{1} << 40, "n", MPI_COMM_WORLD);
+                    std::printf("Lapack::toInt(2^40) = %lld\n", static_cast<long long>(converted));
+                }
+            }
+            MPI_Barrier(MPI_COMM_WORLD);
+            MPI_Finalize();
+            return 0;
+        }
+
+        checkLogOn(MPI_COMM_WORLD, "MPI_COMM_WORLD");
+
+        // Split communicator: ranks and sizes in the log lines refer to it.
+        MPI_Comm half = MPI_COMM_NULL;
+        MPI_Comm_split(MPI_COMM_WORLD, rank % 2, rank, &half);
+        checkLogOn(half, "split communicator");
+        MPI_Comm_free(&half);
+
+        checkLapackToInt();
+
+        const int result = Checks::summarise("Log and Lapack::toInt");
+        MPI_Finalize();
+        return result;
+    }
+};
+
+}  // namespace EigenExa::Testing
 
 int main(int argc, char** argv)
 {
-    int provided = MPI_THREAD_SINGLE;
-    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
-    int rank = 0;
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-
-    if (argc == 2 && (std::strcmp(argv[1], "--fail") == 0 || std::strcmp(argv[1], "--overflow") == 0))
-    {
-        if (rank == 0)
-        {
-            if (std::strcmp(argv[1], "--fail") == 0)
-            {
-                Log::fail("deliberate failure", MPI_COMM_WORLD, 7);
-            }
-            else
-            {
-                const Lapack::Int converted = Lapack::toInt(Index{1} << 40, "n", MPI_COMM_WORLD);
-                std::printf("Lapack::toInt(2^40) = %lld\n", static_cast<long long>(converted));
-            }
-        }
-        MPI_Barrier(MPI_COMM_WORLD);
-        MPI_Finalize();
-        return 0;
-    }
-
-    checkLogOn(MPI_COMM_WORLD, "MPI_COMM_WORLD", rank);
-
-    // Split communicator: ranks and sizes in the log lines refer to it.
-    MPI_Comm half = MPI_COMM_NULL;
-    MPI_Comm_split(MPI_COMM_WORLD, rank % 2, rank, &half);
-    checkLogOn(half, "split communicator", rank);
-    MPI_Comm_free(&half);
-
-    checkLapackToInt(rank);
-
-    int totalFailures = 0;
-    MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-    if (rank == 0 && totalFailures == 0)
-    {
-        std::printf("Log and Lapack::toInt: all checks passed\n");
-    }
-    MPI_Finalize();
-    return totalFailures == 0 ? 0 : 1;
+    return EigenExa::Testing::LogTest::run(argc, argv);
 }

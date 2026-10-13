@@ -5,6 +5,7 @@
 #include "FortranStages.hpp"
 
 #include "EigenExa/Log.hpp"
+#include "ProcessGrid.hpp"
 
 #include <string>
 
@@ -35,7 +36,7 @@ int FortranStages::toInt(Index value, const char* what)
 
 void FortranStages::init(MPI_Comm comm, GridOrder order)
 {
-    eigenexa_fortran_init(static_cast<int>(MPI_Comm_c2f(comm)), order == GridOrder::RowMajor ? 'R' : 'C');
+    eigenexa_fortran_init(static_cast<int>(MPI_Comm_c2f(comm)), ProcessGrid::orderLetter(order));
 }
 
 void FortranStages::free()

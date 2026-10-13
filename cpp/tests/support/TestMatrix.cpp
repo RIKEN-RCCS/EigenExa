@@ -4,6 +4,8 @@
  */
 #include "TestMatrix.hpp"
 
+#include "Math.hpp"
+
 #include <algorithm>
 
 namespace EigenExa::Testing
@@ -29,18 +31,13 @@ double TestMatrix::element(std::uint64_t seed, Index i, Index j)
     return static_cast<double>(mantissa) * 0x1p-52;
 }
 
-Index TestMatrix::cyclicLocalCount(Index n, Index nProcs, Index iProc)
-{
-    return iProc < n ? (n - iProc + nProcs - 1) / nProcs : 0;
-}
-
 void TestMatrix::fillLocal(Index n, std::uint64_t seed,
                            Index gridRows, Index gridCols,
                            Index myGridRow, Index myGridCol,
-                           double* local, Index ld)
+                           double* local, Index ld, double magnitude)
 {
-    const Index localRows = cyclicLocalCount(n, gridRows, myGridRow);
-    const Index localCols = cyclicLocalCount(n, gridCols, myGridCol);
+    const Index localRows = Math::cyclicCount(n, gridRows, myGridRow);
+    const Index localCols = Math::cyclicCount(n, gridCols, myGridCol);
 
     for (Index lj = 0; lj < localCols; ++lj)
     {
@@ -49,9 +46,31 @@ void TestMatrix::fillLocal(Index n, std::uint64_t seed,
         for (Index li = 0; li < localRows; ++li)
         {
             const Index i = li * gridRows + myGridRow;
-            column[li] = element(seed, i, j);
+            column[li] = element(seed, i, j) * magnitude;
         }
     }
+}
+
+std::vector<double> TestMatrix::local(Index n, std::uint64_t seed, const LocalLayout& layout, Index ld,
+                                      double magnitude, double padding)
+{
+    std::vector<double> a(static_cast<std::size_t>(ld * layout.colCapacity()), padding);
+    fillLocal(n, seed, layout.gridRows(), layout.gridCols(), layout.myGridRow(), layout.myGridCol(), a.data(), ld,
+              magnitude);
+    return a;
+}
+
+std::vector<double> TestMatrix::full(Index n, std::uint64_t seed)
+{
+    std::vector<double> a(static_cast<std::size_t>(n * n));
+    for (Index j = 0; j < n; ++j)
+    {
+        for (Index i = 0; i < n; ++i)
+        {
+            a[static_cast<std::size_t>(i + j * n)] = element(seed, i, j);
+        }
+    }
+    return a;
 }
 
 }  // namespace EigenExa::Testing

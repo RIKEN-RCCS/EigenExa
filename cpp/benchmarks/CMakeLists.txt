@@ -2,10 +2,10 @@
 # runs are also registered as tests.
 
 # Sum reductions: MPI_Allreduce against the reference's hand-written ones (D16).
-# Needs MPI and OpenMP only.
+# Uses the library's ProcessGrid and the test support (command line, the
+# generator of the inputs).
 add_executable(benchmark_reduction benchmark_reduction.cpp)
-target_link_libraries(benchmark_reduction PRIVATE MPI::MPI_CXX OpenMP::OpenMP_CXX)
-target_compile_definitions(benchmark_reduction PRIVATE MPICH_SKIP_MPICXX OMPI_SKIP_MPICXX)
+target_link_libraries(benchmark_reduction PRIVATE eigenexa_test_support)
 foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
     foreach(comm IN ITEMS all col)
         add_test(NAME reduction_benchmark.${comm}.np${np}

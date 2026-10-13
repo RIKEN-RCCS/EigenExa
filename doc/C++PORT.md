@@ -241,8 +241,8 @@ class is complete).
 - Descriptive names. A glossary (section 4) maps Fortran names to C++ names,
   so the Fortran can still be read side by side.
 - Classes: private and protected data members are named `m_` + camelCase
-  (`m_size`, `m_blacsContext`); the `private` section comes before the
-  `public` one (Kon, step 1.2 review). Plain data structs with public fields
+  (`m_size`, `m_blacsContext`); the `private` (or `protected`, see the
+  tests below) section comes before the `public` one (Kon, step 1.2 review). Plain data structs with public fields
   keep plain names. Public nested types that private members need (e.g.
   `PentaSolver::Options`) come in a first, short `public` section before the
   `private` one (Kon, step 1.5 review).
@@ -254,10 +254,11 @@ class is complete).
   (`int rows() const { return m_rows; }`) stay as they are.
 - Every semantic unit is a class; namespaces only group classes (Kon, step
   1.4 review). A unit without state (`Log`, `MPI`, `Lapack`, `CachePadding`,
-  `Version`, the test helpers `TestMatrix` and `Verification`) is a class
+  `Math`, `Version`, the test helpers `TestMatrix` and `Verification`) is a class
   with a deleted constructor and static members only, so that a call always
   names its unit (`MPI::bcast`, `Lapack::toInt`). Namespaces: `EigenExa`
-  (the library), `EigenExa::Testing` (test support).
+  (the library), `EigenExa::Testing` (tests and test support),
+  `EigenExa::Benchmarks` (benchmark programs).
 - Helpers, constants and state belong to their class as private members,
   also when only one `.cpp` file uses them (Kon, step 1.4 review): e.g.
   `MPI::pathFor`, `MPI::m_chunkLimit`, `Log::timestamp`,
@@ -266,13 +267,41 @@ class is complete).
   data members; constants `k` + CamelCase (`kDefaultChunkLimit`).
 - Exceptions: the declarations of the external Fortran routines
   (`extern "C"` in `src/Lapack.hpp`: `pdgemm_`, `descinit_`, ...), which are
-  the libraries' interface, not ours; and the test and benchmark programs
-  (`tests/test_*.cpp`, `benchmarks/*.cpp`), whose `main` helpers (failure
-  counter, `check`, option parsing) stay file-local.
-
-  Access for tests to private members goes through a friend class in
-  `EigenExa::Testing` that the test defines (e.g. `Testing::MPIAccess`), not
-  through public "for testing" functions.
+  the libraries' interface, not ours. Tests and benchmarks have no exception
+  (Kon, step 4.2 review; Q10):
+- Tests and benchmarks (Kon, step 4.2 review): each program defines its
+  class (`MathTest`, `ScalingTest`, ... in `EigenExa::Testing`;
+  `ReductionBenchmark`, `SolverBenchmark` in `EigenExa::Benchmarks`), with
+  the checks or measurements as members and a static `run(argc, argv)` that
+  `main` calls; programs without helpers (the smoke tests) only have
+  `main`. Pass/fail bookkeeping is `Testing::Checks`
+  (`tests/support/Checks.hpp`: `check`, `everywhere`, `sameBits`,
+  `summarise`, which also gives the exit code). What several programs need
+  lives in the support classes: `TestMatrix` (`local`, `full`, `fillLocal`
+  with a magnitude, `splitMix64`, also for the reduction benchmark's
+  inputs), `Verification::serialEigensystem`, `CommandLine::splitList`,
+  `RawFile::writeDoubles` (a wrong command line ends the job through
+  `Log::fail`, as in the library); and in the library where it is the
+  library's knowledge: `ProcessGrid` gives the grid geometry also to the
+  reduction benchmark, and `ProcessGrid::orderLetter` /
+  `orderFromLetter` convert between `GridOrder` and the reference's 'C' /
+  'R'. A test that needs internals of a unit derives from it, and the unit
+  declares those members `protected` instead of `private` (`MPI`,
+  `Scaling`, `BackTransformation`, `PentadiagonalReduction`): no friend
+  classes, no public "for testing" functions. `protected` only on demand
+  (Q11): `private` still says that nobody else uses a member.
+- One definition per function (Kon, step 4.2 review; doc/TASK.md, coding
+  style): nothing is implemented twice. A helper that more than one class
+  needs moves into a helper class and is used everywhere, also in the tests
+  and the test support; e.g. `Math` (`src/Math.hpp`: `ceilDiv`, `roundUp`,
+  `cyclicCount`), which replaced private copies in `LocalLayout`,
+  `VectorRedistribution`, `PentadiagonalReduction` and `TestMatrix`
+  (`cyclicLocalCount`), and inline formulas for the same in
+  `BackTransformation`, `CachePadding`, `Scaling`, `PentaSolver` (`lde`) and
+  the tests. Plain casts (`static_cast<std::size_t>`) are written out, as
+  everywhere else, rather than wrapped. Exception: test code that mirrors a
+  reference routine line by line (the lockstep driver's loop bounds in
+  `test_pentadiagonal_reduction.cpp`) keeps the reference's expressions.
 - `Version` has `string()`, `ilp64()` and `buildInfo()`; not `major()` /
   `minor()`, which are macros in glibc's `<sys/sysmacros.h>`.
 - Every function has a Doxygen comment (`/** ... */`, `@brief`, `@param`,
@@ -750,6 +779,10 @@ even.
 | `n_common`                 | gcd(rows, cols)                                   | (lcm: `LocalLayout::diagonalPeriod`) |
 | `diag_0`, `diag_1`, `eigen_diag_loop_info` | this process's diagonal elements (local column, local row, steps) | `LocalLayout::firstOwnDiagonal`, `diagonalPeriod`, `firstDiagonal` |
 | `p0_`, `q0_`, `w_COMM_WORLD`, `z_COMM_WORLD` | tables and communicators of `datacast2` on non-square grids | not needed (D21) |
+| `eigen_prd_init`, `_panel_load`, `_panel_store`, `_final` | data movement before, around and after the panels of the reduction | `PentadiagonalReduction::initialise`, `loadPanel`, `storePanel`, `finalise` |
+| `i_base`, `m0` (`eigen_prd`) | columns left of a panel (= 0-based first column), its width | `base`, `width`; `panelBase`, `panelWidth` |
+| `mm`, `i_block` (`eigen_prd`) | panel count + 1, panel index + 2 | `panelCount()`, panel q |
+| `w`, `d_t`, `nv` (`eigen_prd`) | panel buffer, diagonal by local column, leading dimension of the vector buffers | `m_panel`, `m_diagonal`, `m_ldv` |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 | `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
@@ -892,7 +925,8 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
   `toInt`), `CachePadding`, `Version`, and in the tests `TestMatrix`,
   `Verification`; file-local helpers and state moved into their classes as
   private members (`MPI`, `Log`, `LocalLayout`). The test switches of the
-  chunk limit are private, reached through `Testing::MPIAccess`. CMake defines `MPICH_SKIP_MPICXX` and
+  chunk limit are not public (since step 4.2 protected: the test derives
+  from `MPI`). CMake defines `MPICH_SKIP_MPICXX` and
   `OMPI_SKIP_MPICXX` for the library and its users: otherwise MPICH and Intel
   MPI declare the deprecated MPI C++ bindings as a global namespace `MPI`,
   and `MPI::bcast` after `using namespace EigenExa;` is ambiguous (checked
@@ -1162,7 +1196,7 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, step 4.0 done)*
+**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.2 done)*
 
 A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
 reflectors of Q (read by the back-transformation, phase 3), T is returned
@@ -1243,7 +1277,12 @@ unrolling and their partition over threads:
 other four kernel variants (D20); the `#if 0` global maximum in
 `compute_u` and its unused `tol`; the cache-alignment offsets
 (`CSTAB_adjust_base`, `n_columns`); the `TIMER_PRINT` output; the
-unused `i_block` argument of `panel_load`.
+`i_block` argument of `panel_load`, which only enters
+k_3 = max(1, 3 (2 - i_block)), always 1 since i_block >= 2 (the same
+expression bounds the loop over the pairs in `eigen_prd_body`); the
+branch for columns beyond n in `eigen_prd_init`; `eigen_prd_init` and
+`eigen_prd_final` also allocate and free the per-thread buffers of `au`
+(`u0_z`, ...; with `au`, step 4.4).
 
 *Findings so far*:
 - **Odd block sizes give wrong results.** The pairs of a panel are counted
@@ -1253,6 +1292,11 @@ unused `i_block` argument of `panel_load`.
   2e-2 .. 2e-1 for `--mf 47`, `7`, `1` (n = 200; orthogonality is fine,
   so only the residual shows it), 2e-15 for even m. Today's `PentaSolver`
   passes such block sizes on: D22.
+- For n = 1, `eigen_prd_final` sums e(2), e(3) and e(nme + 3) (1-based)
+  over all processes, entries beyond n that `eigen_prd_init` does not
+  clear: whatever they hold is multiplied by the number of processes
+  (harmless in `eigen_sx`, which does not read them). The port writes only
+  the first n entries of each part of e.
 - The reductions in `compute_u` and `compute_v` are short (5 to 8 values,
   or (m - k) 4 values), the ones in `au` long (2 n / grid size): the
   compiler-dependent path of D16 matters here (Intel builds: gather with
@@ -1304,9 +1348,34 @@ state the stage passes through):
   `eigen_vector_zeropad_x/y` and `eigen_diag_loop_info` (new shim
   wrappers). Also run in the sandbox on 3, 5, 8, 10 and 12 processes
   (1 x 3, 1 x 5, 2 x 4, 2 x 5, 3 x 4).
-- 4.2 `PentadiagonalReduction` (`src/PentadiagonalReduction.hpp/.cpp`):
-  workspace, initialisation, panel load and store, finalisation (data
-  movement and the final reductions). Lockstep test.
+- 4.2 *(done)* `PentadiagonalReduction` (`src/PentadiagonalReduction.hpp/.cpp`):
+  workspace, panel enumeration, and the data movement around the panels.
+  - Workspace: the panel buffer W (`m_panel`, leading dimension `ld()`,
+    blockSize columns, blockSize capped at n), the vector buffers u_x, u_y,
+    v_x, v_y (leading dimension nv = `CachePadding::leadingDimension(
+    ceil(n / rows) + 2, 6, 64, 96)` as in `eigen_prd_stub`) and the diagonal
+    buffer d_t. (u_t, v_t come with their users, 4.3 to 4.5.)
+  - Panels: `panelCount()` = ceil((n - base_0) / blockSize), panel q
+    starting at global column base_0 + q blockSize with base_0 = 2 + n mod 2
+    (0-based: the reference's i_base), processed from the last to the
+    first; the reference's i_block = q + 2.
+  - `initialise` (`eigen_prd_init`), `loadPanel` (`eigen_prd_panel_load`),
+    `storePanel` (`eigen_prd_panel_store`), `finalise` (`eigen_prd_final`;
+    sums with `MPI_Allreduce` in place, D16, exact here since every value
+    has a single owner and the others contribute 0; the broadcast of e(1)
+    for even n kept, as the reference). The diagonal elements are found
+    with `LocalLayout::firstOwnDiagonal` on every grid (the reference has a
+    separate path for square grids).
+  Test `test_pentadiagonal_reduction` (builds with the reference; CTest on
+  1, 2, 4 processes with 1 and 2 threads, and on 6): the lockstep driver, a
+  copy of `eigen_prd_body` in C++ (the same parallel region and barriers;
+  the reference's parts called through new shim wrappers), runs the port's
+  part before each reference part on copies of the same inputs and compares
+  the outputs bit for bit: A (whole local array), d, e, W, d_t, u_x, u_y,
+  v_x, v_y; also the panel sequence and nv. The driver's own result equals
+  that of `eigen_prd` called as a whole. Block sizes 2, 4, 16, 48 for
+  n = 1 .. 100, 48 and 64 for n = 127, 128, 200, 301, both grid orders. Also
+  run in the sandbox on 3, 5, 8, 10, 12 processes and with 3 threads.
 - 4.3 The pair of reflectors (`compute_u`). Lockstep test.
 - 4.4 v := A u (`au`, the unrolled kernel and the sums over threads and
   the grid). Lockstep test with 1, 2 and 3 threads; time per call against
@@ -1749,3 +1818,7 @@ None at the moment.
 - **Q8** Memory: 64 GiB per rank available; D&C workspace taken as is for
   now (section 1).
 - **Q9** Eigenvalue tolerance against numpy: `n * eps` (D8).
+- **Q10** The benchmark programs follow the coding style of the library and
+  the tests (a class per program, shared parts in support classes; section
+  2, coding style).
+- **Q11** `protected` instead of `private` only where a test derives.

@@ -20,15 +20,30 @@ function(eigenexa_add_mpi_test name target)
     endforeach()
 endfunction()
 
+# --- Test support, used by every test and benchmark: pass/fail bookkeeping
+# (support/Checks.hpp), deterministic test matrices (support/TestMatrix.hpp),
+# accuracy measures (support/Verification.hpp), command lines and raw files
+# (support/CommandLine.hpp, support/RawFile.hpp). Tests may use
+# library-internal headers from ../src (e.g. Lapack.hpp, ProcessGrid.hpp).
+add_library(eigenexa_test_support STATIC
+    support/Checks.cpp
+    support/CommandLine.cpp
+    support/RawFile.cpp
+    support/TestMatrix.cpp
+    support/Verification.cpp)
+target_include_directories(eigenexa_test_support PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/support"
+    "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(eigenexa_test_support PUBLIC EigenExa::PentaSolver)
+
 # --- Toolchain smoke test: MPI, OpenMP and the library link and run.
 add_executable(test_mpi_smoke test_mpi_smoke.cpp)
-target_link_libraries(test_mpi_smoke PRIVATE EigenExa::PentaSolver)
+target_link_libraries(test_mpi_smoke PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(mpi_smoke test_mpi_smoke)
 
 # --- MPI wrappers with 64-bit counts (src/MPI.hpp).
 add_executable(test_mpi_wrappers test_mpi_wrappers.cpp)
-target_include_directories(test_mpi_wrappers PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(test_mpi_wrappers PRIVATE EigenExa::PentaSolver)
+target_link_libraries(test_mpi_wrappers PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(mpi_wrappers test_mpi_wrappers)
 if(EIGENEXA_LARGE_TESTS)
     # Messages above 2^31 elements; about 2.2 GB per process.
@@ -38,10 +53,14 @@ if(EIGENEXA_LARGE_TESTS)
     set_tests_properties(mpi_wrappers_large PROPERTIES PROCESSORS 2 TIMEOUT 1200 LABELS large)
 endif()
 
+# --- Integer helpers (src/Math.hpp).
+add_executable(test_math test_math.cpp)
+target_link_libraries(test_math PRIVATE eigenexa_test_support)
+add_test(NAME math COMMAND test_math)
+
 # --- LocalLayout (include/EigenExa/LocalLayout.hpp) and the cache padding.
 add_executable(test_local_layout test_local_layout.cpp)
-target_include_directories(test_local_layout PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(test_local_layout PRIVATE EigenExa::PentaSolver)
+target_link_libraries(test_local_layout PRIVATE eigenexa_test_support)
 add_test(NAME local_layout COMMAND test_local_layout)
 
 # --- ProcessGrid (src/ProcessGrid.hpp), also on sub-communicators.
@@ -51,8 +70,7 @@ eigenexa_add_mpi_test(process_grid test_process_grid)
 
 # --- Log and the checked conversion Index -> Lapack::Int (src/Lapack.hpp).
 add_executable(test_log test_log.cpp)
-target_include_directories(test_log PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(test_log PRIVATE EigenExa::PentaSolver)
+target_link_libraries(test_log PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(log test_log)
 
 # Log::fail ends the job with MPI_Abort, so these runs are expected to abort:
@@ -79,17 +97,6 @@ else()
     set_tests_properties(log_overflow PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}1\\] FAIL: n = 1099511627776 does not fit")
 endif()
-
-# --- Test support: deterministic test matrices (support/TestMatrix.hpp) and
-# accuracy measures (support/Verification.hpp). Tests may use
-# library-internal headers from ../src (e.g. Lapack.hpp, ProcessGrid.hpp).
-add_library(eigenexa_test_support STATIC
-    support/TestMatrix.cpp
-    support/Verification.cpp)
-target_include_directories(eigenexa_test_support PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/support"
-    "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(eigenexa_test_support PUBLIC EigenExa::PentaSolver)
 
 add_executable(test_matrix_generator test_matrix_generator.cpp)
 target_link_libraries(test_matrix_generator PRIVATE eigenexa_test_support)
@@ -124,7 +131,7 @@ if(EIGENEXA_WITH_REFERENCE)
     target_link_libraries(eigenexa_reference_shim PUBLIC EigenExa::FortranReference)
 
     add_executable(test_reference_smoke test_reference_smoke.cpp)
-    target_link_libraries(test_reference_smoke PRIVATE eigenexa_reference_shim MPI::MPI_CXX)
+    target_link_libraries(test_reference_smoke PRIVATE eigenexa_reference_shim eigenexa_test_support)
     eigenexa_add_mpi_test(reference_smoke test_reference_smoke)
 
     # LocalLayout and the cache padding equal the reference's.
@@ -237,3 +244,24 @@ add_test(NAME vector_redistribution.np6
                  ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_vector_redistribution> ${MPIEXEC_POSTFLAGS})
 set_tests_properties(vector_redistribution.np6 PROPERTIES
     PROCESSORS 6 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
+
+# --- Pentadiagonal reduction (src/PentadiagonalReduction.hpp; roadmap phase 4):
+# lockstep with the reference's eigen_prd, driven part by part; with 1 and 2
+# OpenMP threads, and on a 2 x 3 grid (6 processes).
+if(EIGENEXA_WITH_REFERENCE)
+    add_executable(test_pentadiagonal_reduction test_pentadiagonal_reduction.cpp)
+    target_link_libraries(test_pentadiagonal_reduction PRIVATE eigenexa_test_support eigenexa_reference_shim)
+    eigenexa_add_mpi_test(pentadiagonal_reduction test_pentadiagonal_reduction)
+    foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
+        add_test(NAME pentadiagonal_reduction_threads.np${np}
+                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                         ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(pentadiagonal_reduction_threads.np${np} PROPERTIES
+            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 300)
+    endforeach()
+    add_test(NAME pentadiagonal_reduction.np6
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(pentadiagonal_reduction.np6 PROPERTIES
+        PROCESSORS 6 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
+endif()

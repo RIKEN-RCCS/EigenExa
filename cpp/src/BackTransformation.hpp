@@ -55,17 +55,10 @@ namespace EigenExa
 
 class ProcessGrid;
 
-namespace Testing
-{
-class BackTransformationAccess;  // Test access to the parts (defined in tests/test_back_transformation.cpp).
-}
-
 /// Back-transformation of the eigenvectors for one matrix size; owns its workspace.
 class BackTransformation
 {
-private:
-    friend class Testing::BackTransformationAccess;
-
+protected:
     /// Largest block size (the reference's nsm).
     static constexpr Index kMaxBlockSize = 256;
 

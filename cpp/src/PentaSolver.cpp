@@ -8,6 +8,7 @@
 #include "EigenExa/Config.hpp"
 #include "EigenExa/Log.hpp"
 #include "MPI.hpp"
+#include "Math.hpp"
 #include "ProcessGrid.hpp"
 #include "Scaling.hpp"
 
@@ -136,7 +137,7 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     // parts of length lde, a multiple of 4 as in the reference: nme).
     double t1 = MPI_Wtime();
     m_timings.scaling = t1 - t0;
-    const Index lde = ((n - 1) / 4 + 1) * 4;
+    const Index lde = Math::roundUp(n, 4);
     std::vector<double> d(static_cast<std::size_t>(n));
     std::vector<double> e(static_cast<std::size_t>(2 * lde));
     FortranStages::reduction(n, a, lda, d.data(), e.data(), lde, m_options.reductionBlockSize);

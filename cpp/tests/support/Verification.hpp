@@ -21,6 +21,8 @@
 
 #include "EigenExa/Types.hpp"
 
+#include <vector>
+
 namespace EigenExa::Testing
 {
 
@@ -71,6 +73,19 @@ public:
      * @return The orthogonality error (0 for n = 0).
      */
     static double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz);
+
+    /**
+     * @brief Serial reference: all eigenvalues (ascending) and, if @p z is
+     *        not null, the eigenvectors of a full symmetric matrix, with
+     *        LAPACK DSYEVD (lower triangle).
+     * @param n Matrix size.
+     * @param a The matrix, column-major, leading dimension n (a copy is used).
+     * @param w Output: the n eigenvalues.
+     * @param z Output if not null: the eigenvectors, column-major, n x n.
+     * @return DSYEVD's info: 0 on success.
+     */
+    static Lapack::Int serialEigensystem(Index n, std::vector<double> a, std::vector<double>& w,
+                                         std::vector<double>* z);
 };
 
 }  // namespace EigenExa::Testing

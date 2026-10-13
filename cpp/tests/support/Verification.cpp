@@ -4,10 +4,12 @@
  */
 #include "Verification.hpp"
 
+#include "Math.hpp"
 #include "TestMatrix.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 namespace EigenExa::Testing
@@ -48,8 +50,8 @@ double Verification::relativeResidual(const ProcessGrid& grid, Index n, const do
     {
         return 0.0;
     }
-    const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
-    const Index localCols = TestMatrix::cyclicLocalCount(n, grid.cols(), grid.myCol());
+    const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
+    const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
     const Index ldr = std::max<Index>(localRows, 1);
     std::vector<double> r(static_cast<std::size_t>(ldr * std::max<Index>(localCols, 1)), 0.0);
 
@@ -86,8 +88,8 @@ double Verification::orthogonalityError(const ProcessGrid& grid, Index n, const 
     {
         return 0.0;
     }
-    const Index localRows = TestMatrix::cyclicLocalCount(n, grid.rows(), grid.myRow());
-    const Index localCols = TestMatrix::cyclicLocalCount(n, grid.cols(), grid.myCol());
+    const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
+    const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
     const Index ldg = std::max<Index>(localRows, 1);
     std::vector<double> g(static_cast<std::size_t>(ldg * std::max<Index>(localCols, 1)), 0.0);
 
@@ -116,6 +118,27 @@ double Verification::orthogonalityError(const ProcessGrid& grid, Index n, const 
     }
 
     return frobeniusNorm(n, g.data(), descG) / static_cast<double>(n);
+}
+
+Lapack::Int Verification::serialEigensystem(Index n, std::vector<double> a, std::vector<double>& w,
+                                            std::vector<double>* z)
+{
+    const char* job = z != nullptr ? "V" : "N";
+    const Lapack::Int nn = Lapack::toInt(n, "n", MPI_COMM_SELF);
+    w.assign(static_cast<std::size_t>(n), 0.0);
+    Lapack::Int lwork = -1, liwork = -1, info = 0, iworkQuery = 0;
+    double workQuery = 0.0;
+    dsyevd_(job, "L", &nn, a.data(), &nn, w.data(), &workQuery, &lwork, &iworkQuery, &liwork, &info, 1, 1);
+    lwork = static_cast<Lapack::Int>(workQuery);
+    liwork = iworkQuery;
+    std::vector<double> work(static_cast<std::size_t>(lwork));
+    std::vector<Lapack::Int> iwork(static_cast<std::size_t>(liwork));
+    dsyevd_(job, "L", &nn, a.data(), &nn, w.data(), work.data(), &lwork, iwork.data(), &liwork, &info, 1, 1);
+    if (z != nullptr)
+    {
+        *z = std::move(a);
+    }
+    return info;
 }
 
 }  // namespace EigenExa::Testing

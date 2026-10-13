@@ -27,9 +27,11 @@
  */
 #pragma once
 
+#include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/Types.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace EigenExa::Testing
 {
@@ -57,26 +59,14 @@ public:
     static double element(std::uint64_t seed, Index i, Index j);
 
     /**
-     * @brief Number of global indices in [0, n) owned by process @p iProc out of
-     *        @p nProcs in the element-cyclic distribution.
-     *
-     * Global index g is owned by process g mod nProcs, as local index g div nProcs.
-     *
-     * @param n      Global size.
-     * @param nProcs Number of processes along this dimension.
-     * @param iProc  Process coordinate along this dimension, 0 <= iProc < nProcs.
-     * @return Number of local indices.
-     */
-    static Index cyclicLocalCount(Index n, Index nProcs, Index iProc);
-
-    /**
      * @brief Fills one process's part of the test matrix, element-cyclic layout.
      *
      * This is EigenExa's 2D distribution: global row i belongs to grid row
      * i mod gridRows (local row i div gridRows), global column j to grid column
      * j mod gridCols (local column j div gridCols). The local part is stored
-     * column-major with leading dimension @p ld. Padding (local rows beyond the
-     * owned ones, up to @p ld) is not touched.
+     * column-major with leading dimension @p ld, each element multiplied by
+     * @p magnitude. Padding (local rows beyond the owned ones, up to @p ld)
+     * is not touched.
      *
      * @param n         Global matrix size.
      * @param seed      Seed selecting the matrix.
@@ -86,11 +76,30 @@ public:
      * @param myGridCol This process's grid column, 0 <= myGridCol < gridCols.
      * @param local     Local array, at least ld * (number of local columns) elements.
      * @param ld        Leading dimension, at least the number of local rows.
+     * @param magnitude Factor applied to the elements.
      */
     static void fillLocal(Index n, std::uint64_t seed,
                           Index gridRows, Index gridCols,
                           Index myGridRow, Index myGridCol,
-                          double* local, Index ld);
+                          double* local, Index ld, double magnitude = 1.0);
+
+    /**
+     * @brief This process's part of @p magnitude times the test matrix, in a
+     *        new array of ld * layout.colCapacity() doubles, leading dimension
+     *        @p ld; all other entries (padding rows and columns) are
+     *        @p padding.
+     * @param n         Global matrix size.
+     * @param seed      Seed selecting the matrix.
+     * @param layout    This process's layout of the n x n matrix.
+     * @param ld        Leading dimension, at least layout.localRows().
+     * @param magnitude Factor applied to the matrix elements.
+     * @param padding   Value of the entries outside the local part.
+     */
+    static std::vector<double> local(Index n, std::uint64_t seed, const LocalLayout& layout, Index ld,
+                                     double magnitude = 1.0, double padding = 0.0);
+
+    /// @brief The full n x n test matrix, column-major (leading dimension n).
+    static std::vector<double> full(Index n, std::uint64_t seed);
 };
 
 }  // namespace EigenExa::Testing

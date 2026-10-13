@@ -33,8 +33,10 @@
  * resident memory of the largest process, measured right after the solves
  * (before the accuracy check).
  */
+#include "EigenExa/Log.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "ProcessGrid.hpp"
+#include "RawFile.hpp"
 #include "Reference.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
@@ -46,356 +48,346 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 
-using EigenExa::Index;
-using EigenExa::LocalLayout;
-using EigenExa::PentaSolver;
-using namespace EigenExa::Testing;
-
-namespace
+namespace EigenExa::Benchmarks
 {
 
-struct Options
-{
-    std::string impl = "penta";
-    Index n = 1000;
-    std::uint64_t seed = 1;
-    double magnitude = 1.0;
-    char order = 'C';
-    int mForward = 48;
-    int mBackward = 128;
-    int repeat = 1;
-    bool check = false;
-    std::string eigenvaluesFile;
-    double tolResidual = 1e-12;
-    double tolOrthogonality = 1e-12;
-};
+using Testing::RawFile;
+using Testing::TestMatrix;
+using Testing::Verification;
 
-Options parse(int argc, char** argv, int rank)
-{
-    Options o;
-    for (int i = 1; i < argc; ++i)
-    {
-        const std::string arg = argv[i];
-        const bool hasValue = i + 1 < argc;
-        if (arg == "--impl" && hasValue)
-        {
-            o.impl = argv[++i];
-        }
-        else if (arg == "--n" && hasValue)
-        {
-            o.n = std::strtoll(argv[++i], nullptr, 10);
-        }
-        else if (arg == "--seed" && hasValue)
-        {
-            o.seed = std::strtoull(argv[++i], nullptr, 10);
-        }
-        else if (arg == "--magnitude" && hasValue)
-        {
-            o.magnitude = std::strtod(argv[++i], nullptr);
-        }
-        else if (arg == "--order" && hasValue)
-        {
-            o.order = argv[++i][0];
-        }
-        else if (arg == "--mf" && hasValue)
-        {
-            o.mForward = std::atoi(argv[++i]);
-        }
-        else if (arg == "--mb" && hasValue)
-        {
-            o.mBackward = std::atoi(argv[++i]);
-        }
-        else if (arg == "--repeat" && hasValue)
-        {
-            o.repeat = std::max(1, std::atoi(argv[++i]));
-        }
-        else if (arg == "--check")
-        {
-            o.check = true;
-        }
-        else if (arg == "--eigenvalues" && hasValue)
-        {
-            o.eigenvaluesFile = argv[++i];
-        }
-        else if (arg == "--tol-residual" && hasValue)
-        {
-            o.tolResidual = std::strtod(argv[++i], nullptr);
-        }
-        else if (arg == "--tol-orthogonality" && hasValue)
-        {
-            o.tolOrthogonality = std::strtod(argv[++i], nullptr);
-        }
-        else
-        {
-            if (rank == 0)
-            {
-                std::fprintf(stderr, "unknown or incomplete option: %s\n", arg.c_str());
-            }
-            MPI_Abort(MPI_COMM_WORLD, 2);
-        }
-    }
-    if (o.impl != "penta" && o.impl != "reference")
-    {
-        if (rank == 0)
-        {
-            std::fprintf(stderr, "--impl must be penta or reference\n");
-        }
-        MPI_Abort(MPI_COMM_WORLD, 2);
-    }
-    if (o.n <= 0 || o.n > std::numeric_limits<int>::max())
-    {
-        if (rank == 0)
-        {
-            std::fprintf(stderr, "--n must be in [1, 2^31) (32-bit Fortran stages)\n");
-        }
-        MPI_Abort(MPI_COMM_WORLD, 2);
-    }
-    return o;
-}
-
-/// Peak resident memory of this process in MiB.
-double peakRssMiB()
-{
-    rusage usage{};
-    getrusage(RUSAGE_SELF, &usage);
-#if defined(__APPLE__)
-    return static_cast<double>(usage.ru_maxrss) / (1024.0 * 1024.0);  // bytes
-#else
-    return static_cast<double>(usage.ru_maxrss) / 1024.0;  // kilobytes
-#endif
-}
-
-/**
- * One of the two solvers behind a common interface: process grid, local
- * array dimensions and solve(). The solver lives as long as this object.
- */
-class Solver
+/// The solver benchmark (static members only).
+class SolverBenchmark
 {
 private:
-    const Options& m_options;
-    std::unique_ptr<PentaSolver> m_penta;  // null for the reference
-    int m_gridRows = 0;
-    int m_gridCols = 0;
-    int m_myRow = 0;
-    int m_myCol = 0;
-    Index m_ld = 0;
-    Index m_colCapacity = 0;
+    /// Name in the messages about the command line.
+    static inline const std::string kProgram = "benchmark_solver";
+
+    struct Options
+    {
+        std::string impl = "penta";
+        Index n = 1000;
+        std::uint64_t seed = 1;
+        double magnitude = 1.0;
+        char order = 'C';
+        int mForward = 48;
+        int mBackward = 128;
+        int repeat = 1;
+        bool check = false;
+        std::string eigenvaluesFile;
+        double tolResidual = 1e-12;
+        double tolOrthogonality = 1e-12;
+    };
+
+    /// The options from the command line; ends the job (Log::fail, error code 2) on a wrong one.
+    static Options parse(int argc, char** argv)
+    {
+        Options o;
+        for (int i = 1; i < argc; ++i)
+        {
+            const std::string arg = argv[i];
+            const bool hasValue = i + 1 < argc;
+            if (arg == "--impl" && hasValue)
+            {
+                o.impl = argv[++i];
+            }
+            else if (arg == "--n" && hasValue)
+            {
+                o.n = std::strtoll(argv[++i], nullptr, 10);
+            }
+            else if (arg == "--seed" && hasValue)
+            {
+                o.seed = std::strtoull(argv[++i], nullptr, 10);
+            }
+            else if (arg == "--magnitude" && hasValue)
+            {
+                o.magnitude = std::strtod(argv[++i], nullptr);
+            }
+            else if (arg == "--order" && hasValue)
+            {
+                o.order = argv[++i][0];
+            }
+            else if (arg == "--mf" && hasValue)
+            {
+                o.mForward = std::atoi(argv[++i]);
+            }
+            else if (arg == "--mb" && hasValue)
+            {
+                o.mBackward = std::atoi(argv[++i]);
+            }
+            else if (arg == "--repeat" && hasValue)
+            {
+                o.repeat = std::max(1, std::atoi(argv[++i]));
+            }
+            else if (arg == "--check")
+            {
+                o.check = true;
+            }
+            else if (arg == "--eigenvalues" && hasValue)
+            {
+                o.eigenvaluesFile = argv[++i];
+            }
+            else if (arg == "--tol-residual" && hasValue)
+            {
+                o.tolResidual = std::strtod(argv[++i], nullptr);
+            }
+            else if (arg == "--tol-orthogonality" && hasValue)
+            {
+                o.tolOrthogonality = std::strtod(argv[++i], nullptr);
+            }
+            else
+            {
+                Log::fail(kProgram + ": unknown or incomplete option: " + arg, MPI_COMM_WORLD, 2);
+            }
+        }
+        if (o.impl != "penta" && o.impl != "reference")
+        {
+            Log::fail(kProgram + ": --impl must be penta or reference", MPI_COMM_WORLD, 2);
+        }
+        if (o.n <= 0 || o.n > std::numeric_limits<int>::max())
+        {
+            Log::fail(kProgram + ": --n must be in [1, 2^31) (32-bit Fortran stages)", MPI_COMM_WORLD, 2);
+        }
+        return o;
+    }
+
+    /// Peak resident memory of this process in MiB.
+    static double peakRssMiB()
+    {
+        rusage usage{};
+        getrusage(RUSAGE_SELF, &usage);
+#if defined(__APPLE__)
+        return static_cast<double>(usage.ru_maxrss) / (1024.0 * 1024.0);  // bytes
+#else
+        return static_cast<double>(usage.ru_maxrss) / 1024.0;  // kilobytes
+#endif
+    }
+
+    /**
+     * One of the two solvers behind a common interface: process grid, local
+     * array dimensions and solve(). The solver lives as long as this object.
+     */
+    class Solver
+    {
+    private:
+        const Options& m_options;
+        std::unique_ptr<PentaSolver> m_penta;  // null for the reference
+        int m_gridRows = 0;
+        int m_gridCols = 0;
+        int m_myRow = 0;
+        int m_myCol = 0;
+        Index m_ld = 0;
+        Index m_colCapacity = 0;
+
+    public:
+        explicit Solver(const Options& o)
+            : m_options(o)
+        {
+            if (o.impl == "penta")
+            {
+                PentaSolver::Options options;
+                options.reductionBlockSize = o.mForward;
+                options.backTransformBlockSize = o.mBackward;
+                options.gridOrder = EigenExa::ProcessGrid::orderFromLetter(o.order);
+                m_penta = std::make_unique<PentaSolver>(MPI_COMM_WORLD, options);
+                const LocalLayout layout = m_penta->layout(o.n);
+                m_gridRows = layout.gridRows();
+                m_gridCols = layout.gridCols();
+                m_myRow = layout.myGridRow();
+                m_myCol = layout.myGridCol();
+                m_ld = layout.ld();
+                m_colCapacity = layout.colCapacity();
+            }
+            else
+            {
+                eigenexa_reference_init(MPI_Comm_c2f(MPI_COMM_WORLD), o.order);
+                eigenexa_reference_get_grid(&m_gridRows, &m_gridCols, &m_myRow, &m_myCol);
+                int nx = 0, ny = 0;
+                eigenexa_reference_get_matdims(static_cast<int>(o.n), &nx, &ny, o.mForward, o.mBackward, 'O');
+                if (nx <= 0 || ny <= 0)
+                {
+                    std::fprintf(stderr, "eigen_get_matdims refused n = %lld (nx = %d, ny = %d)\n",
+                                 static_cast<long long>(o.n), nx, ny);
+                    MPI_Abort(MPI_COMM_WORLD, 1);
+                }
+                m_ld = nx;
+                m_colCapacity = ny;
+            }
+        }
+
+        ~Solver()
+        {
+            if (!m_penta)
+            {
+                eigenexa_reference_free();
+            }
+        }
+
+        Solver(const Solver&) = delete;
+        Solver& operator=(const Solver&) = delete;
+
+        int gridRows() const { return m_gridRows; }
+        int gridCols() const { return m_gridCols; }
+        int myRow() const { return m_myRow; }
+        int myCol() const { return m_myCol; }
+        Index ld() const { return m_ld; }
+        Index colCapacity() const { return m_colCapacity; }
+
+        /// Solves; returns the stage times (all -1 for the reference).
+        PentaSolver::Timings solve(double* a, double* w, double* z)
+        {
+            if (m_penta)
+            {
+                m_penta->solve(m_options.n, a, m_ld, w, z, m_ld);
+                return m_penta->lastTimings();
+            }
+            eigenexa_reference_sx(static_cast<int>(m_options.n), a, static_cast<int>(m_ld), w, z,
+                                  static_cast<int>(m_ld), m_options.mForward, m_options.mBackward);
+            return PentaSolver::Timings{-1.0, -1.0, -1.0, -1.0, -1.0};
+        }
+    };
 
 public:
-    explicit Solver(const Options& o) : m_options(o)
+    SolverBenchmark() = delete;
+
+    /// Runs the benchmark; returns the exit code (1 if the accuracy check failed).
+    static int run(int argc, char** argv)
     {
-        if (o.impl == "penta")
+        int provided = MPI_THREAD_SINGLE;
+        MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+        int rank = 0;
+        int size = 0;
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+        const Options o = parse(argc, argv);
+        bool passed = true;
+        double bestTime = std::numeric_limits<double>::infinity();
+        double sumTime = 0.0;
+        double bestStages[4] = {-1.0, -1.0, -1.0, -1.0};
+        double peakRss = 0.0;
+        double residual = -1.0, orthogonality = -1.0;
+        int gridRows = 0, gridCols = 0;
+
         {
-            PentaSolver::Options options;
-            options.reductionBlockSize = o.mForward;
-            options.backTransformBlockSize = o.mBackward;
-            options.gridOrder = o.order == 'R' ? EigenExa::GridOrder::RowMajor : EigenExa::GridOrder::ColumnMajor;
-            m_penta = std::make_unique<PentaSolver>(MPI_COMM_WORLD, options);
-            const LocalLayout layout = m_penta->layout(o.n);
-            m_gridRows = layout.gridRows();
-            m_gridCols = layout.gridCols();
-            m_myRow = layout.myGridRow();
-            m_myCol = layout.myGridCol();
-            m_ld = layout.ld();
-            m_colCapacity = layout.colCapacity();
-        }
-        else
-        {
-            eigenexa_reference_init(MPI_Comm_c2f(MPI_COMM_WORLD), o.order);
-            eigenexa_reference_get_grid(&m_gridRows, &m_gridCols, &m_myRow, &m_myCol);
-            int nx = 0, ny = 0;
-            eigenexa_reference_get_matdims(static_cast<int>(o.n), &nx, &ny, o.mForward, o.mBackward, 'O');
-            if (nx <= 0 || ny <= 0)
-            {
-                std::fprintf(stderr, "eigen_get_matdims refused n = %lld (nx = %d, ny = %d)\n",
-                             static_cast<long long>(o.n), nx, ny);
-                MPI_Abort(MPI_COMM_WORLD, 1);
-            }
-            m_ld = nx;
-            m_colCapacity = ny;
-        }
-    }
+            Solver solver(o);
+            gridRows = solver.gridRows();
+            gridCols = solver.gridCols();
+            const Index ld = solver.ld();
+            const std::size_t localSize = static_cast<std::size_t>(ld * solver.colCapacity());
+            std::vector<double> a(localSize);
+            std::vector<double> z(localSize);
+            std::vector<double> w(static_cast<std::size_t>(o.n));
 
-    ~Solver()
-    {
-        if (!m_penta)
-        {
-            eigenexa_reference_free();
-        }
-    }
-
-    Solver(const Solver&) = delete;
-    Solver& operator=(const Solver&) = delete;
-
-    int gridRows() const { return m_gridRows; }
-    int gridCols() const { return m_gridCols; }
-    int myRow() const { return m_myRow; }
-    int myCol() const { return m_myCol; }
-    Index ld() const { return m_ld; }
-    Index colCapacity() const { return m_colCapacity; }
-
-    /// Solves; returns the stage times (all -1 for the reference).
-    PentaSolver::Timings solve(double* a, double* w, double* z)
-    {
-        if (m_penta)
-        {
-            m_penta->solve(m_options.n, a, m_ld, w, z, m_ld);
-            return m_penta->lastTimings();
-        }
-        eigenexa_reference_sx(static_cast<int>(m_options.n), a, static_cast<int>(m_ld), w, z,
-                              static_cast<int>(m_ld), m_options.mForward, m_options.mBackward);
-        return PentaSolver::Timings{-1.0, -1.0, -1.0, -1.0, -1.0};
-    }
-};
-
-}  // namespace
-
-int main(int argc, char** argv)
-{
-    int provided = MPI_THREAD_SINGLE;
-    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
-    int rank = 0;
-    int size = 0;
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-    MPI_Comm_size(MPI_COMM_WORLD, &size);
-
-    const Options o = parse(argc, argv, rank);
-    bool passed = true;
-    double bestTime = std::numeric_limits<double>::infinity();
-    double sumTime = 0.0;
-    double bestStages[4] = {-1.0, -1.0, -1.0, -1.0};
-    double peakRss = 0.0;
-    double residual = -1.0, orthogonality = -1.0;
-    int gridRows = 0, gridCols = 0;
-
-    {
-        Solver solver(o);
-        gridRows = solver.gridRows();
-        gridCols = solver.gridCols();
-        const Index ld = solver.ld();
-        const std::size_t localSize = static_cast<std::size_t>(ld * solver.colCapacity());
-        std::vector<double> a(localSize);
-        std::vector<double> z(localSize);
-        std::vector<double> w(static_cast<std::size_t>(o.n));
-
-        if (rank == 0)
-        {
-            std::printf("%s: n = %lld, seed = %llu, p = %d (grid %d x %d, order %c), %d thread(s), "
-                        "ld = %lld, column capacity = %lld, mf = %d, mb = %d\n",
-                        o.impl == "penta" ? "PentaSolver" : "reference eigen_sx", static_cast<long long>(o.n),
-                        static_cast<unsigned long long>(o.seed), size, gridRows, gridCols, o.order,
-                        omp_get_max_threads(), static_cast<long long>(ld),
-                        static_cast<long long>(solver.colCapacity()), o.mForward, o.mBackward);
-            std::fflush(stdout);
-        }
-
-        // The test matrix times the magnitude.
-        const auto fill = [&]()
-        {
-            TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, solver.myRow(), solver.myCol(), a.data(), ld);
-            if (o.magnitude != 1.0)
-            {
-                for (double& value : a)
-                {
-                    value *= o.magnitude;
-                }
-            }
-        };
-
-        for (int r = 0; r < o.repeat; ++r)
-        {
-            fill();
-            MPI_Barrier(MPI_COMM_WORLD);
-            const double t0 = MPI_Wtime();
-            const PentaSolver::Timings timings = solver.solve(a.data(), w.data(), z.data());
-            MPI_Barrier(MPI_COMM_WORLD);
-            const double t = MPI_Wtime() - t0;
-
-            // Stage times: maximum over the processes.
-            double stages[4] = {timings.scaling, timings.reduction, timings.divideAndConquer,
-                                timings.backTransformation};
-            MPI_Allreduce(MPI_IN_PLACE, stages, 4, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-            if (t < bestTime)
-            {
-                bestTime = t;
-                std::copy(stages, stages + 4, bestStages);
-            }
-            sumTime += t;
-            if (rank == 0 && (o.repeat > 1 || o.impl == "penta"))
-            {
-                std::printf("  solve %d: %.3f s", r + 1, t);
-                if (o.impl == "penta")
-                {
-                    std::printf(" (scaling %.3f, reduction %.3f, D&C %.3f, back-transformation %.3f)", stages[0],
-                                stages[1], stages[2], stages[3]);
-                }
-                std::printf("\n");
-                std::fflush(stdout);
-            }
-        }
-
-        peakRss = peakRssMiB();
-        MPI_Allreduce(MPI_IN_PLACE, &peakRss, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-
-        if (o.check)
-        {
-            const EigenExa::ProcessGrid grid(MPI_COMM_WORLD, o.order == 'R' ? EigenExa::GridOrder::RowMajor
-                                                                           : EigenExa::GridOrder::ColumnMajor);
-            if (grid.rows() != gridRows || grid.cols() != gridCols || grid.myRow() != solver.myRow() ||
-                grid.myCol() != solver.myCol())
-            {
-                std::fprintf(stderr, "rank %d: ProcessGrid differs from the solver's grid\n", rank);
-                MPI_Abort(MPI_COMM_WORLD, 1);
-            }
-            fill();  // A was destroyed
-            residual = Verification::relativeResidual(grid, o.n, a.data(), ld, w.data(), z.data(), ld);
-            orthogonality = Verification::orthogonalityError(grid, o.n, z.data(), ld);
-            passed = residual <= o.tolResidual && orthogonality <= o.tolOrthogonality;
             if (rank == 0)
             {
-                std::printf("residual %.3e (tolerance %.0e), orthogonality %.3e (tolerance %.0e): %s\n",
-                            residual, o.tolResidual, orthogonality, o.tolOrthogonality,
-                            passed ? "ok" : "FAILED");
+                std::printf("%s: n = %lld, seed = %llu, p = %d (grid %d x %d, order %c), %d thread(s), "
+                            "ld = %lld, column capacity = %lld, mf = %d, mb = %d\n",
+                            o.impl == "penta" ? "PentaSolver" : "reference eigen_sx", static_cast<long long>(o.n),
+                            static_cast<unsigned long long>(o.seed), size, gridRows, gridCols, o.order,
+                            omp_get_max_threads(), static_cast<long long>(ld),
+                            static_cast<long long>(solver.colCapacity()), o.mForward, o.mBackward);
+                std::fflush(stdout);
             }
-        }
 
-        if (rank == 0 && !o.eigenvaluesFile.empty())
-        {
-            std::FILE* file = std::fopen(o.eigenvaluesFile.c_str(), "wb");
-            if (file == nullptr || std::fwrite(w.data(), sizeof(double), w.size(), file) != w.size())
+            // The test matrix times the magnitude.
+            const auto fill = [&]()
+            {
+                TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, solver.myRow(), solver.myCol(), a.data(), ld,
+                                      o.magnitude);
+            };
+
+            for (int r = 0; r < o.repeat; ++r)
+            {
+                fill();
+                MPI_Barrier(MPI_COMM_WORLD);
+                const double t0 = MPI_Wtime();
+                const PentaSolver::Timings timings = solver.solve(a.data(), w.data(), z.data());
+                MPI_Barrier(MPI_COMM_WORLD);
+                const double t = MPI_Wtime() - t0;
+
+                // Stage times: maximum over the processes.
+                double stages[4] = {timings.scaling, timings.reduction, timings.divideAndConquer,
+                                    timings.backTransformation};
+                MPI_Allreduce(MPI_IN_PLACE, stages, 4, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+                if (t < bestTime)
+                {
+                    bestTime = t;
+                    std::copy(stages, stages + 4, bestStages);
+                }
+                sumTime += t;
+                if (rank == 0 && (o.repeat > 1 || o.impl == "penta"))
+                {
+                    std::printf("  solve %d: %.3f s", r + 1, t);
+                    if (o.impl == "penta")
+                    {
+                        std::printf(" (scaling %.3f, reduction %.3f, D&C %.3f, back-transformation %.3f)", stages[0],
+                                    stages[1], stages[2], stages[3]);
+                    }
+                    std::printf("\n");
+                    std::fflush(stdout);
+                }
+            }
+
+            peakRss = peakRssMiB();
+            MPI_Allreduce(MPI_IN_PLACE, &peakRss, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+
+            if (o.check)
+            {
+                const ProcessGrid grid(MPI_COMM_WORLD, ProcessGrid::orderFromLetter(o.order));
+                if (grid.rows() != gridRows || grid.cols() != gridCols || grid.myRow() != solver.myRow() ||
+                    grid.myCol() != solver.myCol())
+                {
+                    std::fprintf(stderr, "rank %d: ProcessGrid differs from the solver's grid\n", rank);
+                    MPI_Abort(MPI_COMM_WORLD, 1);
+                }
+                fill();  // A was destroyed
+                residual = Verification::relativeResidual(grid, o.n, a.data(), ld, w.data(), z.data(), ld);
+                orthogonality = Verification::orthogonalityError(grid, o.n, z.data(), ld);
+                passed = residual <= o.tolResidual && orthogonality <= o.tolOrthogonality;
+                if (rank == 0)
+                {
+                    std::printf("residual %.3e (tolerance %.0e), orthogonality %.3e (tolerance %.0e): %s\n", residual,
+                                o.tolResidual, orthogonality, o.tolOrthogonality, passed ? "ok" : "FAILED");
+                }
+            }
+
+            if (rank == 0 && !o.eigenvaluesFile.empty() &&
+                !RawFile::writeDoubles(o.eigenvaluesFile, w.data(), w.size()))
             {
                 std::fprintf(stderr, "cannot write %s\n", o.eigenvaluesFile.c_str());
                 passed = false;
             }
-            if (file != nullptr)
-            {
-                std::fclose(file);
-            }
+        }  // the solver is released here, before MPI_Finalize
+
+        if (rank == 0)
+        {
+            const double nominalFlops =
+                10.0 / 3.0 * static_cast<double>(o.n) * static_cast<double>(o.n) * static_cast<double>(o.n);
+            std::printf("RESULT impl=%s n=%lld seed=%llu p=%d grid=%dx%d order=%c threads=%d "
+                        "time=%.6f mean_time=%.6f nominal_gflops=%.3f "
+                        "scaling=%.6f reduction=%.6f dc=%.6f backtransform=%.6f "
+                        "peak_rss_mib=%.1f residual=%.3e orthogonality=%.3e\n",
+                        o.impl.c_str(), static_cast<long long>(o.n), static_cast<unsigned long long>(o.seed), size,
+                        gridRows, gridCols, o.order, omp_get_max_threads(), bestTime, sumTime / o.repeat,
+                        1e-9 * nominalFlops / bestTime, bestStages[0], bestStages[1], bestStages[2], bestStages[3],
+                        peakRss, residual, orthogonality);
         }
-    }  // the solver is released here, before MPI_Finalize
 
-    if (rank == 0)
-    {
-        const double nominalFlops = 10.0 / 3.0 * static_cast<double>(o.n) * static_cast<double>(o.n) *
-                                    static_cast<double>(o.n);
-        std::printf("RESULT impl=%s n=%lld seed=%llu p=%d grid=%dx%d order=%c threads=%d "
-                    "time=%.6f mean_time=%.6f nominal_gflops=%.3f "
-                    "scaling=%.6f reduction=%.6f dc=%.6f backtransform=%.6f "
-                    "peak_rss_mib=%.1f residual=%.3e orthogonality=%.3e\n",
-                    o.impl.c_str(), static_cast<long long>(o.n), static_cast<unsigned long long>(o.seed), size,
-                    gridRows, gridCols, o.order, omp_get_max_threads(), bestTime, sumTime / o.repeat,
-                    1e-9 * nominalFlops / bestTime, bestStages[0], bestStages[1], bestStages[2], bestStages[3],
-                    peakRss, residual, orthogonality);
+        int ok = passed ? 1 : 0;
+        MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+        MPI_Finalize();
+        return ok ? 0 : 1;
     }
+};
 
-    int ok = passed ? 1 : 0;
-    MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
-    MPI_Finalize();
-    return ok ? 0 : 1;
+}  // namespace EigenExa::Benchmarks
+
+int main(int argc, char** argv)
+{
+    return EigenExa::Benchmarks::SolverBenchmark::run(argc, argv);
 }
