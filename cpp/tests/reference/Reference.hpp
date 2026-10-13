@@ -118,4 +118,32 @@ void trbakwy_alloc_buffer(int size);
 void trbakwy_datacast_dbl(int iloopEnd, int m, int i, const double* a, int nma, double* v, int nm, double* ss,
                           int iblk);
 
+// ---- Index helpers and the row-to-column redistribution of the reduction ----
+// They need the reference's state from eigen_init. 1-based indices.
+
+/**
+ * @brief The reference's eigen_diag_loop_info: this process's diagonal
+ *        elements (g, g), @p lstart <= g <= @p lend, are at local column
+ *        istart + k * istep and local row jstart + k * jstep for
+ *        k = kstart .. kend (none if kend < kstart). The reference uses
+ *        lstart = 1 only.
+ */
+void eigenexa_reference_diag_loop_info(int lstart, int lend, int* kstart, int* kend, int* istart, int* istep,
+                                       int* jstart, int* jstep);
+
+/// @brief The reference's eigen_vector_zeropad_x(v, length).
+void eigenexa_reference_zeropad_x(double* v, int length);
+
+/// @brief The reference's eigen_vector_zeropad_y(v, length).
+void eigenexa_reference_zeropad_y(double* v, int length);
+
+/**
+ * @brief The reference's datacast_dbl2 (C++ in src/comm/comm.hpp: datacast2):
+ *        copies the row-distributed vectors urX, uiX of global length *n to
+ *        the column distribution in urY, uiY. uT and uS are work arrays of
+ *        2 * *n doubles; *colId only selects a timer.
+ */
+void comm_datacast_dbl2(double* urY, double* uiY, double* urX, double* uiX, double* uT, double* uS, int* n,
+                        int* colId);
+
 }

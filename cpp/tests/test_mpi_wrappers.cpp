@@ -3,7 +3,7 @@
  * @brief Tests of the MPI wrappers with 64-bit counts (src/MPI.hpp).
  *
  * Every wrapper (bcast, allreduce, allreduceInPlace, send/recv, isend/irecv,
- * allgather) is run on small, exactly checked data in three modes:
+ * allgather, allgatherv) is run on small, exactly checked data in three modes:
  *  - default: classic MPI calls (counts below the chunk limit);
  *  - chunk limit 7, large-count functions allowed: the MPI-4 `_c` functions
  *    (only if the MPI library has them, otherwise this mode is skipped);
@@ -21,6 +21,7 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -207,6 +208,40 @@ void checkAll(Index n, const std::string& mode, const std::string& type)
                 }
             }
         }
+    }
+
+    // allgatherv: process p contributes n - p elements (none for p >= n),
+    // stored in reverse rank order with a gap of 2 elements after each.
+    {
+        std::vector<Index> counts(static_cast<std::size_t>(size));
+        std::vector<Index> displacements(static_cast<std::size_t>(size));
+        Index offset = 0;
+        for (int p = size - 1; p >= 0; --p)
+        {
+            counts[static_cast<std::size_t>(p)] = std::max<Index>(n - p, 0);
+            displacements[static_cast<std::size_t>(p)] = offset;
+            offset += counts[static_cast<std::size_t>(p)] + 2;
+        }
+        for (Index i = 0; i < n; ++i)
+        {
+            contribution[static_cast<std::size_t>(i)] = value<T>(rank, i);
+        }
+        std::vector<T> gathered(static_cast<std::size_t>(offset) + 1, T(-1));
+        MPI::allgatherv(contribution.data(), gathered.data(), counts.data(), displacements.data(), MPI_COMM_WORLD);
+        bool ok = true;
+        for (int p = 0; p < size; ++p)
+        {
+            const Index first = displacements[static_cast<std::size_t>(p)];
+            const Index count = counts[static_cast<std::size_t>(p)];
+            for (Index i = 0; i < count; ++i)
+            {
+                ok = ok && gathered[static_cast<std::size_t>(first + i)] == value<T>(p, i);
+            }
+            // The gap stays untouched.
+            ok = ok && gathered[static_cast<std::size_t>(first + count)] == T(-1) &&
+                 gathered[static_cast<std::size_t>(first + count + 1)] == T(-1);
+        }
+        check(ok, where + ": allgatherv");
     }
 }
 

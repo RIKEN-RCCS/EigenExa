@@ -11,7 +11,8 @@
 module eigenexa_reference_shim
     use, intrinsic :: iso_c_binding, only : c_int, c_char, c_double
     use eigen_libs_mod, only : eigen_init, eigen_free, eigen_get_matdims, eigen_sx
-    use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id, eigen_get_matdims0, eigen_free0
+    use eigen_libs0_mod, only : eigen_get_procs, eigen_get_id, eigen_get_matdims0, eigen_free0, &
+                                eigen_diag_loop_info, eigen_vector_zeropad_x, eigen_vector_zeropad_y
     use eigen_blacs_mod, only : eigen_blacs_exit
     use eigen_scaling_mod, only : eigen_scaling
     implicit none
@@ -122,5 +123,41 @@ contains
         call eigen_blacs_exit()
         call eigen_free0()
     end subroutine reference_free
+
+    !> Calls eigen_diag_loop_info(lstart, lend, ...) (src/eigen_libs0.F):
+    !> this process's diagonal elements (g, g), lstart <= g <= lend (1-based),
+    !> are at local column i = istart + k * istep and local row
+    !> j = jstart + k * jstep (1-based) for k = kstart .. kend (none if
+    !> kend < kstart). The reference calls it with lstart = 1 only.
+    subroutine reference_diag_loop_info(lstart, lend, kstart, kend, istart, istep, jstart, jstep) &
+            bind(C, name="eigenexa_reference_diag_loop_info")
+        integer(c_int), value, intent(in) :: lstart, lend
+        integer(c_int), intent(out) :: kstart, kend, istart, istep, jstart, jstep
+        integer :: kstart_, kend_, istart_, istep_, jstart_, jstep_
+        call eigen_diag_loop_info(int(lstart), int(lend), kstart_, kend_, istart_, istep_, jstart_, jstep_)
+        kstart = int(kstart_, c_int)
+        kend = int(kend_, c_int)
+        istart = int(istart_, c_int)
+        istep = int(istep_, c_int)
+        jstart = int(jstart_, c_int)
+        jstep = int(jstep_, c_int)
+    end subroutine reference_diag_loop_info
+
+    !> Calls eigen_vector_zeropad_x(v, length): zeroes the padding of a
+    !> row-distributed vector (local entries eigen_loop_end(length, 'X') + 1
+    !> .. eigen_translate_g2l(length, 'X')).
+    subroutine reference_zeropad_x(v, length) bind(C, name="eigenexa_reference_zeropad_x")
+        real(c_double), intent(inout) :: v(*)
+        integer(c_int), value, intent(in) :: length
+        call eigen_vector_zeropad_x(v, int(length))
+    end subroutine reference_zeropad_x
+
+    !> Calls eigen_vector_zeropad_y(v, length): as reference_zeropad_x for a
+    !> column-distributed vector.
+    subroutine reference_zeropad_y(v, length) bind(C, name="eigenexa_reference_zeropad_y")
+        real(c_double), intent(inout) :: v(*)
+        integer(c_int), value, intent(in) :: length
+        call eigen_vector_zeropad_y(v, int(length))
+    end subroutine reference_zeropad_y
 
 end module eigenexa_reference_shim

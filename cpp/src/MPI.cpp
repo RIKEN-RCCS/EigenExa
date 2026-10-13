@@ -7,6 +7,7 @@
 #include "EigenExa/Config.hpp"
 
 #include <algorithm>
+#include <vector>
 
 namespace EigenExa
 {
@@ -254,6 +255,63 @@ void MPI::Typeless::allgather(const void* send, Index countPerProcess, void* rec
         for (int root = 0; root < size; ++root)
         {
             bcast(at(recv, countPerProcess * root, elementSize), countPerProcess, type, elementSize, root, comm);
+        }
+        break;
+    }
+}
+
+void MPI::Typeless::allgatherv(const void* send, void* recv, const Index* counts, const Index* displacements,
+                               MPI_Datatype type, std::size_t elementSize, MPI_Comm comm)
+{
+    int size = 0, rank = 0;
+    MPI_Comm_size(comm, &size);
+    MPI_Comm_rank(comm, &rank);
+    // The receive buffer's extent decides the path: classic counts and
+    // displacements are int.
+    Index extent = 0;
+    for (int p = 0; p < size; ++p)
+    {
+        extent = std::max(extent, displacements[p] + counts[p]);
+    }
+
+    switch (pathFor(extent))
+    {
+    case Path::Classic:
+    {
+        std::vector<int> classicCounts(static_cast<std::size_t>(size));
+        std::vector<int> classicDisplacements(static_cast<std::size_t>(size));
+        for (int p = 0; p < size; ++p)
+        {
+            classicCounts[static_cast<std::size_t>(p)] = static_cast<int>(counts[p]);
+            classicDisplacements[static_cast<std::size_t>(p)] = static_cast<int>(displacements[p]);
+        }
+        MPI_Allgatherv(send, classicCounts[static_cast<std::size_t>(rank)], type, recv, classicCounts.data(),
+                       classicDisplacements.data(), type, comm);
+        break;
+    }
+    case Path::LargeCount:
+    {
+#if EIGENEXA_HAVE_MPI_LARGE_COUNT
+        std::vector<MPI_Count> largeCounts(static_cast<std::size_t>(size));
+        std::vector<MPI_Aint> largeDisplacements(static_cast<std::size_t>(size));
+        for (int p = 0; p < size; ++p)
+        {
+            largeCounts[static_cast<std::size_t>(p)] = static_cast<MPI_Count>(counts[p]);
+            largeDisplacements[static_cast<std::size_t>(p)] = static_cast<MPI_Aint>(displacements[p]);
+        }
+        MPI_Allgatherv_c(send, largeCounts[static_cast<std::size_t>(rank)], type, recv, largeCounts.data(),
+                         largeDisplacements.data(), type, comm);
+#endif
+        break;
+    }
+    case Path::Chunks:
+        // As allgather: copy the own contribution, then one (chunked)
+        // broadcast per process.
+        std::copy_n(static_cast<const char*>(send), static_cast<std::size_t>(counts[rank]) * elementSize,
+                    static_cast<char*>(at(recv, displacements[rank], elementSize)));
+        for (int root = 0; root < size; ++root)
+        {
+            bcast(at(recv, displacements[root], elementSize), counts[root], type, elementSize, root, comm);
         }
         break;
     }

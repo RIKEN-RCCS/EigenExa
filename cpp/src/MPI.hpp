@@ -169,6 +169,16 @@ public:
     template <typename T>
     static void allgather(const T* send, Index countPerProcess, T* recv, MPI_Comm comm);
 
+    /**
+     * @brief Process p contributes counts[p] elements (its own from @p send);
+     *        afterwards recv[displacements[p] .. displacements[p] + counts[p])
+     *        holds the contribution of process p, on every process. Counts may
+     *        be 0; @p counts and @p displacements have one entry per process.
+     */
+    template <typename T>
+    static void allgatherv(const T* send, T* recv, const Index* counts, const Index* displacements,
+                           MPI_Comm comm);
+
     /// True if the MPI library provides the MPI-4 large-count functions.
     static bool largeCountAvailable();
 
@@ -200,6 +210,8 @@ public:
                       int tag, MPI_Comm comm, Requests& requests);
     static void allgather(const void* send, Index countPerProcess, void* recv, MPI_Datatype type,
                           std::size_t elementSize, MPI_Comm comm);
+    static void allgatherv(const void* send, void* recv, const Index* counts, const Index* displacements,
+                           MPI_Datatype type, std::size_t elementSize, MPI_Comm comm);
 };
 
 template <> inline MPI_Datatype MPI::datatypeOf<double>() { return MPI_DOUBLE; }
@@ -256,6 +268,12 @@ template <typename T>
 void MPI::allgather(const T* send, Index countPerProcess, T* recv, MPI_Comm comm)
 {
     Typeless::allgather(send, countPerProcess, recv, datatypeOf<T>(), sizeof(T), comm);
+}
+
+template <typename T>
+void MPI::allgatherv(const T* send, T* recv, const Index* counts, const Index* displacements, MPI_Comm comm)
+{
+    Typeless::allgatherv(send, recv, counts, displacements, datatypeOf<T>(), sizeof(T), comm);
 }
 
 }  // namespace EigenExa

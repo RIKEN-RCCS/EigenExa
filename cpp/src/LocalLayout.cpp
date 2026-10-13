@@ -7,6 +7,7 @@
 #include "CachePadding.hpp"
 
 #include <algorithm>
+#include <numeric>
 
 namespace EigenExa
 {
@@ -17,6 +18,19 @@ Index LocalLayout::workspaceExtent(Index n, Index nProcs, Index blockSize)
     const Index roundedUpPlusOne = ceilDiv(local, blockSize) * blockSize + 1;
     const Index blocksPerProcess = ceilDiv(ceilDiv(n, blockSize), nProcs) * blockSize;
     return std::max(roundedUpPlusOne, blocksPerProcess);
+}
+
+Index LocalLayout::firstDiagonal(int gridRows, int gridCols, int row, int col)
+{
+    const Index period = std::lcm(Index{gridRows}, Index{gridCols});
+    for (Index g = row; g < period; g += gridRows)
+    {
+        if (g % gridCols == col)
+        {
+            return g;
+        }
+    }
+    return -1;
 }
 
 LocalLayout::LocalLayout(Index n, int gridRows, int gridCols, int myGridRow, int myGridCol,
@@ -39,6 +53,10 @@ LocalLayout::LocalLayout(Index n, int gridRows, int gridCols, int myGridRow, int
     const Index rowsNeeded = std::max(workspaceExtent(n, gridRows, blockSize), m_ld);
     const Index colsNeeded = workspaceExtent(n, gridCols, blockSize);
     m_colCapacity = ceilDiv(rowsNeeded * colsNeeded, m_ld);
+
+    // Own diagonal elements.
+    m_diagonalPeriod = std::lcm(Index{gridRows}, Index{gridCols});
+    m_firstDiagonal = firstDiagonal(gridRows, gridCols, myGridRow, myGridCol);
 }
 
 }  // namespace EigenExa

@@ -637,7 +637,7 @@ classic ifort or the Fujitsu compiler (other variants, other order). Any
 simplification (BLAS `dsymv`-like kernels, a thread-count-independent
 sum) belongs to phase 8.
 
-### D21. One `MPI_Allgather` redistributes a vector from rows to columns. **Agreed** (Phase 4 plan)
+### D21. One collective over the grid column redistributes a vector from rows to columns. **Agreed** (Phase 4 plan; refined in step 4.1: `MPI_Allgatherv`)
 
 The reduction often turns a vector distributed like the rows of A (process
 (r, c) holds the elements g with g mod rows = r, the same on every process
@@ -646,14 +646,26 @@ g mod cols = c). The reference's `datacast2` has three paths: copies on a
 1 x c grid, one broadcast per grid column from the diagonal process on
 square grids, and on other grids a scheme over two extra communicators
 derived from gcd(rows, cols) (`w_COMM_WORLD`, `z_COMM_WORLD`, the tables
-`p0_`, `q0_`). Proposal: on every grid, each process of grid column c
-contributes the elements it holds with g mod cols = c, and one
-`MPI_Allgather` over the grid column (`colComm`) gives every process all of
-them (decided). Only data moves, so the result is the same (tested against the
+`p0_`, `q0_`). Decision: on every grid, each process of grid column c
+contributes the elements it holds with g mod cols = c, and one collective
+over the grid column (`colComm`) gives every process all of them. Only
+data moves, so the result is the same (tested bit for bit against the
 reference on square and non-square grids), and no extra communicators or
 tables are needed. The amount of data received per process is the same as
 in the reference (n / cols per vector); the count of messages may differ,
 which the benchmark of step 4.7 shows.
+
+Refinement in step 4.1 (`VectorRedistribution`): grid row r shares
+elements with grid column c only if r = c modulo gcd(rows, cols), so only
+rows / gcd processes of a grid column contribute, each about n / lcm(rows,
+cols) elements per vector. A plain `MPI_Allgather` needs equal blocks from
+all rows processes, which would move gcd(rows, cols) times the data (rows
+times on a square grid, where one process holds everything). So the
+collective is `MPI_Allgatherv` with the exact counts (0 for the processes
+without shared elements), and `MPI_Bcast` from the only contributor where
+there is just one (rows divides cols: square grids as in the reference,
+1 x p without communication, 2 x 4, ...). Both vectors of a pair travel in
+one message, as in the reference.
 
 ### D22. The reduction block size must be even. **Agreed** (Phase 4 plan, implemented in step 4.0)
 
@@ -732,6 +744,12 @@ even.
 | `nx` (`trbakwy`)           | number of reflectors applied one by one           | `BackTransformation::singleReflectorCount` |
 | `v1`, `ss1` (`trbakwy`, single reflectors) | one reflector; its products with Z | `m_reflector`, `m_products` |
 | `trbakwy_datacast`         | gathers a block of reflectors into the grid row   | `BackTransformation::gatherBlock` |
+| `datacast_dbl2` (`datacast2`) | copies two vectors from the row to the column distribution | `VectorRedistribution::rowsToColumns` |
+| `eigen_vector_zeropad_x`, `_y` | zeroes the padding of a row / column distributed vector | `VectorRedistribution::padRows`, `padColumns` |
+| `eigen_translate_g2l(L, 'X')`, `(L, 'Y')` | common local length of a distributed vector of length L: ceil(L / rows), ceil(L / cols) | (computed where needed) |
+| `n_common`                 | gcd(rows, cols)                                   | (lcm: `LocalLayout::diagonalPeriod`) |
+| `diag_0`, `diag_1`, `eigen_diag_loop_info` | this process's diagonal elements (local column, local row, steps) | `LocalLayout::firstOwnDiagonal`, `diagonalPeriod`, `firstDiagonal` |
+| `p0_`, `q0_`, `w_COMM_WORLD`, `z_COMM_WORLD` | tables and communicators of `datacast2` on non-square grids | not needed (D21) |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 | `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
@@ -821,7 +839,8 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
   that needs it): the check that all processes use the same number of OpenMP
   threads (-> `PentaSolver`, 1.5); the tables and extra communicators for
   row/column vector redistribution on non-square grids (`n_common`, `p0_`,
-  `q0_`, `diag_0/1`, `z_/w_COMM_WORLD`; -> with that communication primitive);
+  `q0_`, `diag_0/1`, `z_/w_COMM_WORLD`; -> with that communication primitive;
+  step 4.1 needs only lcm(rows, cols) and one index per grid row, D21);
   the measurement of collective-communication overheads and the
   reproducibility check (-> if the ported code turns out to use them).
 - 1.3 *(done)* `LocalLayout`
@@ -1242,8 +1261,8 @@ unused `i_block` argument of `panel_load`.
   phase 3.
 
 *Decisions:* D20 (port the generic kernel variant, with the reference's
-thread partition), D21 (one `MPI_Allgather` for the row-to-column
-redistribution), D22 (even reduction block sizes) agreed.
+thread partition), D21 (one collective over the grid column for the
+row-to-column redistribution; `MPI_Allgatherv`, refined in 4.1), D22 (even reduction block sizes) agreed.
 
 *Steps* (each part tested bit for bit against the reference's own routine,
 called through a test shim after `eigen_init`: the routines are public
@@ -1257,12 +1276,34 @@ state the stage passes through):
   rejects an odd `reductionBlockSize` (`Log::fail`: "the reduction block
   size must be even"); failure test `penta_solver_odd_block_size` (in
   builds with and without the reference).
-- 4.1 Row-to-column redistribution of vectors and the diagonal bookkeeping
-  (`datacast2`, `eigen_vector_zeropad_x/y`, `diag_0`, `n_common`,
-  `eigen_diag_loop_info`; D21). Test: against the reference's
-  `comm_datacast_dbl2` for vectors of length 1 .. 1000, on grids 1 x 1,
-  1 x 2, 2 x 2, 1 x 5, 2 x 3 (1 to 6 processes, both orders: square and
-  non-square paths of the reference).
+- 4.1 *(done)* Row-to-column redistribution of vectors and the diagonal
+  bookkeeping (`datacast2`, `eigen_vector_zeropad_x/y`, `diag_0`,
+  `n_common`, `eigen_diag_loop_info`; D21):
+  - `MPI::allgatherv` (`src/MPI.hpp`): 64-bit counts and displacements;
+    classic `MPI_Allgatherv` while the extent fits in an `int`, else
+    `MPI_Allgatherv_c` (MPI-4), else one (chunked) broadcast per process.
+    The CMake check for the large-count functions now includes
+    `MPI_Allgatherv_c`.
+  - `VectorRedistribution` (`src/VectorRedistribution.hpp/.cpp`), built per
+    grid and maximum length, owns its buffers: `rowsToColumns(length, x0,
+    x1, y0, y1)` (the reference's `datacast_dbl2` followed by
+    `eigen_vector_zeropad_y`; called from one thread), `padRows`,
+    `padColumns` (`eigen_vector_zeropad_x/y`).
+  - `LocalLayout`: `diagonalPeriod()` = lcm(rows, cols),
+    `firstOwnDiagonal(from)`, and the static `firstDiagonal(rows, cols,
+    row, col)` used by both. (The reference's `eigen_diag_loop_info` takes
+    a start index, but is only correct for, and only called with, 1;
+    `firstOwnDiagonal` works from any start.)
+  Test `test_vector_redistribution` (in builds with and without the
+  reference; CTest on 1, 2, 4 and 6 processes, both grid orders):
+  `firstDiagonal` against a search for all grids up to 12 x 12; the own
+  diagonal elements for n = 1 .. 300; `rowsToColumns` for lengths 1 .. 300
+  and up to 10007 (values, zero padding, nothing written beyond it, padding
+  of the input never read); `padRows`/`padColumns`. With the reference, bit
+  for bit against `comm_datacast_dbl2` + `eigen_vector_zeropad_y`,
+  `eigen_vector_zeropad_x/y` and `eigen_diag_loop_info` (new shim
+  wrappers). Also run in the sandbox on 3, 5, 8, 10 and 12 processes
+  (1 x 3, 1 x 5, 2 x 4, 2 x 5, 3 x 4).
 - 4.2 `PentadiagonalReduction` (`src/PentadiagonalReduction.hpp/.cpp`):
   workspace, initialisation, panel load and store, finalisation (data
   movement and the final reductions). Lockstep test.

@@ -98,6 +98,8 @@ int main()
     MPI_Isend_c(&x, n, MPI_DOUBLE, 0, 0, MPI_COMM_WORLD, &r);
     MPI_Irecv_c(&x, n, MPI_DOUBLE, 0, 0, MPI_COMM_WORLD, &r);
     MPI_Allgather_c(&x, n, MPI_DOUBLE, &x, n, MPI_DOUBLE, MPI_COMM_WORLD);
+    MPI_Aint d = 0;
+    MPI_Allgatherv_c(&x, n, MPI_DOUBLE, &x, &n, &d, MPI_DOUBLE, MPI_COMM_WORLD);
     return 0;
 }" EIGENEXA_HAVE_MPI_LARGE_COUNT)
 unset(CMAKE_REQUIRED_LIBRARIES)
@@ -172,6 +174,7 @@ add_library(EigenExaPenta
     src/PentaSolver.cpp
     src/ProcessGrid.cpp
     src/Scaling.cpp
+    src/VectorRedistribution.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
 

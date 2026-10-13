@@ -220,3 +220,20 @@ endif()
 eigenexa_add_mpi_test(scaling test_scaling)
 eigenexa_add_failure_test(scaling_inf test_scaling 2 2 --inf
     "Scaling: the matrix contains NaN or infinite elements")
+
+# --- Row-to-column redistribution of vectors and the diagonal bookkeeping
+# (src/VectorRedistribution.hpp, LocalLayout; roadmap step 4.1): with the
+# reference, bit for bit its datacast_dbl2, eigen_vector_zeropad_x / _y and
+# eigen_diag_loop_info. On 6 processes (a 2 x 3 grid) two grid rows feed each
+# grid column (MPI_Allgatherv); on 1, 2 and 4 one does (a copy or MPI_Bcast).
+add_executable(test_vector_redistribution test_vector_redistribution.cpp)
+target_link_libraries(test_vector_redistribution PRIVATE eigenexa_test_support)
+if(EIGENEXA_WITH_REFERENCE)
+    target_link_libraries(test_vector_redistribution PRIVATE eigenexa_reference_shim)
+endif()
+eigenexa_add_mpi_test(vector_redistribution test_vector_redistribution)
+add_test(NAME vector_redistribution.np6
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_vector_redistribution> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(vector_redistribution.np6 PROPERTIES
+    PROCESSORS 6 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)

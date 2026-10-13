@@ -39,6 +39,8 @@ private:
     Index m_localCols = 0;
     Index m_ld = 0;
     Index m_colCapacity = 0;
+    Index m_diagonalPeriod = 1;
+    Index m_firstDiagonal = -1;
 
     /// Block size the reference uses at least for the workspace estimate (eigen_NB).
     static constexpr Index kMinimumBlockSize = 64;
@@ -121,6 +123,42 @@ public:
      *        eigen_loop_end(globalCols, 'Y').
      */
     Index localColCount(Index globalCols) const { return cyclicCount(globalCols, m_gridCols, m_myGridCol); }
+
+    /**
+     * @brief Period of this process's diagonal elements: lcm(gridRows,
+     *        gridCols). Process (r, c) owns the diagonal element (g, g) if
+     *        g mod gridRows = r and g mod gridCols = c; such g repeat with
+     *        this period (the reference's eigen_diag_loop_info, diag_0,
+     *        n_common: the local steps are period / gridCols for columns and
+     *        period / gridRows for rows).
+     */
+    Index diagonalPeriod() const { return m_diagonalPeriod; }
+
+    /**
+     * @brief Smallest g in [0, lcm(@p gridRows, @p gridCols)) with
+     *        g mod gridRows = @p row and g mod gridCols = @p col; -1 if there
+     *        is none (when row and col differ modulo gcd(gridRows, gridCols)).
+     *        All g with both properties are this one plus multiples of the lcm.
+     */
+    static Index firstDiagonal(int gridRows, int gridCols, int row, int col);
+
+    /**
+     * @brief Smallest global index g >= @p from whose diagonal element
+     *        (g, g) this process owns (the next ones follow every
+     *        diagonalPeriod()); -1 if it owns none (when myGridRow and
+     *        myGridCol differ modulo gcd(gridRows, gridCols)). Not bounded
+     *        by n.
+     */
+    Index firstOwnDiagonal(Index from) const
+    {
+        if (m_firstDiagonal < 0)
+        {
+            return -1;
+        }
+        return from <= m_firstDiagonal
+                   ? m_firstDiagonal
+                   : m_firstDiagonal + ceilDiv(from - m_firstDiagonal, m_diagonalPeriod) * m_diagonalPeriod;
+    }
 };
 
 }  // namespace EigenExa
