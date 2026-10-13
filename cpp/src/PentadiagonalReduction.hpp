@@ -9,10 +9,11 @@
  * the algorithm. On exit, A holds the Householder reflectors of Q (read by
  * BackTransformation), d the diagonal of T and e its two subdiagonals.
  *
- * Built step by step: so far (step 4.2) the workspace, the panel
- * enumeration, and the data movement around the panels: initialise,
- * loadPanel, storePanel, finalise. The reflectors (4.3), v := A u (4.4), the
- * corrections (4.5), the trailing update and reduce() (4.6) follow.
+ * Built step by step: so far the workspace, the panel enumeration, the data
+ * movement around the panels (step 4.2: initialise, loadPanel, storePanel,
+ * finalise) and the pairs of reflectors (step 4.3: computeReflectors).
+ * v := A u (4.4), the corrections (4.5), the trailing update and reduce()
+ * (4.6) follow.
  *
  * All indices are 0-based. The reference's 1-based i_base, the number of
  * columns left of a panel, is the 0-based global column of the panel's
@@ -20,14 +21,16 @@
  *
  * Fortran / reference names: m_orig = blockSize, m = min(blockSize, n),
  * MBAND = kHalfBandwidth, w = m_panel, u_x, u_y, v_x, v_y = m_ux, m_uy,
- * m_vx, m_vy (leading dimension nv = m_ldv), d_t = m_diagonal, i_base =
- * base, m0 = width, TRD_COMM_WORLD = comm, x_COMM_WORLD = colComm,
+ * m_vx, m_vy (leading dimension nv = m_ldv), d_t = m_diagonal, c = m_c,
+ * i_base = base, m0 = width, i - 1 = column (the second column of a pair),
+ * L = column - 1, TRD_COMM_WORLD = comm, x_COMM_WORLD = colComm,
  * y_COMM_WORLD = rowComm.
  */
 #pragma once
 
 #include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/Types.hpp"
+#include "VectorRedistribution.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -70,6 +73,16 @@ protected:
 
     /// Diagonal of A by local column, while the panels are worked on (the reference's d_t); m_ldv.
     std::vector<double> m_diagonal;
+
+    /**
+     * The scalars of the current pair of reflectors, as a 2 x 2 matrix
+     * (column-major; the reference's c): diag(1 / beta_0, 1 / beta_1), so
+     * that H_k = I - u_k u_k^T / beta_k.
+     */
+    double m_c[4] = {0.0, 0.0, 0.0, 0.0};
+
+    /// Copies the reflectors from the row to the column distribution.
+    VectorRedistribution m_redistribution;
 
     /// Number of panels: ceil((n - firstBase()) / blockSize), 0 if n <= firstBase().
     Index panelCount() const;
@@ -138,6 +151,39 @@ protected:
      * and so multiplies whatever they hold by the number of processes.)
      */
     void finalise(double* a, Index lda, double* d, double* e, Index lde) const;
+
+    /**
+     * @brief The pair of Householder reflectors for the global columns
+     *        column - 1 and column of the panel that starts at @p base (the
+     *        reference's eigen_prd_compute_u, src/eigen_prd_t4x.F). Collective
+     *        over the grid; call from one thread.
+     *
+     * With L = column - 1, the pair's rows 0 .. L - 1 (the part above the
+     * band) are reduced to the band in one step:
+     *  1. the pair's panel columns (local rows up to ceil((L + 1) / rows))
+     *     are broadcast along the grid row from their owners, so that every
+     *     process of a grid row holds both;
+     *  2. twice (re-orthogonalisation): the Gram matrix
+     *     [t11 t12; t12 t22] of the pair (rows < L), computed by grid column
+     *     0 (each process scales by its local maximum, sums over the grid
+     *     column) and broadcast along the grid row; a modified Cholesky
+     *     factorisation [1 0; s12 1] diag(s11, s22) [1 s12; 0 1] and the
+     *     columns made orthogonal (u_0 := u_0 - s12 u_1, or zero where s11 or
+     *     s22 is 0); r12 accumulates s12;
+     *  3. the Householder vectors: sigma_1 = -sign(sqrt(s11), u_1(L - 1)),
+     *     u_1(L - 1) -= sigma_1, beta_1 = -u_1(L - 1) sigma_1; u_0 corrected
+     *     by u_1 (u_0 += sigma_1 u_0(L - 1) / beta_1 u_1); then sigma_0,
+     *     beta_0 from u_0(L - 2) the same way; u_0(L - 1) := 0 and
+     *     u_1(L) := 0;
+     *  4. e(column - 1) = sigma_1 r12, e(column) = A(L, column) (the
+     *     element just below the band), e(lde + column - 1) = sigma_0,
+     *     e(lde + column) = sigma_1; m_c = diag(1 / beta_0, 1 / beta_1);
+     *  5. u back into the panel columns, and to the column distribution
+     *     (m_uy, length L + 1; VectorRedistribution), with zero padding.
+     * The reflectors are kept in m_ux, m_uy at the panel slots of the two
+     * columns. The arithmetic is the reference's, operation by operation.
+     */
+    void computeReflectors(Index base, Index column, double* e, Index lde);
 
 public:
     /**

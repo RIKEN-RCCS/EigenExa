@@ -4,6 +4,7 @@
  */
 #include "Checks.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -66,6 +67,23 @@ bool Checks::sameBits(const double* x, const double* y, Index count)
 bool Checks::sameBits(const std::vector<double>& x, const std::vector<double>& y)
 {
     return x.size() == y.size() && sameBits(x.data(), y.data(), static_cast<Index>(x.size()));
+}
+
+bool Checks::sameValues(const double* x, const double* y, Index count)
+{
+    for (Index k = 0; k < count; ++k)
+    {
+        if (!sameBits(x[k], y[k]) && !(std::isnan(x[k]) && std::isnan(y[k])))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Checks::sameValues(const std::vector<double>& x, const std::vector<double>& y)
+{
+    return x.size() == y.size() && sameValues(x.data(), y.data(), static_cast<Index>(x.size()));
 }
 
 int Checks::summarise(const std::string& summary)

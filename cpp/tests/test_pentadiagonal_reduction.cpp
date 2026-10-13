@@ -10,7 +10,9 @@
  * each part that is already ported, the port's part runs on copies of the
  * reference's current inputs; afterwards both outputs must be bit for bit
  * equal. So every ported part is checked on every state the stage passes
- * through. The checks so far (step 4.2):
+ * through. Bit for bit means: equal bits, except that any two NaNs count as
+ * equal (Checks::sameValues; the reference itself produces NaNs for the
+ * all-ones matrix, see the cases). The checks so far (steps 4.2 and 4.3):
  *  - the panels: count, first column and width of each, in processing
  *    order, as the reference's loop over i_block;
  *  - the workspace: the leading dimension of the vector buffers is the
@@ -19,6 +21,10 @@
  *    included), d and e;
  *  - loadPanel (eigen_prd_panel_load): A, the panel buffer, the diagonal
  *    buffer and the four vector buffers;
+ *  - computeReflectors (eigen_prd_compute_u), for every pair of columns
+ *    (before it, the pair's panel columns on every process of the grid row):
+ *    the panel buffer, the four vector buffers, the diagonal buffer, e and
+ *    the 2 x 2 scalars c;
  *  - storePanel (eigen_prd_panel_store): A;
  *  - finalise (eigen_prd_final): A, d, and e (entries 0 .. n - 1 of both
  *    parts).
@@ -28,6 +34,9 @@
  * Cases: block sizes 2, 4, 16, 48 for n = 1 .. 100, block sizes 48 and 64
  * for some larger n; both grid orders. A starts as a symmetric test matrix
  * with markers in its padding rows and columns; d and e start with markers.
+ * Also matrices that make the pairs of columns rank-deficient, so that
+ * computeReflectors takes its other branches: zero, banded (nothing to
+ * reduce) and all ones (equal columns), for some n with block sizes 4, 16.
  * CTest runs it on 1, 2, 4 and 6 processes, with 1 and 2 OpenMP threads.
  *
  * The test class derives from PentadiagonalReduction: the port's parts and
@@ -79,7 +88,7 @@ private:
 
     std::vector<double> m_a, m_d, m_e;
     std::vector<double> m_w, m_uT, m_vT, m_dT, m_uxvx, m_uyvy;
-    double m_c[4] = {0.0, 0.0, 0.0, 0.0};
+    double m_cReference[4] = {0.0, 0.0, 0.0, 0.0};
 
     std::vector<std::pair<Index, Index>> m_panels;  // (base, width) in the reference's order
 
@@ -119,7 +128,7 @@ private:
     {
         const auto equal = [](const double* reference, const std::vector<double>& port)
         {
-            return Checks::sameBits(reference, port.data(), static_cast<Index>(port.size()));
+            return Checks::sameValues(reference, port.data(), static_cast<Index>(port.size()));
         };
         Checks::check(equal(m_w.data(), m_panel), at(part + ": panel buffer w"));
         Checks::check(equal(ux(), m_ux), at(part + ": u_x"));
@@ -129,7 +138,7 @@ private:
         Checks::check(equal(m_dT.data(), m_diagonal), at(part + ": diagonal buffer d_t"));
     }
 
-    void compareMatrix(const std::string& part) { Checks::check(Checks::sameBits(m_a, m_aPort), at(part + ": A")); }
+    void compareMatrix(const std::string& part) { Checks::check(Checks::sameValues(m_a, m_aPort), at(part + ": A")); }
 
     // ---- The reference's parts with the port's checks (master thread) ----
 
@@ -140,8 +149,8 @@ private:
         eigenexa_reference_prd_init(m_a.data(), m_nm, m_n32, m_d.data(), m_e.data(), m_lde, m_uT.data(), m_vT.data(),
                                     m_nv);
         compareMatrix("initialise");
-        Checks::check(Checks::sameBits(m_d, m_dPort), at("initialise: d"));
-        Checks::check(Checks::sameBits(m_e, m_ePort), at("initialise: e"));
+        Checks::check(Checks::sameValues(m_d, m_dPort), at("initialise: d"));
+        Checks::check(Checks::sameValues(m_e, m_ePort), at("initialise: e"));
     }
 
     void checkLoadPanel(int m0, int iBase, int iBlock)
@@ -155,6 +164,23 @@ private:
         const std::string part = "loadPanel(base " + std::to_string(iBase) + ")";
         compareMatrix(part);
         compareBuffers(part);
+    }
+
+    /// Before the reference's compute_u: the port's computeReflectors on copies of its inputs.
+    void runComputeReflectors(int iBase, int i)
+    {
+        saveInputs();
+        copyBuffersToPort();
+        computeReflectors(iBase, Index{i} - 1, m_ePort.data(), m_lde);
+    }
+
+    /// After the reference's compute_u: its outputs against the port's.
+    void compareReflectors(int i)
+    {
+        const std::string part = "computeReflectors(column " + std::to_string(i - 1) + ")";
+        compareBuffers(part);
+        Checks::check(Checks::sameValues(m_e, m_ePort), at(part + ": e"));
+        Checks::check(Checks::sameValues(m_cReference, m_c, 4), at(part + ": c"));
     }
 
     void checkStorePanel(int m0, int iBase)
@@ -172,9 +198,9 @@ private:
         finalise(m_aPort.data(), m_nm, m_dPort.data(), m_ePort.data(), m_lde);
         eigenexa_reference_prd_final(m_a.data(), m_nm, m_n32, m_d.data(), m_e.data(), m_lde, m_uT.data());
         compareMatrix("finalise");
-        Checks::check(Checks::sameBits(m_d, m_dPort), at("finalise: d"));
-        Checks::check(Checks::sameBits(m_e.data(), m_ePort.data(), m_n) &&
-                          Checks::sameBits(m_e.data() + m_lde, m_ePort.data() + m_lde, m_n),
+        Checks::check(Checks::sameValues(m_d, m_dPort), at("finalise: d"));
+        Checks::check(Checks::sameValues(m_e.data(), m_ePort.data(), m_n) &&
+                          Checks::sameValues(m_e.data() + m_lde, m_ePort.data() + m_lde, m_n),
                       at("finalise: e"));
     }
 
@@ -221,20 +247,28 @@ private:
                 for (int k1 = m0; k1 >= k3; k1 -= 2)
                 {
                     const int k4 = k1 - 1;
-                    const Index column = Index{k4} - 1;
+                    const Index slot = Index{k4} - 1;  // panel slot of the pair's first column
 
 #pragma omp barrier
 
                     const int i = iBase + k1;
-                    eigenexa_reference_prd_compute_u(m_w.data() + column * nm, nm, ux() + column * nv,
-                                                     uy() + column * nv, nv, m_uT.data(), m_vT.data(), i, m_c,
-                                                     m_e.data(), m_lde);
+                    if (master)
+                    {
+                        runComputeReflectors(iBase, i);
+                    }
+                    eigenexa_reference_prd_compute_u(m_w.data() + slot * nm, nm, ux() + slot * nv, uy() + slot * nv, nv,
+                                                     m_uT.data(), m_vT.data(), i, m_cReference, m_e.data(), m_lde);
 #pragma omp barrier
-                    eigenexa_reference_prd_au(m_a.data(), nm, ux() + column * nv, uy() + column * nv,
-                                              vx() + column * nv, nv, m_uT.data(), m_vT.data(), m_dT.data(), i, iBase,
-                                              m0);
+                    if (master)
+                    {
+                        compareReflectors(i);
+                    }
 #pragma omp barrier
-                    eigenexa_reference_prd_compute_v(ux(), vx(), vy(), nv, m_uT.data(), m_vT.data(), m_c, i, iBase, m0);
+                    eigenexa_reference_prd_au(m_a.data(), nm, ux() + slot * nv, uy() + slot * nv, vx() + slot * nv, nv,
+                                              m_uT.data(), m_vT.data(), m_dT.data(), i, iBase, m0);
+#pragma omp barrier
+                    eigenexa_reference_prd_compute_v(ux(), vx(), vy(), nv, m_uT.data(), m_vT.data(), m_cReference, i,
+                                                     iBase, m0);
 #pragma omp barrier
                     if (master)
                     {
@@ -286,10 +320,35 @@ private:
     }
 
 public:
-    PentadiagonalReductionTest(const ProcessGrid& grid, char order, Index n, Index blockSize)
+    /// The matrices: the test matrix, or one that makes the pairs of columns rank-deficient.
+    enum class Matrix
+    {
+        Random,  ///< the test matrix (seed 5)
+        Zero,    ///< all zero: both reflectors of every pair vanish
+        Banded,  ///< the test matrix with the elements outside the band set to 0: nothing to reduce
+        Ones     ///< all elements 1: the columns of every pair are equal, the second reflector vanishes
+    };
+
+    static const char* nameOf(Matrix matrix)
+    {
+        switch (matrix)
+        {
+        case Matrix::Random:
+            return "random";
+        case Matrix::Zero:
+            return "zero";
+        case Matrix::Banded:
+            return "banded";
+        case Matrix::Ones:
+            return "ones";
+        }
+        return "?";
+    }
+
+    PentadiagonalReductionTest(const ProcessGrid& grid, char order, Index n, Index blockSize, Matrix matrix)
         : PentadiagonalReduction(grid, n, blockSize),
           m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " +
-                  std::to_string(blockSize)),
+                  std::to_string(blockSize) + ", " + nameOf(matrix) + " matrix"),
           m_n32(static_cast<int>(n)),
           m_mOrig(static_cast<int>(blockSize)),
           m_nm(static_cast<int>(m_layout.ld())),
@@ -299,6 +358,22 @@ public:
         // local array as PentaSolver::layout(n) has it (back-transformation block size 128).
         const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128);
         m_a = TestMatrix::local(n, 5, layout, layout.ld(), 1.0, kMarker);
+        for (Index j = 0; j < layout.localCols(); ++j)
+        {
+            for (Index i = 0; i < layout.localRows(); ++i)
+            {
+                double& element = m_a[static_cast<std::size_t>(i + j * layout.ld())];
+                const Index distance = layout.globalCol(j) - layout.globalRow(i);
+                if (matrix == Matrix::Zero || (matrix == Matrix::Banded && (distance > 2 || distance < -2)))
+                {
+                    element = 0.0;
+                }
+                else if (matrix == Matrix::Ones)
+                {
+                    element = 1.0;
+                }
+            }
+        }
         m_d.assign(static_cast<std::size_t>(n), kMarker);
         m_e.assign(static_cast<std::size_t>(2 * m_lde), kMarker);
 
@@ -343,18 +418,32 @@ public:
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
 
-        std::vector<std::pair<Index, Index>> cases;  // (n, block size)
+        struct Case
+        {
+            Index n;
+            Index blockSize;
+            Matrix matrix;
+        };
+        std::vector<Case> cases;
         for (const Index blockSize : {2, 4, 16, 48})
         {
             for (Index n = 1; n <= 100; ++n)
             {
-                cases.emplace_back(n, blockSize);
+                cases.push_back({n, blockSize, Matrix::Random});
             }
         }
         for (const Index n : {127, 128, 200, 301})
         {
-            cases.emplace_back(n, 48);
-            cases.emplace_back(n, 64);
+            cases.push_back({n, 48, Matrix::Random});
+            cases.push_back({n, 64, Matrix::Random});
+        }
+        for (const Matrix matrix : {Matrix::Zero, Matrix::Banded, Matrix::Ones})
+        {
+            for (const Index n : {1, 2, 3, 4, 5, 6, 7, 10, 17, 40})
+            {
+                cases.push_back({n, 4, matrix});
+            }
+            cases.push_back({100, 16, matrix});
         }
 
         int rows = 0, cols = 0;
@@ -367,9 +456,9 @@ public:
                 const ProcessGrid grid(MPI_COMM_WORLD, gridOrder);
                 rows = grid.rows();
                 cols = grid.cols();
-                for (const auto& [n, blockSize] : cases)
+                for (const Case& c : cases)
                 {
-                    panels += PentadiagonalReductionTest(grid, order, n, blockSize).check();
+                    panels += PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check();
                 }
             }
             FortranStages::free();

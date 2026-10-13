@@ -62,6 +62,17 @@ public:
     static bool sameBits(const std::vector<double>& x, const std::vector<double>& y);
 
     /**
+     * @brief Whether the @p count doubles at @p x and @p y are bit for bit
+     *        equal, except that any two NaNs count as equal: IEEE 754 leaves
+     *        the sign and the payload of a computed NaN open, and compilers
+     *        differ in them (e.g. -(a b) against (-a) b).
+     */
+    static bool sameValues(const double* x, const double* y, Index count);
+
+    /// sameValues for two vectors of the same length.
+    static bool sameValues(const std::vector<double>& x, const std::vector<double>& y);
+
+    /**
      * @brief Ends the checks: sums the failures over MPI_COMM_WORLD (collective,
      *        when MPI is active), prints "<summary>: all checks passed" or
      *        "<summary>: FAILED (k failed checks)" on rank 0, and returns the

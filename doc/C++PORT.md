@@ -276,6 +276,7 @@ class is complete).
   `main` calls; programs without helpers (the smoke tests) only have
   `main`. Pass/fail bookkeeping is `Testing::Checks`
   (`tests/support/Checks.hpp`: `check`, `everywhere`, `sameBits`,
+  `sameValues`,
   `summarise`, which also gives the exit code). What several programs need
   lives in the support classes: `TestMatrix` (`local`, `full`, `fillLocal`
   with a magnitude, `splitMix64`, also for the reduction benchmark's
@@ -704,6 +705,30 @@ With an odd block size the reference computes wrong eigenpairs, silently
 (rounding it up silently would hide a wrong setting). The default (48) is
 even.
 
+### D23. A pair whose second Gram pivot is negative drops its second reflector. **Proposed** (step 4.3)
+
+`compute_u` orthogonalises a pair of columns through the Cholesky
+factorisation of their 2 x 2 Gram matrix: s22 = t22 - s12 t12 is the
+squared norm of the second column after removing the first. In exact
+arithmetic s22 >= 0; the reference drops the second reflector only for
+s22 == 0 and takes sqrt(s22) otherwise. For a rank-deficient pair rounding
+can make s22 slightly negative, sqrt gives NaN, and the NaN spreads through
+the whole matrix: `eigen_sx` returns 100 NaN eigenvalues for the 100 x 100
+matrix of all ones on one process (n = 10, 20, 30, 50, 200 and 4
+processes happen to work; found with the lockstep test, which now has an
+all-ones case: at column 93, s22 = -2^-348 after the exact rank-1 part was
+reduced and only rounding residue is left). Low-rank matrices are
+realistic inputs.
+
+Proposal: treat s22 <= 0 like s22 == 0 (`mask0 = s22 > 0`). This changes
+the result only where the reference produces NaN, so the port stays bit for
+bit equal to the reference on every input where the reference works. The
+lockstep test would then expect, for the pair where the reference gets NaN,
+a finite result from the port (and the end-to-end checks of steps 4.6 and
+4.7 the eigenvalues n, 0, ..., 0 of the all-ones matrix). (Tiny positive s22, rounding
+residue, stays as in the reference: the reflector of such a column is
+still orthogonal, only meaningless, which is harmless.)
+
 ---
 
 ## 3. Testing strategy
@@ -780,6 +805,10 @@ even.
 | `diag_0`, `diag_1`, `eigen_diag_loop_info` | this process's diagonal elements (local column, local row, steps) | `LocalLayout::firstOwnDiagonal`, `diagonalPeriod`, `firstDiagonal` |
 | `p0_`, `q0_`, `w_COMM_WORLD`, `z_COMM_WORLD` | tables and communicators of `datacast2` on non-square grids | not needed (D21) |
 | `eigen_prd_init`, `_panel_load`, `_panel_store`, `_final` | data movement before, around and after the panels of the reduction | `PentadiagonalReduction::initialise`, `loadPanel`, `storePanel`, `finalise` |
+| `eigen_prd_compute_u`      | the pair of Householder reflectors of two columns | `PentadiagonalReduction::computeReflectors` |
+| `i`, `L` (`compute_u`)     | 1-based second column of the pair; the reflectors' rows 1 .. L | `column` = i - 1 (0-based), `L` = column - 1 |
+| `u_t(1 .. 8)` (`compute_u`) | t11, t12, t22, u(L-1, 1), u(L, 1), u(L-1, 2), u(L, 2), A(L+1, i) | `values[0 .. 7]` (0-based rows L - 2, L - 1, L) |
+| `mask(1)`, `mask(2)`, `sgm`, `bet`, `rr`, `c` | second-pivot and first-pivot flags, sigma, beta, sqrt of the pivots, diag(1/beta) | `mask0`, `mask1`, `sigma0/1`, `beta0/1`, `r0/1`, `m_c` |
 | `i_base`, `m0` (`eigen_prd`) | columns left of a panel (= 0-based first column), its width | `base`, `width`; `panelBase`, `panelWidth` |
 | `mm`, `i_block` (`eigen_prd`) | panel count + 1, panel index + 2 | `panelCount()`, panel q |
 | `w`, `d_t`, `nv` (`eigen_prd`) | panel buffer, diagonal by local column, leading dimension of the vector buffers | `m_panel`, `m_diagonal`, `m_ldv` |
@@ -1196,7 +1225,7 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.2 done)*
+**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.3 done)*
 
 A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
 reflectors of Q (read by the back-transformation, phase 3), T is returned
@@ -1376,7 +1405,28 @@ state the stage passes through):
   that of `eigen_prd` called as a whole. Block sizes 2, 4, 16, 48 for
   n = 1 .. 100, 48 and 64 for n = 127, 128, 200, 301, both grid orders. Also
   run in the sandbox on 3, 5, 8, 10, 12 processes and with 3 threads.
-- 4.3 The pair of reflectors (`compute_u`). Lockstep test.
+- 4.3 *(done)* The pair of reflectors (`compute_u`):
+  `PentadiagonalReduction::computeReflectors(base, column, e, lde)` for
+  the global columns column - 1 and column of the panel at `base`: the
+  pair's panel columns broadcast along the grid row from their owners (two
+  `MPI::bcast` over `rowComm`, the reference's `bcastw` with two columns);
+  twice the Gram matrix on grid column 0 (local scaling by the local
+  maxima, sum over `colComm` with `MPI_Allreduce` in place, D16), broadcast
+  along the grid row, modified Cholesky, orthogonalisation; the Householder
+  vectors; e and the scalars `m_c` = diag(1 / beta); u back into the panel
+  and to the column distribution (`VectorRedistribution`, a member now).
+  The arithmetic is the reference's operation by operation;
+  `s22 = t22 - s12 t12` is written as two statements, so that release
+  builds with FMA contraction keep its exact cancellation (D18, rule 4).
+  Lockstep test: before each `compute_u` the port's part on copies of the
+  reference's state; afterwards the panel buffer, the four vector buffers,
+  the diagonal buffer, e and c compared. New cases with rank-deficient
+  pairs (zero, banded, all ones; the masks' other branches). Comparisons
+  treat any two NaNs as equal (`Checks::sameValues`): the reference itself
+  produces NaNs for the all-ones matrix (D23, proposed), and compilers
+  differ in the sign of a computed NaN. The 3 x 4 grid (3 processes per
+  grid column) is also bit for bit equal.
+
 - 4.4 v := A u (`au`, the unrolled kernel and the sums over threads and
   the grid). Lockstep test with 1, 2 and 3 threads; time per call against
   the reference's, since this kernel is half of the stage's time.
