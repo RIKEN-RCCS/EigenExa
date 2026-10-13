@@ -22,6 +22,7 @@
  *   --solve-unavailable  solve() in a build without the Fortran stages;
  *   --nan                a NaN in the matrix;
  *   --small-lda          lda below layout(n).ld();
+ *   --odd-block-size     an odd reduction block size (D22);
  *   --threads            a different number of OpenMP threads per process
  *                        (2+ processes).
  *
@@ -266,6 +267,14 @@ void compareWithReference()
 /// Runs one of the modes that are expected to end in Log::fail.
 void runFailureMode(const std::string& mode)
 {
+    if (mode == "--odd-block-size")
+    {
+        PentaSolver::Options options;
+        options.reductionBlockSize = 47;
+        PentaSolver solver(MPI_COMM_WORLD, options);
+        std::printf("rank %d: mode %s did not fail\n", rank, mode.c_str());
+        return;
+    }
     const Index n = 10;
     PentaSolver solver(MPI_COMM_WORLD);
     const LocalLayout layout = solver.layout(n);

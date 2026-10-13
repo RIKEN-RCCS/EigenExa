@@ -40,6 +40,14 @@ PentaSolver::PentaSolver(MPI_Comm comm, const Options& options)
                       std::to_string(m_options.backTransformBlockSize) + ")",
                   solverComm, 1);
     }
+    // The reduction works on pairs of columns, panel by panel; with an odd
+    // block size the reference computes wrong eigenpairs (doc/C++PORT.md, D22).
+    if (m_options.reductionBlockSize % 2 != 0)
+    {
+        Log::fail("PentaSolver: the reduction block size must be even (" +
+                      std::to_string(m_options.reductionBlockSize) + " given)",
+                  solverComm, 1);
+    }
 
 #if EIGENEXA_HAVE_FORTRAN_STAGES
     // The reference's global state for the Fortran stages (its grid equals

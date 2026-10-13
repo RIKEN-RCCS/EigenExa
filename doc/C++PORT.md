@@ -416,7 +416,8 @@ Behaviour compared with `eigen_sx` (mode `'A'`):
 - `eigen_sx` wrote timing data into `a(1:3, 1)` on exit; `solve()` does not
   (A is destroyed either way).
 - New checks: `n >= 0`, `lda`, `ldz >= layout(n).ld()`, positive block sizes,
-  and the same number of OpenMP threads on all processes (as `eigen_init`
+  an even reduction block size (D22; odd ones give wrong eigenpairs in
+  `eigen_sx`), and the same number of OpenMP threads on all processes (as `eigen_init`
   did, but at every `solve()`, since the number can change in between).
 
 ### D15. Scaling bounds that the solver can actually handle. **Agreed** (proposed in step 2.1, implemented in 2.2)
@@ -620,6 +621,47 @@ The data moved per process grows by at most one column. Since the
 datacast only moves data, V is the same either way (tested on 1-6
 processes, both paths of the reference). Kon: one call is better than
 many unless proven otherwise.
+
+### D20. The reduction is ported in the reference's generic variant, with its thread partition. **Agreed** (Phase 4 plan)
+
+The reduction's hand-written kernels fix the order of every floating-point
+operation (unrolling by 4 and 6, row blocks of 576, chunks of 96, explicit
+partial sums), and the matrix-vector kernel exists in five variants chosen
+by the Fortran compiler. Decision: port the generic variant, the one our
+references (gfortran, ifx) run, loop for loop; give each thread the same
+columns as the reference and sum the threads' partial vectors in the same
+order. Consequences: bit for bit equal to the reference built with gfortran
+or ifx, for the same number of threads (as the reference, the result
+depends on the number of threads); not equal to a reference built with
+classic ifort or the Fujitsu compiler (other variants, other order). Any
+simplification (BLAS `dsymv`-like kernels, a thread-count-independent
+sum) belongs to phase 8.
+
+### D21. One `MPI_Allgather` redistributes a vector from rows to columns. **Agreed** (Phase 4 plan)
+
+The reduction often turns a vector distributed like the rows of A (process
+(r, c) holds the elements g with g mod rows = r, the same on every process
+of grid row r) into one distributed like the columns (elements g with
+g mod cols = c). The reference's `datacast2` has three paths: copies on a
+1 x c grid, one broadcast per grid column from the diagonal process on
+square grids, and on other grids a scheme over two extra communicators
+derived from gcd(rows, cols) (`w_COMM_WORLD`, `z_COMM_WORLD`, the tables
+`p0_`, `q0_`). Proposal: on every grid, each process of grid column c
+contributes the elements it holds with g mod cols = c, and one
+`MPI_Allgather` over the grid column (`colComm`) gives every process all of
+them (decided). Only data moves, so the result is the same (tested against the
+reference on square and non-square grids), and no extra communicators or
+tables are needed. The amount of data received per process is the same as
+in the reference (n / cols per vector); the count of messages may differ,
+which the benchmark of step 4.7 shows.
+
+### D22. The reduction block size must be even. **Agreed** (Phase 4 plan, implemented in step 4.0)
+
+With an odd block size the reference computes wrong eigenpairs, silently
+(section 6, "Other reference bugs"). Decision: `PentaSolver` fails
+(`Log::fail`) for an odd `reductionBlockSize`, as for a non-positive one
+(rounding it up silently would hide a wrong setting). The default (48) is
+even.
 
 ---
 
@@ -1101,8 +1143,144 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** (`eigen_prd*`, the most intricate part;
-roughly 6-10 steps)
+**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, step 4.0 done)*
+
+A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
+reflectors of Q (read by the back-transformation, phase 3), T is returned
+as d and e. About half of the solve (20.7 s of 41.7 s at n = 10000,
+section 6, "After phase 3"). The reference is Fortran: `eigen_prd.F` (driver)
+and `eigen_prd_t2.F` (matrix-vector product), `t4x` (reflectors), `t5`,
+`t6_3`, `t7`, `t8`, `eigen_t1.F` (trailing update), about 3600 lines, with
+the communication helpers of `src/comm/comm.hpp` (called from Fortran
+through `comm_C.cpp`, so the reductions take the compiler-dependent path of
+D16) and the grid helpers of `eigen_libs0.F`.
+
+*The algorithm* (1-based, as in the reference; MBAND = 2; m = block size
+`reductionBlockSize`, default 48, capped at n). The columns are reduced from
+the right, two at a time (the reflectors come in pairs, a block Householder
+of width 2), in panels of m columns; A is stored in its upper triangle, its
+diagonal separately while a panel is worked on.
+
+1. `eigen_prd_init`: d, e := 0; the diagonal of A into d; the strictly
+   lower triangle of A (and the columns beyond n) set to 0.
+2. For each panel, from the right (i_base = (i_block - 2) m + 2 + mod(n, 2),
+   m0 = min(m, n - i_base) columns i_base + 1 .. i_base + m0):
+   - `eigen_prd_panel_load`: the panel's local columns into a buffer W; the
+     diagonal of A (columns up to i_base + m0 - 1) into d_t and set to 0 in
+     A (A is used with zero diagonal, d_t added separately);
+   - for each pair of columns (i - 1, i), i = i_base + m0, i_base + m0 - 2, ...:
+     - `eigen_prd_compute_u` (master thread): broadcast the pair along the
+       grid row (`bcastw`); the 2 x 2 Gram matrix of the pair (only grid
+       column 1 computes it, sum over the grid column, broadcast along the
+       row), twice (re-orthogonalisation); a modified Cholesky
+       factorisation; the two Householder vectors u and their scalars
+       (c = 1 / beta); e entries; u back into W; u redistributed from row to
+       column distribution (`datacast2`);
+     - `eigen_prd_au` (all threads): v := A u for both vectors at once, from
+       the upper triangle only (the unrolled symmetric kernel `body1`:
+       column dot products for the "lower" half, row updates for the
+       "upper" half, per-thread partial vectors), the partial vectors summed
+       over the threads (`body2`), the column parts summed over the grid
+       column, the diagonal part added (`body3`), the row parts summed over
+       the grid row;
+     - `eigen_prd_compute_v`: v := v - (U V^T + V U^T) u for the pairs
+       already done in this panel (A is updated only per panel), then the
+       2 x 2 correction v := v C^T - U S (generalising v - (u^T v / 2 u^T u) u);
+       v redistributed to column distribution;
+     - `eigen_prd_local_2update` (master thread): the panel's remaining
+       columns W := W - u v^T - v u^T (in the reference's unrolled order);
+   - `eigen_prd_panel_store`: W back into A, diagonal restored from d_t;
+   - `eigen_common_2update`: the trailing matrix A(1 .. i_base, 1 .. i_base)
+     := A - U V^T - V U^T (rank 2 m0), `dgemm` in tiles of 96 x 32, dealt
+     round-robin to the threads.
+3. `eigen_prd_final`: the last entries of e (columns 2 and 3), the
+   diagonal exchanged between d and A, d summed over all processes (only
+   its owners contribute), a few e entries reduced or broadcast.
+
+Communication per pair: one broadcast of two panel columns along the grid
+row, two small reductions (Gram matrices), two redistributions of two
+vectors, three reductions of vectors (A u over the grid column and the
+grid row, the products in `compute_v`); per panel none beyond that. OpenMP:
+one parallel region around the whole stage; `compute_u` and
+`local_2update` run on the master thread alone.
+
+*Bit-for-bit equality needs the reference's exact operation order*, which is
+written out by hand in the Fortran, so the port reproduces the loops, their
+unrolling and their partition over threads:
+- the matrix-vector kernel is compiled in one of five variants, chosen by
+  the Fortran compiler (`__INTEL_COMPILER`, `__FUJITSU`, `__IBM_REGISTER_VARS`,
+  `SX`, and a generic one); gfortran and ifx, our references, take the
+  generic one (`DO_UNROLL` 4, `K_LOOP` 1, `V_LOOP` 1, `DO_ITR` 1, `VLEN` 96):
+  D20;
+- the threads' partial vectors in `au` are summed in thread order (pairwise,
+  as in `body2`), so the reference's result depends on the number of
+  threads; the port uses the same partition, so it is bit for bit equal for
+  the same number of threads (tests with 1, 2, 3 threads): D20;
+- the reference zeroes parts of A outside the upper triangle (the strictly
+  lower triangle at the start, a few rows below the diagonal before each
+  panel's first `au`); kept, so that A, compared as a whole, stays equal.
+
+*Dead or ineffective code in the reference* (not ported, as D17): the
+other four kernel variants (D20); the `#if 0` global maximum in
+`compute_u` and its unused `tol`; the cache-alignment offsets
+(`CSTAB_adjust_base`, `n_columns`); the `TIMER_PRINT` output; the
+unused `i_block` argument of `panel_load`.
+
+*Findings so far*:
+- **Odd block sizes give wrong results.** The pairs of a panel are counted
+  from its right end, so with an odd m the last pair includes a column left
+  of the panel: column 0 of the panel buffer W, which is memory before the
+  buffer, not matrix data. Residuals of
+  2e-2 .. 2e-1 for `--mf 47`, `7`, `1` (n = 200; orthogonality is fine,
+  so only the residual shows it), 2e-15 for even m. Today's `PentaSolver`
+  passes such block sizes on: D22.
+- The reductions in `compute_u` and `compute_v` are short (5 to 8 values,
+  or (m - k) 4 values), the ones in `au` long (2 n / grid size): the
+  compiler-dependent path of D16 matters here (Intel builds: gather with
+  Kahan for the short ones). With `MPI_Allreduce` (D16) the port stays bit
+  for bit equal on grid rows and columns of up to 2 processes, as in
+  phase 3.
+
+*Decisions:* D20 (port the generic kernel variant, with the reference's
+thread partition), D21 (one `MPI_Allgather` for the row-to-column
+redistribution), D22 (even reduction block sizes) agreed.
+
+*Steps* (each part tested bit for bit against the reference's own routine,
+called through a test shim after `eigen_init`: the routines are public
+module procedures of `eigen_prd_t*_mod`, and their module files are
+available, D14; "lockstep": the test drives the reference through a whole
+stage and, before each call, runs the port's part on a copy of the same
+inputs and compares the outputs, so that every part is checked on every
+state the stage passes through):
+
+- 4.0 *(done)* Even block sizes (D22): the `PentaSolver` constructor
+  rejects an odd `reductionBlockSize` (`Log::fail`: "the reduction block
+  size must be even"); failure test `penta_solver_odd_block_size` (in
+  builds with and without the reference).
+- 4.1 Row-to-column redistribution of vectors and the diagonal bookkeeping
+  (`datacast2`, `eigen_vector_zeropad_x/y`, `diag_0`, `n_common`,
+  `eigen_diag_loop_info`; D21). Test: against the reference's
+  `comm_datacast_dbl2` for vectors of length 1 .. 1000, on grids 1 x 1,
+  1 x 2, 2 x 2, 1 x 5, 2 x 3 (1 to 6 processes, both orders: square and
+  non-square paths of the reference).
+- 4.2 `PentadiagonalReduction` (`src/PentadiagonalReduction.hpp/.cpp`):
+  workspace, initialisation, panel load and store, finalisation (data
+  movement and the final reductions). Lockstep test.
+- 4.3 The pair of reflectors (`compute_u`). Lockstep test.
+- 4.4 v := A u (`au`, the unrolled kernel and the sums over threads and
+  the grid). Lockstep test with 1, 2 and 3 threads; time per call against
+  the reference's, since this kernel is half of the stage's time.
+- 4.5 The corrections of v (`compute_v`) and of the panel
+  (`local_2update`). Lockstep test.
+- 4.6 The trailing update (`common_2update`) and the whole stage. Test:
+  d, e and A against `eigen_prd` for n = 1 .. 1000, even m in {2, 4, 16,
+  48, 64, 128}, both grid orders, 1, 2, 4, 5, 6 processes, 1, 2 and 3
+  threads.
+- 4.7 Integration: `PentaSolver` calls `PentadiagonalReduction`;
+  `FortranStages::reduction` goes. `test_penta_solver` stays bit for bit
+  equal to `eigen_sx`. Benchmark on Kon's workstation, interleaved:
+  reduction within the noise of 20.7 s, total within the noise of the
+  reference.
 
 **Phase 5: divide-and-conquer** (`dcx`, `my_pdsxedc`, `my_pdlaed0..3`,
 `my_pdlaedz`, `my_pdlasrt`, explicit redistribution; roughly 6-8 steps)
@@ -1232,6 +1410,23 @@ production inside a dedicated communicator.
   Harmless: the call has nothing to do, LAPACK only prints the message and
   returns, and the results are correct. The tests include n = 2, so the
   message appears in their output.
+- **Odd reduction block sizes give wrong eigenpairs** (found while
+  planning phase 4). `eigen_prd` pairs the columns of each panel from its
+  right end; with an odd block size m the last pair of a panel includes a
+  column left of the panel, which `compute_u` reads as column 0 of the
+  panel buffer, i.e. from memory before that buffer. n = 200,
+  `benchmark_solver --impl reference --check --mf M`, 1 and 4 processes:
+
+  | M  | residual    | orthogonality |
+  |----|-------------|---------------|
+  | 48 | 2.0e-15     | 1.6e-16       |
+  | 2  | 2.0e-15     | 1.8e-16       |
+  | 47 | 2.2e-02     | 1.7e-16       |
+  | 7  | 6.6e-02     | 1.7e-16       |
+  | 1  | 1.9e-01     | 1.6e-16       |
+
+  Nothing checks m. The vectors stay orthogonal, so only the residual
+  shows the error. D22: `PentaSolver` rejects odd block sizes (step 4.0).
 - **Back-transformation reads beyond a buffer** (found in step 3.3,
   `eigen_trbakwy_block_body1`): for block sizes not divisible by 16 the
   last tile of S = -V^T V is one row and column too large, so `gemm` reads

@@ -46,7 +46,7 @@ public:
     /// Tuning parameters; the defaults are those of the reference.
     struct Options
     {
-        Index reductionBlockSize = 48;                 ///< Block size of the reduction (m_forward).
+        Index reductionBlockSize = 48;                 ///< Block size of the reduction (m_forward); even (D22).
         Index backTransformBlockSize = 128;            ///< Block size of the back-transformation (m_backward).
         GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (D12).
         bool logTimings = false;  ///< After each solve(), Log::info the stage times (lastTimings()).
