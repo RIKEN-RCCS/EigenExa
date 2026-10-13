@@ -83,22 +83,6 @@ public:
      * @return LAPACK-style info: 0 on success.
      */
     static int divideAndConquer(Index n, double* d, double* e, Index lde, double* z, Index ldz);
-
-    /**
-     * @brief Back-transformation Z := Q Z (eigen_common_trbakwy, reference's
-     *        C++ part, src/trbakwy4.F interface).
-     * @param n             Matrix size.
-     * @param a             Householder reflectors from reduction().
-     * @param lda           Leading dimension of @p a.
-     * @param z             In: eigenvectors of T. Out: eigenvectors of A.
-     * @param ldz           Leading dimension of @p z.
-     * @param beta          @p e + lde, with @p e as returned by reduction()
-     *                      (the reference passes e(1+nme:)); modified.
-     * @param blockSize     Block size of the back-transformation (m_backward).
-     * @param halfBandwidth Half-bandwidth of T (2).
-     */
-    static void backTransformation(Index n, const double* a, Index lda, double* z, Index ldz, double* beta,
-                                   Index blockSize, Index halfBandwidth);
 };
 
 }  // namespace EigenExa

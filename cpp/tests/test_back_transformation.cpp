@@ -165,8 +165,9 @@ bool checkOne(const ProcessGrid& grid, char order, Index n, Index blockSize)
     const Index referenceBlockSize = bitwise ? blockSize : 16;
     std::vector<double> zReference = z;
     std::vector<double> betaReference = beta;
-    FortranStages::backTransformation(n, a.data(), ld, zReference.data(), ld, betaReference.data(),
-                                      referenceBlockSize, halfBandwidth);
+    eigen_common_trbakwy_dbl(static_cast<int>(n), static_cast<int>(n), a.data(), static_cast<int>(ld),
+                             zReference.data(), static_cast<int>(ld), betaReference.data(),
+                             static_cast<int>(referenceBlockSize), static_cast<int>(halfBandwidth));
 
     if (bitwise)
     {

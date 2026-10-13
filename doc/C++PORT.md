@@ -362,8 +362,9 @@ Fortran reference. How:
   (module procedures with compiler-specific symbol names) fixed C names via
   `bind(C)`; `src/FortranStages.hpp` (class `FortranStages`) declares them
   for C++ and checks every size against the 32-bit Fortran integers. The
-  back-transformation is already C++ in the reference
-  (`eigen_common_trbakwy_dbl`) and is called directly. Each function of
+  back-transformation, already C++ in the reference
+  (`eigen_common_trbakwy_dbl`), was called directly until it was ported
+  (step 3.4); the tests still call it as the reference. Each function of
   `FortranStages` disappears when its stage is ported; the class and the
   bridge go in phase 7.
 - **Build.** With `EIGENEXA_WITH_REFERENCE=ON` (macOS, Linux LP64) the
@@ -929,7 +930,7 @@ solve as fast as the reference; section 6, "After phase 2")*
   reference's `master`, deprecated since OpenMP 5.1 (GCC 16 warns); its
   replacement `masked` would need OpenMP 5.1 compilers.
 
-**Phase 3: back-transformation** *(plan proposed, waiting for review)*
+**Phase 3: back-transformation** *(in progress: steps 3.0-3.3 done, 3.4 implemented and waiting for the benchmark)*
 
 Z := Q Z, where Q is the product of the Householder reflectors that the
 reduction left in A. About 16 % of the solve (6.7 s of 42 s at
@@ -1086,10 +1087,15 @@ simplification there is a separate, measured step (3.5).
   - the 6 timing slots in the reduced message are zeros (D17); the
     reduction in place (D16).
 - 3.4 Integration: `PentaSolver` calls `BackTransformation`;
-  `FortranStages::backTransformation` goes. `test_penta_solver` stays bit
-  for bit equal to `eigen_sx` (except where D15 / D16 say otherwise).
-  Benchmark on Kon's workstation, interleaved: back-transformation within
-  the noise of 6.67 s, total within the noise of the reference.
+  `FortranStages::backTransformation` goes (`test_back_transformation`
+  calls the reference's `eigen_common_trbakwy_dbl` directly, declared in
+  `tests/reference/Reference.hpp`). *(Implemented; benchmark pending.)*
+  `test_penta_solver` stays bit for bit equal to `eigen_sx` (66 solves,
+  back-transformation block sizes 128 and 64, also with 2 threads on 1, 2
+  and 4 processes in the sandbox). Benchmark on Kon's workstation,
+  interleaved: back-transformation within the noise of 6.67 s (or
+  faster: the reference's C++ runs at `-O0`, D18), total within the noise
+  of the reference.
 - 3.5 (optional, measured) Simplifications that change the arithmetic or
   the messages: reduce only the m x m triangle of S instead of nsm x nsm,
   a dedicated communication thread for real overlap. Each only with a

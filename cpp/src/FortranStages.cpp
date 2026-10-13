@@ -11,8 +11,8 @@
 namespace EigenExa
 {
 
-// The wrappers in fortran/FortranStages.f90 and the reference's C++
-// back-transformation (C linkage; the libraries' interface, D11).
+// The wrappers in fortran/FortranStages.f90 (C linkage; the libraries'
+// interface, D11).
 extern "C"
 {
 void eigenexa_fortran_init(int comm, char order);
@@ -20,8 +20,6 @@ void eigenexa_fortran_free();
 void eigenexa_fortran_reduction(int n, double* a, int lda, double* d, double* e, int lde, int blockSize);
 void eigenexa_fortran_divide_conquer(int n, int nvec, double* d, double* e, int lde, double* z, int ldz,
                                      int* info);
-void eigen_common_trbakwy_dbl(int n, int nvec, const double* a, int nma0, double* z, int nmz0, double* beta,
-                              int m0, int iblk);
 }
 
 int FortranStages::toInt(Index value, const char* what)
@@ -57,14 +55,6 @@ int FortranStages::divideAndConquer(Index n, double* d, double* e, Index lde, do
     eigenexa_fortran_divide_conquer(toInt(n, "n"), toInt(n, "n"), d, e, toInt(lde, "lde"), z, toInt(ldz, "ldz"),
                                     &info);
     return info;
-}
-
-void FortranStages::backTransformation(Index n, const double* a, Index lda, double* z, Index ldz, double* beta,
-                                       Index blockSize, Index halfBandwidth)
-{
-    eigen_common_trbakwy_dbl(toInt(n, "n"), toInt(n, "n"), a, toInt(lda, "lda"), z, toInt(ldz, "ldz"), beta,
-                             toInt(blockSize, "back-transformation block size"),
-                             toInt(halfBandwidth, "half-bandwidth"));
 }
 
 }  // namespace EigenExa

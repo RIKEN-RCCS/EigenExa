@@ -4,6 +4,7 @@
  */
 #include "EigenExa/PentaSolver.hpp"
 
+#include "BackTransformation.hpp"
 #include "EigenExa/Config.hpp"
 #include "EigenExa/Log.hpp"
 #include "MPI.hpp"
@@ -165,9 +166,10 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     t1 = MPI_Wtime();
     m_timings.divideAndConquer = t1 - t0;
 
-    // Back-transformation: Z := Q Z.
-    FortranStages::backTransformation(n, a, lda, z, ldz, e.data() + lde, m_options.backTransformBlockSize,
-                                      kHalfBandwidth);
+    // Back-transformation: Z := Q Z, with the reflectors left in A and the
+    // second half of e (normalised in place).
+    BackTransformation backTransformation(*m_grid, n, m_options.backTransformBlockSize, kHalfBandwidth);
+    backTransformation.apply(a, lda, e.data() + lde, z, ldz);
     t0 = MPI_Wtime();
     m_timings.backTransformation = t0 - t1;
 

@@ -96,6 +96,14 @@ void eigenexa_reference_free();
 // (eigenexa_reference_init or FortranStages::init). 1-based indices.
 
 /**
+ * @brief The reference's back-transformation eigen_common_trbakwy: Z := Q Z
+ *        with the reflectors that its reduction left in A and its beta (the
+ *        second half of e), which it normalises in place. nvec = n here.
+ */
+void eigen_common_trbakwy_dbl(int n, int nvec, const double* a, int nma0, double* z, int nmz0, double* beta,
+                              int m0, int iblk);
+
+/**
  * @brief Allocates the reference's gather buffer trbk_buf (@p size doubles);
  *        trbakwy_datacast_dbl needs blockSize * ldv of them.
  */
