@@ -684,13 +684,17 @@ many unless proven otherwise.
 | `eigen_sx`                 | the solver (driver of the stages)                 | `PentaSolver::solve`      |
 | `nme`                      | offset of the second subdiagonal in `e`           | `lde`                     |
 | `e2`                       | subdiagonals as the D&C expects them              | `shifted`                 |
-| `nsm` (256)                | largest block size of the back-transformation     | `BackTransformation::kMaxBlockSize` |
+| `nsm` (256)                | largest block size of the back-transformation; leading dimension of S | `BackTransformation::kMaxBlockSize`, `kSLeadingDimension` |
 | `iblk` (`trbakwy`)         | half-bandwidth of `T`                             | `halfBandwidth`           |
 | `nx` (`trbakwy`)           | number of reflectors applied one by one           | `BackTransformation::singleReflectorCount` |
 | `v1`, `ss1` (`trbakwy`, single reflectors) | one reflector; its products with Z | `m_reflector`, `m_products` |
 | `trbakwy_datacast`         | gathers a block of reflectors into the grid row   | `BackTransformation::gatherBlock` |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
+| `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
+| `v1`, `v2`, `v3` (blocks)  | a block of reflectors V                           | `m_block`                 |
+| `ss1`, `ss2`, `ss3` (blocks), `sm` | S and W of a block, reduced together      | `m_blockProducts`         |
+| `ns0` (65542)              | offset of W behind S and the 6 timing slots       | `BackTransformation::kWOffset` |
 
 ---
 
@@ -963,7 +967,8 @@ of the intent.
    `reduce` (S padded to nsm x nsm, plus 6 timing values); diag(S) := diag(S)
    / 2 (1 where zero); V := V S^-1 (`trsm`, lower); Z := Z + V W (`gemm` in
    128 x 48 tiles). With three buffers V1, V2, V3, the master thread
-   gathers the block two ahead.
+   gathers the block two ahead (to no effect: the other threads wait at a
+   barrier during every gather; found in step 3.3).
 
 OpenMP: one parallel region around the whole stage; the master thread does
 all communication, BLAS calls on tiles are dealt round-robin to the threads
@@ -982,14 +987,16 @@ offsets (off); the unused `nss` argument; the `TIMER_PRINT` output (our
 `Timings` replace it).
 
 *Kept as in the reference, for bit-for-bit equality and speed:* the shapes
-of all BLAS calls (tile sizes 16, 64, 128 x 48, groups of 8), the
-round-robin of tiles over threads, the triple buffering, `nm` from
+of all BLAS calls (tile sizes 16, 64, 128 x 48, groups of 8; except the
+reference's oversized last S tile, 3.3), one BLAS call per tile, the
+`trsm` split over the threads, `nm` from
 `CachePadding::leadingDimension(nma, 9, 64, 96)`, and the padded S in the
-reduction. Changing the message length can change the summation order of
+reduction. (The triple buffering turned out to have no effect and was not
+kept, 3.3.) Changing the message length can change the summation order of
 `MPI_Allreduce` on process columns of 3 or more, so any later
 simplification there is a separate, measured step (3.5).
 
-*Decisions:* D16 (reductions: `MPI_Allreduce` in place, measured in 3.0), D17 (dead code) and D18 (floating-point model: no reassociation; FMA contraction off in builds with the reference, on in release builds; implemented in 3.0) agreed.
+*Decisions:* D16 (reductions: `MPI_Allreduce` in place, measured in 3.0), D17 (dead code), D18 (floating-point model: no reassociation; FMA contraction off in builds with the reference, on in release builds; implemented in 3.0) and D19 (one `MPI_Allgather` per block, 3.2) agreed.
 
 *Steps:*
 
@@ -1042,10 +1049,42 @@ simplification there is a separate, measured step (3.5).
     into lda <= nm), the timing; the zeroing of the S/W buffer that the
     reference does in the datacast moves to the block application (3.3);
   - the 2-thread and 5-process CTest runs use `OMP_WAIT_POLICY=passive`.
-- 3.3 Applying blocks (3.): S and W, reduction, diagonal, `trsm`, update;
-  the whole stage. Test: the full stage against the reference for n up to
-  1000, m in {2, 7, 32, 64, 128, 256}, both grid orders, 1, 2, 4
-  processes (and 5, 6 if the sandbox allows), 1 and 2 threads.
+- 3.3 *(done)* Applying blocks (3.): `BackTransformation::applyBlock`
+  (S and W, one reduction, diagonal, `trsm`, update); `apply()` now does
+  the whole stage. Test: the whole stage against the reference for
+  m in {1, 2, 7, 8, 16, 32, 48, 64, 128, 256} and n from 1 to 1000 (116
+  stages, with only single reflectors and with blocks), both grid orders,
+  on 1, 2, 4, 5, 6 processes with 1 and 2 threads (in the sandbox also 3
+  threads, which change the `trsm` split): Z and beta bit for bit equal in
+  88 stages; in the other 28 (blocks with m not divisible by 16, where the
+  reference reads beyond V, see below) Z within 1e-13 (relative to max |Z|;
+  observed up to 1.4e-15) of the reference's with m = 16. Findings and
+  differences:
+  - **no overlap in the reference**: its master thread gathers the next
+    blocks while the other threads wait at a barrier, so the triple
+    buffering has no effect; the port gathers each block right before
+    applying it, with one V and one S/W buffer (2 (nm m + ns0 +
+    m local_nvec) doubles less per process);
+  - **off-by-one in the S tiles** (reference): when 16 does not divide m,
+    the last tile row and column of S = -V^T V are one larger, so `gemm`
+    reads one column beyond V's buffer (and writes S's row and column m,
+    which nothing uses). Undefined behaviour: on Linux the column happened
+    to be readable, on macOS the reference crashed in the test (Kon). Not
+    ported: the port's tiles end at m. Since the rounding of `dgemm` can
+    depend on its shape (with OpenBLAS, 1 x 1 instead of the reference's
+    2 x 2 tiles for m = 1 changed Z by up to 1.2e-15), those block sizes
+    are compared with a tolerance, against the reference run with m = 16.
+    For m a multiple of 16 (the default 128) nothing changes;
+  - communication outside OpenMP regions, as in 3.1: per block the main
+    thread gathers and reduces; one parallel region computes S and W, a
+    second one `trsm` and the update (the reference: one region, master
+    thread communicating; no difference, since nothing overlapped);
+  - tiles dealt to threads by `omp for` instead of the reference's
+    round-robin (each tile is one BLAS call, so the assignment does not
+    change the result); the `trsm` row split per thread exactly as in the
+    reference;
+  - the 6 timing slots in the reduced message are zeros (D17); the
+    reduction in place (D16).
 - 3.4 Integration: `PentaSolver` calls `BackTransformation`;
   `FortranStages::backTransformation` goes. `test_penta_solver` stays bit
   for bit equal to `eigen_sx` (except where D15 / D16 say otherwise).
@@ -1053,8 +1092,10 @@ simplification there is a separate, measured step (3.5).
   the noise of 6.67 s, total within the noise of the reference.
 - 3.5 (optional, measured) Simplifications that change the arithmetic or
   the messages: reduce only the m x m triangle of S instead of nsm x nsm,
-  a dedicated communication thread for real overlap, fewer buffers. Each
-  only with a measured benefit and Kon's agreement.
+  a dedicated communication thread for real overlap. Each only with a
+  measured benefit and Kon's agreement. (Fewer buffers: done in 3.3, since
+  the reference's did not overlap; S tiles without the reference's
+  off-by-one: done in 3.3, since it reads beyond V.)
 
 **Phase 4: pentadiagonal reduction** (`eigen_prd*`, the most intricate part;
 roughly 6-10 steps)
@@ -1167,6 +1208,14 @@ production inside a dedicated communicator.
   Harmless: the call has nothing to do, LAPACK only prints the message and
   returns, and the results are correct. The tests include n = 2, so the
   message appears in their output.
+- **Back-transformation reads beyond a buffer** (found in step 3.3,
+  `eigen_trbakwy_block_body1`): for block sizes not divisible by 16 the
+  last tile of S = -V^T V is one row and column too large, so `gemm` reads
+  the column after the block of reflectors, past the end of the buffer
+  `v1` / `v2` / `v3` whenever nm m >= n. The extra entries of S are never
+  used, so on Linux the results are right; on macOS the reference crashes
+  there (segmentation fault in `dgemm`, Kon). With the default m = 128 it
+  does not occur.
 
 ### After phase 2 (C++ scaling)
 

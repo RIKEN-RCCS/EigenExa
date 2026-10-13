@@ -3,15 +3,19 @@
  * @brief Tests of the back-transformation (src/BackTransformation.hpp;
  *        roadmap phase 3) against the reference's eigen_common_trbakwy.
  *
- * Step 3.1: matrices whose reflectors are all applied one by one
- * (n < blockSize + 2). For both grid orders, block sizes 256, 64 and 8 and
- * n = 1 .. 257: the reflectors come from the reference's own reduction of a
- * test matrix, Z is another test matrix; the reference and BackTransformation
- * run on identical copies, and
+ * The whole stage (steps 3.1 and 3.3): for both grid orders, block sizes
+ * 1, 2, 7, 8, 16, 32, 48, 64, 128 and 256 and n = 1 .. 1000, with only
+ * single reflectors (n < blockSize + 2) and with blocks: the reflectors come
+ * from the reference's own reduction of a test matrix, Z is another test
+ * matrix; the reference and BackTransformation run on identical copies, and
  *  - Z is bit for bit the reference's (also the padding rows);
  *  - beta, normalised in place, is bit for bit the reference's;
  *  - Z has changed (for n >= 4; up to n = 3 the matrix is already
  *    pentadiagonal and Q = I).
+ * Exception: with blocks of a size not divisible by 16 the reference reads
+ * beyond its block of reflectors (undefined behaviour, a crash on macOS;
+ * doc/C++PORT.md, step 3.3), so there it runs with block size 16, and Z
+ * must agree within kTolerance (relative to max |Z|).
  *
  * Step 3.2: gathering a block of reflectors. For block sizes 7, 8, 63, 64,
  * 128 and 256 (divisible by the number of grid columns or not; the
@@ -44,6 +48,7 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -85,6 +90,9 @@ namespace
 int failures = 0;
 int rank = 0;
 
+/// Largest relative difference (max |Z - Z_ref| / max |Z_ref|) where Z is not bit for bit the reference's.
+constexpr double kTolerance = 1e-13;
+
 void check(bool condition, const std::string& what)
 {
     if (!condition)
@@ -111,8 +119,23 @@ std::vector<double> testMatrix(Index n, std::uint64_t seed, const LocalLayout& l
     return a;
 }
 
-/// One comparison with the reference for matrix size @p n and block size @p blockSize.
-void checkOne(const ProcessGrid& grid, char order, Index n, Index blockSize)
+/// Largest absolute value over all processes.
+double globalMaxAbs(const std::vector<double>& values)
+{
+    double result = 0.0;
+    for (const double value : values)
+    {
+        result = std::max(result, std::abs(value));
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &result, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    return result;
+}
+
+/**
+ * One comparison with the reference for matrix size @p n and block size
+ * @p blockSize; returns whether it was bit for bit (else with a tolerance).
+ */
+bool checkOne(const ProcessGrid& grid, char order, Index n, Index blockSize)
 {
     constexpr Index halfBandwidth = 2;
     const std::string where =
@@ -129,26 +152,47 @@ void checkOne(const ProcessGrid& grid, char order, Index n, Index blockSize)
     const std::vector<double> beta(e.begin() + lde, e.begin() + lde + n);
     const std::vector<double> z = testMatrix(n, 11, layout);
 
-    std::vector<double> zReference = z;
-    std::vector<double> betaReference = beta;
-    FortranStages::backTransformation(n, a.data(), ld, zReference.data(), ld, betaReference.data(), blockSize,
-                                      halfBandwidth);
-
     std::vector<double> zPort = z;
     std::vector<double> betaPort = beta;
     BackTransformation backTransformation(grid, n, blockSize, halfBandwidth);
+    const bool hasBlocks = BackTransformationAccess::singleReflectorCount(backTransformation) < n;
     backTransformation.apply(a.data(), ld, betaPort.data(), zPort.data(), ld);
 
-    check(std::memcmp(zPort.data(), zReference.data(), zPort.size() * sizeof(double)) == 0,
-          where + ": Z differs from the reference's");
-    check(std::memcmp(betaPort.data(), betaReference.data(), betaPort.size() * sizeof(double)) == 0,
-          where + ": beta differs from the reference's");
+    // With blocks and a block size not divisible by 16 the reference reads
+    // beyond its block of reflectors (doc/C++PORT.md, step 3.3); there it
+    // runs with block size 16, and Z is compared with a tolerance.
+    const bool bitwise = !hasBlocks || blockSize % 16 == 0;
+    const Index referenceBlockSize = bitwise ? blockSize : 16;
+    std::vector<double> zReference = z;
+    std::vector<double> betaReference = beta;
+    FortranStages::backTransformation(n, a.data(), ld, zReference.data(), ld, betaReference.data(),
+                                      referenceBlockSize, halfBandwidth);
+
+    if (bitwise)
+    {
+        check(std::memcmp(zPort.data(), zReference.data(), zPort.size() * sizeof(double)) == 0,
+              where + ": Z differs from the reference's");
+        check(std::memcmp(betaPort.data(), betaReference.data(), betaPort.size() * sizeof(double)) == 0,
+              where + ": beta differs from the reference's");
+    }
+    else
+    {
+        std::vector<double> difference(zPort.size());
+        for (std::size_t k = 0; k < zPort.size(); ++k)
+        {
+            difference[k] = zPort[k] - zReference[k];
+        }
+        const double relative = globalMaxAbs(difference) / globalMaxAbs(zReference);
+        check(relative <= kTolerance, where + ": Z differs from the reference's (block size 16) by " +
+                                          std::to_string(relative) + " (relative)");
+    }
     const bool changed = std::memcmp(zPort.data(), z.data(), z.size() * sizeof(double)) != 0;
     if (n >= 4)
     {
         const bool changedSomewhere = !everywhere(!changed);
         check(changedSomewhere, where + ": Z unchanged");
     }
+    return bitwise;
 }
 
 /// Step 3.2: every block of n x n reflectors gathered by the reference and by the port.
@@ -206,15 +250,23 @@ int main(int argc, char** argv)
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-    // n < blockSize + 2: all reflectors are single (step 3.1).
+    // The whole stage; up to n = blockSize + 1 all reflectors are single.
     const std::vector<std::pair<Index, std::vector<Index>>> cases = {
-        {256, {1, 2, 3, 4, 5, 8, 9, 16, 17, 33, 64, 100, 129, 200, 257}},
-        {64, {3, 10, 63, 65}},
-        {8, {3, 5, 9}},
+        {256, {1, 2, 3, 4, 5, 8, 9, 16, 17, 33, 64, 100, 129, 200, 257, 258, 300, 777}},
+        {128, {130, 200, 389, 1000}},
+        {64, {3, 10, 63, 65, 66, 200, 500}},
+        {48, {50, 200, 500}},
+        {32, {34, 100, 301}},
+        {16, {18, 40, 100, 333}},
+        {8, {3, 5, 9, 10, 50, 123}},
+        {7, {9, 26, 100, 1000}},
+        {2, {4, 5, 30, 77}},
+        {1, {1, 2, 3, 10, 41}},
     };
     // n = 3 blockSize + 5: three blocks after the single reflectors (step 3.2).
     const std::vector<Index> blockSizes = {7, 8, 63, 64, 128, 256};
     int count = 0;
+    int bitwise = 0;
     int blocks = 0;
     for (const char order : {'C', 'R'})
     {
@@ -226,7 +278,7 @@ int main(int argc, char** argv)
             {
                 for (const Index n : sizes)
                 {
-                    checkOne(grid, order, n, blockSize);
+                    bitwise += checkOne(grid, order, n, blockSize) ? 1 : 0;
                     ++count;
                 }
             }
@@ -242,9 +294,10 @@ int main(int argc, char** argv)
     MPI_Allreduce(&failures, &totalFailures, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
     if (rank == 0)
     {
-        std::printf("BackTransformation: %d cases of single reflectors and %d gathered blocks with %d thread(s): %s\n",
-                    count, blocks, omp_get_max_threads(),
-                    totalFailures == 0 ? "all bit for bit equal to the reference" : "FAILED");
+        std::printf("BackTransformation, %d thread(s): %d whole stages (%d bit for bit, %d within %.0e) and %d "
+                    "gathered blocks (bit for bit): %s\n",
+                    omp_get_max_threads(), count, bitwise, count - bitwise, kTolerance, blocks,
+                    totalFailures == 0 ? "all checks passed" : "FAILED");
     }
     MPI_Finalize();
     return totalFailures == 0 ? 0 : 1;

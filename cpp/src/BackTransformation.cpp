@@ -5,13 +5,14 @@
 #include "BackTransformation.hpp"
 
 #include "CachePadding.hpp"
-#include "EigenExa/Log.hpp"
 #include "Lapack.hpp"
 #include "MPI.hpp"
 #include "ProcessGrid.hpp"
 
+#include <omp.h>
+
 #include <algorithm>
-#include <string>
+#include <utility>
 
 namespace EigenExa
 {
@@ -181,22 +182,140 @@ void BackTransformation::gatherBlock(Index first, const double* a, Index lda, do
     }
 }
 
-void BackTransformation::apply(const double* a, Index lda, double* beta, double* z, Index ldz)
+void BackTransformation::applyBlock(Index first, double* z, Index ldz, Index ldv)
 {
-    const Index count = singleReflectorCount();
-    if (count < m_n)
+    const MPI_Comm comm = m_grid.comm();
+    const Index m = m_blockSize;
+    const Index rows = m_layout.localRowCount(first + m - m_halfBandwidth);  // the block's local rows
+    const Index cols = m_layout.localCols();
+    double* v = m_block.data();
+    double* s = m_blockProducts.data();  // S, kSLeadingDimension x kSLeadingDimension
+    double* w = s + kWOffset;            // W, m x cols
+
+    // S and W start from zero: S's upper triangle stays 0, and so does
+    // everything on processes without rows of the block (the reference
+    // zeroes these buffers in its datacast).
+    std::fill(s, w + cols * m, 0.0);
+
+    const Lapack::Int blasRows = Lapack::toInt(rows, "BackTransformation: local rows", comm);
+    const Lapack::Int blasM = Lapack::toInt(m, "BackTransformation: block size", comm);
+    const Lapack::Int blasLdv = Lapack::toInt(ldv, "BackTransformation: ldv", comm);
+    const Lapack::Int blasLdz = Lapack::toInt(ldz, "BackTransformation: ldz", comm);
+    const Lapack::Int blasLds = kSLeadingDimension;
+    const double one = 1.0;
+    const double minusOne = -1.0;
+    const double zero = 0.0;
+
+    // S := -V^T V in the lower triangle, by tiles of kSTile x kSTile (the
+    // diagonal tiles entirely), and W := V^T Z by tiles of kWTileColumns
+    // columns of Z; every tile is one dgemm on one thread.
+    if (rows > 0)
     {
-        Log::fail("BackTransformation: blocks of reflectors are not ported yet (n = " + std::to_string(m_n) +
-                      ", block size " + std::to_string(m_blockSize) + ")",
-                  m_grid.comm(), 1);
+        std::vector<std::pair<Index, Index>> sTiles;  // (first row, first column), lower triangle
+        const Index sTileRows = (m + kSTile - 1) / kSTile;
+        sTiles.reserve(static_cast<std::size_t>(sTileRows * (sTileRows + 1) / 2));
+        for (Index i0 = 0; i0 < m; i0 += kSTile)
+        {
+            for (Index j0 = 0; j0 <= i0; j0 += kSTile)
+            {
+                sTiles.emplace_back(i0, j0);
+            }
+        }
+        const Index sTileCount = static_cast<Index>(sTiles.size());
+#pragma omp parallel
+        {
+#pragma omp for schedule(static)
+            for (Index t = 0; t < sTileCount; ++t)
+            {
+                const auto [i0, j0] = sTiles[static_cast<std::size_t>(t)];
+                // The reference makes the last tile row and column one
+                // larger when kSTile does not divide m, reading one column
+                // beyond V (undefined behaviour; doc/C++PORT.md, step 3.3).
+                // Here the tiles end at m.
+                const Lapack::Int tileRows = static_cast<Lapack::Int>(std::min(kSTile, m - i0));
+                const Lapack::Int tileCols = static_cast<Lapack::Int>(std::min(kSTile, m - j0));
+                dgemm_("T", "N", &tileRows, &tileCols, &blasRows, &minusOne, v + i0 * ldv, &blasLdv, v + j0 * ldv,
+                       &blasLdv, &zero, s + i0 + j0 * kSLeadingDimension, &blasLds, 1, 1);
+            }
+#pragma omp for schedule(static)
+            for (Index c0 = 0; c0 < cols; c0 += kWTileColumns)
+            {
+                const Lapack::Int tileCols = static_cast<Lapack::Int>(std::min(kWTileColumns, cols - c0));
+                dgemm_("T", "N", &blasM, &tileCols, &blasRows, &one, v, &blasLdv, z + c0 * ldz, &blasLdz, &zero,
+                       w + c0 * m, &blasM, 1, 1);
+            }
+        }
     }
 
+    // Sums over the grid column, S and W in one message.
+    MPI::allreduceInPlace(s, kWOffset + cols * m, MPI_SUM, m_grid.colComm());
+
+    for (Index k = 0; k < m; ++k)
+    {
+        double& diagonal = s[k + k * kSLeadingDimension];
+        diagonal = diagonal == 0.0 ? 1.0 : diagonal * 0.5;
+    }
+
+    if (rows > 0)
+    {
+        const Index rowTiles = (rows + kUpdateTileRows - 1) / kUpdateTileRows;
+        const Index updateTileCount = rowTiles * ((cols + kUpdateTileColumns - 1) / kUpdateTileColumns);
+#pragma omp parallel
+        {
+            // V := V S^-1: the rows of V split over the threads as in the
+            // reference (shares rounded up to multiples of kSolveRowMultiple).
+            const Index threads = omp_get_num_threads();
+            Index share = (rows - 1) / threads + 1;
+            share = ((share - 1) / kSolveRowMultiple + 1) * kSolveRowMultiple;
+            const Index start = share * omp_get_thread_num();
+            const Index count = std::min(share, rows - start);
+            if (count > 0)
+            {
+                const Lapack::Int blasCount = static_cast<Lapack::Int>(count);
+                dtrsm_("R", "L", "N", "N", &blasCount, &blasM, &one, s, &blasLds, v + start, &blasLdv, 1, 1, 1, 1);
+            }
+#pragma omp barrier
+
+            // Z := Z + V W by tiles of kUpdateTileRows x kUpdateTileColumns.
+#pragma omp for schedule(static)
+            for (Index t = 0; t < updateTileCount; ++t)
+            {
+                const Index r0 = (t % rowTiles) * kUpdateTileRows;
+                const Index c0 = (t / rowTiles) * kUpdateTileColumns;
+                const Lapack::Int tileRows = static_cast<Lapack::Int>(std::min(kUpdateTileRows, rows - r0));
+                const Lapack::Int tileCols = static_cast<Lapack::Int>(std::min(kUpdateTileColumns, cols - c0));
+                dgemm_("N", "N", &tileRows, &tileCols, &blasM, &one, v + r0, &blasLdv, w + c0 * m, &blasM, &one,
+                       z + r0 + c0 * ldz, &blasLdz, 1, 1);
+            }
+        }
+    }
+}
+
+void BackTransformation::apply(const double* a, Index lda, double* beta, double* z, Index ldz)
+{
+    // Parts 1 and 2: the first `count` reflectors one by one.
+    const Index count = singleReflectorCount();
     normalise(a, lda, beta, count);
     for (Index i = m_halfBandwidth; i < count; ++i)
     {
         if (beta[i] != 0.0)
         {
             applySingleReflector(i, beta[i], a, lda, z, ldz);
+        }
+    }
+
+    // Part 3: the rest in blocks of blockSize reflectors, in ascending order.
+    // One V and one S / W buffer: the reference's three buffers each allowed
+    // gathering ahead, but its threads wait during every gather anyway.
+    if (count < m_n)
+    {
+        const Index ldv = blockLeadingDimension(lda);
+        m_block.assign(static_cast<std::size_t>(ldv * m_blockSize), 0.0);
+        m_blockProducts.assign(static_cast<std::size_t>(kWOffset + m_layout.localCols() * m_blockSize), 0.0);
+        for (Index first = count; first < m_n; first += m_blockSize)
+        {
+            gatherBlock(first, a, lda, m_block.data(), ldv);
+            applyBlock(first, z, ldz, ldv);
         }
     }
 }

@@ -19,14 +19,24 @@
  *     where that product is 0, for the first singleReflectorCount() columns;
  *  2. single reflectors: the first singleReflectorCount() reflectors one by
  *     one (this file, step 3.1);
- *  3. blocks of blockSize reflectors: gathering a block (step 3.2),
- *     applying it (step 3.3).
+ *  3. blocks of blockSize reflectors, the rest: gathering a block V of
+ *     reflectors into the grid row (step 3.2), applying it at once in the
+ *     compact WY form (step 3.3):
+ *       S := -V^T V (lower triangle), W := V^T Z, both summed over the
+ *       grid column; diag(S) := diag(S) / 2 (1 where 0);
+ *       V := V S^-1; Z := Z + V W.
  *
  * Bit for bit equal to the reference (D18: no contraction in builds with the
- * reference): the BLAS calls have the reference's shapes (ddot on the first
- * localCols mod 8 columns, dgemv / dger on groups of 8 columns, daxpy on the
- * remainder), and every column of Z is computed by one BLAS call, so the
- * result does not depend on the number of threads.
+ * reference): the BLAS calls have the reference's shapes (single
+ * reflectors: ddot on the first localCols mod 8 columns, dgemv / dger on
+ * groups of 8 columns, daxpy on the remainder; blocks: S in 16 x 16 tiles,
+ * W in tiles of 64 columns, the update in tiles of 128 rows x 48 columns,
+ * dtrsm on the rows of V split over the threads as in the reference). Every
+ * tile is computed by one BLAS call, so apart from the dtrsm split the
+ * result does not depend on the number of threads. Exception: for block
+ * sizes not divisible by 16, the reference's last S tiles are one row and
+ * column larger and read beyond V (undefined behaviour); here they end at
+ * the block's size, so the results can differ at rounding level.
  *
  * Fortran / reference names: n, nvec = n (mode 'A', D1), iblk =
  * halfBandwidth, m = blockSize, nx = singleReflectorCount(), v1 = the
@@ -62,6 +72,29 @@ private:
     /// Columns of Z per dgemv / dger call (the reference's groups of 8).
     static constexpr Index kGroupWidth = 8;
 
+    /// Leading dimension of S in the block products (the reference's nsm).
+    static constexpr Index kSLeadingDimension = kMaxBlockSize;
+
+    /**
+     * Offset of W in the block products (the reference's ns0): S takes
+     * kSLeadingDimension^2 doubles, followed by 6 that the reference used for
+     * timings (zeros here, D17), so that the message keeps its length.
+     */
+    static constexpr Index kWOffset = kSLeadingDimension * kSLeadingDimension + 6;
+
+    /// Tile size of S = -V^T V (the reference's blas_chunk1, blas_chunk2).
+    static constexpr Index kSTile = 16;
+
+    /// Columns of Z per tile of W = V^T Z (the reference's blas_chunk3).
+    static constexpr Index kWTileColumns = 64;
+
+    /// Rows and columns of Z per tile of the update Z := Z + V W (chunk_m, chunk_n).
+    static constexpr Index kUpdateTileRows = 128;
+    static constexpr Index kUpdateTileColumns = 48;
+
+    /// The rows of V per thread in V := V S^-1 are a multiple of this.
+    static constexpr Index kSolveRowMultiple = 16;
+
     const ProcessGrid& m_grid;
     LocalLayout m_layout;
     Index m_n = 0;
@@ -79,6 +112,16 @@ private:
 
     /// The packed columns of all processes of the grid row (the reference's trbk_buf).
     std::vector<double> m_gathered;
+
+    /// A block of reflectors V, local rows (the reference's v1, v2, v3).
+    std::vector<double> m_block;
+
+    /**
+     * S (kSLeadingDimension x kSLeadingDimension, at offset 0) and W
+     * (blockSize x local columns of Z, at kWOffset) of a block, reduced
+     * together (the reference's ss1, ss2, ss3).
+     */
+    std::vector<double> m_blockProducts;
 
     /**
      * Number of leading columns whose reflectors are applied one by one
@@ -126,6 +169,14 @@ private:
      */
     void gatherBlock(Index first, const double* a, Index lda, double* v, Index ldv);
 
+    /**
+     * @brief Part 3, second step: applies the block of reflectors of global
+     *        columns first .. first + blockSize - 1, gathered into m_block
+     *        (leading dimension @p ldv), to Z (the reference's
+     *        eigen_trbakwy_block_body). Collective over the grid column.
+     */
+    void applyBlock(Index first, double* z, Index ldz, Index ldv);
+
 public:
     /**
      * @brief Prepares the back-transformation for n x n matrices on @p grid.
@@ -139,10 +190,6 @@ public:
 
     /**
      * @brief Z := Q Z. Collective over the grid.
-     *
-     * Step 3.1: only matrices whose reflectors are all single
-     * (n < blockSize + 2 for halfBandwidth 2); larger ones fail (Log::fail)
-     * until the blocks are ported.
      *
      * @param a    The reflectors, as the reduction left them in A (local part).
      * @param lda  Leading dimension of @p a.

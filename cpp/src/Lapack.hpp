@@ -141,6 +141,18 @@ void dgemv_(const char* trans, const Lapack::Int* m, const Lapack::Int* n, const
             const Lapack::Int* lda, const double* x, const Lapack::Int* incx, const double* beta, double* y,
             const Lapack::Int* incy, std::size_t transLength);
 
+/// DGEMM: C := alpha op(A) op(B) + beta C.
+void dgemm_(const char* transa, const char* transb, const Lapack::Int* m, const Lapack::Int* n,
+            const Lapack::Int* k, const double* alpha, const double* a, const Lapack::Int* lda, const double* b,
+            const Lapack::Int* ldb, const double* beta, double* c, const Lapack::Int* ldc, std::size_t transaLength,
+            std::size_t transbLength);
+
+/// DTRSM: B := alpha op(A)^-1 B or alpha B op(A)^-1 with triangular A.
+void dtrsm_(const char* side, const char* uplo, const char* transa, const char* diag, const Lapack::Int* m,
+            const Lapack::Int* n, const double* alpha, const double* a, const Lapack::Int* lda, double* b,
+            const Lapack::Int* ldb, std::size_t sideLength, std::size_t uploLength, std::size_t transaLength,
+            std::size_t diagLength);
+
 /// DGER: A := alpha x y^T + A.
 void dger_(const Lapack::Int* m, const Lapack::Int* n, const double* alpha, const double* x,
            const Lapack::Int* incx, const double* y, const Lapack::Int* incy, double* a, const Lapack::Int* lda);
