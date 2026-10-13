@@ -291,6 +291,11 @@ class is complete).
   `Scaling`, `BackTransformation`, `PentadiagonalReduction`): no friend
   classes, no public "for testing" functions. `protected` only on demand
   (Q11): `private` still says that nobody else uses a member.
+- No test code in the library (Kon, step 4.3 review): no members,
+  counters or branches that only a test reads; they make the library
+  harder to understand, and making the code clear is one of the port's
+  aims. A test checks what the library computes, against the reference
+  or against the expected effect of an agreed deviation (D23).
 - One definition per function (Kon, step 4.2 review; doc/TASK.md, coding
   style): nothing is implemented twice. A helper that more than one class
   needs moves into a helper class and is used everywhere, also in the tests
@@ -705,7 +710,7 @@ With an odd block size the reference computes wrong eigenpairs, silently
 (rounding it up silently would hide a wrong setting). The default (48) is
 even.
 
-### D23. A pair whose second Gram pivot is negative drops its second reflector. **Proposed** (step 4.3)
+### D23. A pair whose second Gram pivot is negative drops its second reflector. **Agreed** (implemented in step 4.3)
 
 `compute_u` orthogonalises a pair of columns through the Cholesky
 factorisation of their 2 x 2 Gram matrix: s22 = t22 - s12 t12 is the
@@ -720,14 +725,33 @@ all-ones case: at column 93, s22 = -2^-348 after the exact rank-1 part was
 reduced and only rounding residue is left). Low-rank matrices are
 realistic inputs.
 
-Proposal: treat s22 <= 0 like s22 == 0 (`mask0 = s22 > 0`). This changes
-the result only where the reference produces NaN, so the port stays bit for
-bit equal to the reference on every input where the reference works. The
-lockstep test would then expect, for the pair where the reference gets NaN,
-a finite result from the port (and the end-to-end checks of steps 4.6 and
-4.7 the eigenvalues n, 0, ..., 0 of the all-ones matrix). (Tiny positive s22, rounding
-residue, stays as in the reference: the reflector of such a column is
-still orthogonal, only meaningless, which is harmless.)
+Decision (Kon, step 4.3 review): the loop of both passes keeps the
+reference's test (`mask0 = s22 != 0`); after the loop, a negative final
+s22 drops the second reflector (`if (s22 < 0)`: u_0 := 0, as for
+s22 == 0). The final s22 is accurate: the second pass computes it from
+the already orthogonalised column, so no cancellation is left, and it is
+negative only when that column is rounding residue. A negative s22 of the
+first pass, by contrast, is a cancellation result and still serves the
+orthogonalisation; the reference produces no NaN from it, and dropping it
+there would change results the reference gets right (the lockstep test
+found such pairs on a 2 x 4 grid). NaN stays NaN, as in the reference
+(`NaN < 0` is false). So the result changes only where the reference
+produces NaN, and the port stays bit for bit equal everywhere else.
+
+Exact zero tests (`s22 != 0`, `t11 != 0`) are standard in this place, as
+in LAPACK's `dlarfg` (`xnorm == 0`): a Householder reflector is
+scale-invariant, so a tiny positive s22, rounding residue, still gives an
+orthogonal (only meaningless) reflector, which is harmless. A threshold
+relative to the column norm, the textbook numerical-rank test, would drop
+such reflectors too, but changes results against the reference; it is a
+phase 8 candidate. Wherever the reference turns finite inputs into NaN
+in `compute_u` (2 pairs of the all-ones case on 1 x p grids), the lockstep
+test expects the reference's outputs with D23 applied: u_0 = 0 above row
+L (panel buffer, u_x, u_y), sigma_0 = 0 in e and 1 / beta_0 = 1 in c, and
+everything else (u_1, sigma_1, beta_1, the other entries of e), which D23
+does not touch, bit for bit equal to the reference's; the port's e and c
+must be finite. (In these pairs u_0 is already exactly 0 after the second
+pass, so only sigma_0 and beta_0 change.)
 
 ---
 
@@ -1423,9 +1447,11 @@ state the stage passes through):
   the diagonal buffer, e and c compared. New cases with rank-deficient
   pairs (zero, banded, all ones; the masks' other branches). Comparisons
   treat any two NaNs as equal (`Checks::sameValues`): the reference itself
-  produces NaNs for the all-ones matrix (D23, proposed), and compilers
-  differ in the sign of a computed NaN. The 3 x 4 grid (3 processes per
-  grid column) is also bit for bit equal.
+  produces NaNs for the all-ones matrix, and compilers differ in the sign
+  of a computed NaN. Where the reference gets NaN from finite inputs, the
+  port's outputs must be the reference's with D23 (agreed) applied, and
+  finite. The 3 x 4 grid (3 processes per grid column) is also bit for
+  bit equal.
 
 - 4.4 v := A u (`au`, the unrolled kernel and the sums over threads and
   the grid). Lockstep test with 1, 2 and 3 threads; time per call against
@@ -1470,6 +1496,13 @@ they are found:
   bring FMA and wider vectors (D18, point 3);
 - MPI: Intel MPI's `MPI_Allreduce` for vectors above about 1M doubles on
   the workstation (D16; `I_MPI_ADJUST_ALLREDUCE`).
+- reduction, `compute_u` (from 4.3, D23; numerics rather than speed, but
+  it also breaks the bitwise equality): a numerical-rank threshold instead
+  of the exact tests, i.e. drop the second reflector when the final s22
+  <= c eps t22 (t22 of the first pass, the squared norm of the column
+  before orthogonalisation). Backward stable and the textbook test, but
+  it changes results for nearly dependent pairs, and the constant c is a
+  choice to justify (LAPACK's `dlarfg` keeps the exact test).
 
 Phases 4, 5 and 8 are split into concrete steps when each phase starts, after
 reading the Fortran in detail.

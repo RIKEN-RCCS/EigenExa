@@ -24,7 +24,9 @@
  *  - computeReflectors (eigen_prd_compute_u), for every pair of columns
  *    (before it, the pair's panel columns on every process of the grid row):
  *    the panel buffer, the four vector buffers, the diagonal buffer, e and
- *    the 2 x 2 scalars c;
+ *    the 2 x 2 scalars c; where the reference turns finite inputs into NaN
+ *    (the all-ones matrix), the port's results must be the reference's with
+ *    D23 applied (the second reflector dropped) and finite;
  *  - storePanel (eigen_prd_panel_store): A;
  *  - finalise (eigen_prd_final): A, d, and e (entries 0 .. n - 1 of both
  *    parts).
@@ -58,6 +60,7 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <initializer_list>
 #include <numeric>
@@ -78,6 +81,26 @@ class PentadiagonalReductionTest : public PentadiagonalReduction
 private:
     /// Marker for entries whose value only has to stay the same.
     static constexpr double kMarker = -7.25;
+
+    /// Whether all entries of @p values are finite (the markers are).
+    static bool allFinite(const std::vector<double>& values)
+    {
+        return std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x); });
+    }
+
+    /// A copy of from[0 .. size - 1] with the entries offset .. offset + count - 1 := 0.
+    static std::vector<double> withZeros(const double* from, std::size_t size, Index offset, Index count)
+    {
+        std::vector<double> values(from, from + size);
+        std::fill_n(values.begin() + offset, count, 0.0);
+        return values;
+    }
+
+    /// Whether the inputs of the current computeReflectors were finite.
+    bool m_finiteInputs = true;
+
+    /// Pairs where D23 changed the result (the reference got NaN from finite inputs).
+    Index m_d23Applied = 0;
 
     const std::string m_where;
     const int m_n32;    // n for the reference
@@ -124,15 +147,19 @@ private:
         copy(m_dT.data(), m_diagonal);
     }
 
-    void compareBuffers(const std::string& part)
+    void compareBuffers(const std::string& part) { compareBuffers(part, m_w.data(), ux(), uy()); }
+
+    /// The port's buffers against the reference's, with expected values of w, u_x and u_y given separately.
+    void compareBuffers(const std::string& part, const double* wExpected, const double* uxExpected,
+                        const double* uyExpected)
     {
         const auto equal = [](const double* reference, const std::vector<double>& port)
         {
             return Checks::sameValues(reference, port.data(), static_cast<Index>(port.size()));
         };
-        Checks::check(equal(m_w.data(), m_panel), at(part + ": panel buffer w"));
-        Checks::check(equal(ux(), m_ux), at(part + ": u_x"));
-        Checks::check(equal(uy(), m_uy), at(part + ": u_y"));
+        Checks::check(equal(wExpected, m_panel), at(part + ": panel buffer w"));
+        Checks::check(equal(uxExpected, m_ux), at(part + ": u_x"));
+        Checks::check(equal(uyExpected, m_uy), at(part + ": u_y"));
         Checks::check(equal(vx(), m_vx), at(part + ": v_x"));
         Checks::check(equal(vy(), m_vy), at(part + ": v_y"));
         Checks::check(equal(m_dT.data(), m_diagonal), at(part + ": diagonal buffer d_t"));
@@ -171,16 +198,51 @@ private:
     {
         saveInputs();
         copyBuffersToPort();
+        m_finiteInputs = allFinite(m_aPort) && allFinite(m_ePort) && allFinite(m_panel) && allFinite(m_ux);
         computeReflectors(iBase, Index{i} - 1, m_ePort.data(), m_lde);
     }
 
-    /// After the reference's compute_u: its outputs against the port's.
-    void compareReflectors(int i)
+    /**
+     * After the reference's compute_u: its outputs against the port's (the
+     * pair's first column in panel slot @p slot). Where the reference turns
+     * finite inputs into NaN (the sqrt of a negative s22), the port must have
+     * applied D23 instead: its outputs must be the reference's with the
+     * second reflector dropped as for s22 = 0, i.e. u_0 := 0 above row L
+     * (in w, u_x and u_y), e(lde + column - 1) = sigma_0 := 0 and
+     * c(0) = 1 / beta_0 := 1. Everything else, the first reflector u_1,
+     * sigma_1, beta_1 and the other entries of e, is not touched by D23 and
+     * must equal the reference's (which is finite there), and the port's e
+     * and c must be finite.
+     */
+    void compareReflectors(int i, Index slot)
     {
-        const std::string part = "computeReflectors(column " + std::to_string(i - 1) + ")";
-        compareBuffers(part);
-        Checks::check(Checks::sameValues(m_e, m_ePort), at(part + ": e"));
-        Checks::check(Checks::sameValues(m_cReference, m_c, 4), at(part + ": c"));
+        const Index column = Index{i} - 1;
+        const std::string part = "computeReflectors(column " + std::to_string(column) + ")";
+        const bool referenceNaN = !allFinite(m_e) || !std::isfinite(m_cReference[0]) || !std::isfinite(m_cReference[3]);
+        if (!(m_finiteInputs && referenceNaN))
+        {
+            compareBuffers(part);
+            Checks::check(Checks::sameValues(m_e, m_ePort), at(part + ": e"));
+            Checks::check(Checks::sameValues(m_cReference, m_c, 4), at(part + ": c"));
+            return;
+        }
+
+        ++m_d23Applied;
+        const std::string d23Part = part + " with D23";
+        const Index L = column - 1;
+        const Index rowsAbove = m_layout.localRowCount(L);
+        const auto w = withZeros(m_w.data(), m_panel.size(), slot * m_nm, rowsAbove);
+        const auto u0x = withZeros(ux(), m_ux.size(), slot * m_nv, rowsAbove);
+        const auto u0y = withZeros(uy(), m_uy.size(), slot * m_nv, m_layout.localColCount(L));
+        compareBuffers(d23Part, w.data(), u0x.data(), u0y.data());
+
+        std::vector<double> e = m_e;
+        e[static_cast<std::size_t>(m_lde + column - 1)] = 0.0;
+        const double c[4] = {1.0, m_cReference[1], m_cReference[2], m_cReference[3]};
+        Checks::check(allFinite(m_ePort) && std::isfinite(m_c[0]) && std::isfinite(m_c[3]),
+                      at(d23Part + ": the port's e or c is not finite"));
+        Checks::check(Checks::sameValues(e, m_ePort), at(d23Part + ": e"));
+        Checks::check(Checks::sameValues(c, m_c, 4), at(d23Part + ": c"));
     }
 
     void checkStorePanel(int m0, int iBase)
@@ -261,7 +323,7 @@ private:
 #pragma omp barrier
                     if (master)
                     {
-                        compareReflectors(i);
+                        compareReflectors(i, slot);
                     }
 #pragma omp barrier
                     eigenexa_reference_prd_au(m_a.data(), nm, ux() + slot * nv, uy() + slot * nv, vx() + slot * nv, nv,
@@ -402,14 +464,19 @@ public:
     }
 
     /// The stage in lockstep with the reference, then the driver against eigen_prd; returns the number of panels.
-    Index check()
+    /**
+     * The stage in lockstep with the reference, then the driver against
+     * eigen_prd; returns the number of panels and of pairs where D23 changed
+     * the result.
+     */
+    std::pair<Index, Index> check()
     {
         const std::vector<double> a = m_a;
         const std::vector<double> d = m_d;
         const std::vector<double> e = m_e;
         runLockstep();
         compareWithWholeStage(a, d, e);
-        return static_cast<Index>(m_panels.size());
+        return {static_cast<Index>(m_panels.size()), m_d23Applied};
     }
 
     /// Runs all cases; returns the exit code.
@@ -448,6 +515,7 @@ public:
 
         int rows = 0, cols = 0;
         Index panels = 0;
+        Index d23Applied = 0;
         for (const char order : {'C', 'R'})
         {
             const GridOrder gridOrder = ProcessGrid::orderFromLetter(order);
@@ -458,16 +526,20 @@ public:
                 cols = grid.cols();
                 for (const Case& c : cases)
                 {
-                    panels += PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check();
+                    const auto [casePanels, caseD23] =
+                        PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check();
+                    panels += casePanels;
+                    d23Applied += caseD23;
                 }
             }
             FortranStages::free();
         }
 
-        const int result = Checks::summarise("PentadiagonalReduction on a " + std::to_string(rows) + " x " +
-                                             std::to_string(cols) + " grid, " + std::to_string(omp_get_max_threads()) +
-                                             " thread(s): " + std::to_string(2 * cases.size()) + " stages, " +
-                                             std::to_string(panels) + " panels in lockstep with the reference");
+        const int result = Checks::summarise(
+            "PentadiagonalReduction on a " + std::to_string(rows) + " x " + std::to_string(cols) + " grid, " +
+            std::to_string(omp_get_max_threads()) + " thread(s): " + std::to_string(2 * cases.size()) + " stages, " +
+            std::to_string(panels) + " panels in lockstep with the reference (D23 applied in " +
+            std::to_string(d23Applied) + " pair(s) on this process)");
         MPI_Finalize();
         return result;
     }

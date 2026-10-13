@@ -310,6 +310,19 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double*
         r12 = r12 + s12;
     }
 
+    // D23: the final s22 is the squared norm of the orthogonalised u0 (no
+    // cancellation left), negative only when u0 is rounding residue of a
+    // rank-deficient pair. The reference takes sqrt(s22) = NaN there; here
+    // the second reflector is dropped, as for s22 = 0. (NaN < 0 is false:
+    // a NaN from the input propagates as in the reference.)
+    if (s22 < 0.0)
+    {
+        std::fill(ux0, ux0 + rows, 0.0);
+        values[3] = 0.0;
+        values[4] = 0.0;
+        mask0 = false;
+    }
+
     // 3. The Householder reflectors.
     const double r0 = std::sqrt(s22);
     const double r1 = std::sqrt(s11);

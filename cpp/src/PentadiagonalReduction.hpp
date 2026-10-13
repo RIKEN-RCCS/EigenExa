@@ -169,7 +169,10 @@ protected:
      *     column) and broadcast along the grid row; a modified Cholesky
      *     factorisation [1 0; s12 1] diag(s11, s22) [1 s12; 0 1] and the
      *     columns made orthogonal (u_0 := u_0 - s12 u_1, or zero where s11 or
-     *     s22 is 0); r12 accumulates s12;
+     *     s22 is 0); r12 accumulates s12. If the final s22 is negative
+     *     (rounding residue of a rank-deficient pair), u_0 := 0 and the
+     *     second reflector is dropped (D23; the reference takes
+     *     sqrt(s22) = NaN there);
      *  3. the Householder vectors: sigma_1 = -sign(sqrt(s11), u_1(L - 1)),
      *     u_1(L - 1) -= sigma_1, beta_1 = -u_1(L - 1) sigma_1; u_0 corrected
      *     by u_1 (u_0 += sigma_1 u_0(L - 1) / beta_1 u_1); then sigma_0,
