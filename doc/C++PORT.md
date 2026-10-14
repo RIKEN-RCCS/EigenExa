@@ -565,6 +565,16 @@ grids (process columns of 1 or 2) and the reference configuration (2 x 2)
 stay bit for bit in Intel builds too. A short reduction over a process
 column of 3 or more could differ at rounding level.
 
+This happened in step 4.4 (`v := A u` on the 2 x 3 grid, Kon's Linux
+workstation, reference compiled by icpx and ifx): the reference sums v over
+the grid row of 3 processes by hand when it has fewer than 32 elements
+(L < 32), and v differed from the port's by up to 2.7e-15 relative to the
+column's largest |v| (reproduced in the sandbox by compiling the reference's
+`comm.hpp` path for icpx). The lockstep test compares v with a tolerance
+(1e-13) exactly where the reference sums by hand (icpx builds; a grid row or
+column of 3 or more processes; fewer than max(processes, 32) elements),
+and bit for bit everywhere else.
+
 ### D17. Dead code of the reference's back-transformation is not ported. **Agreed** (Phase 3 plan)
 
 The parts listed in the Phase 3 plan (section 5) as dead or ineffective:
@@ -1511,7 +1521,8 @@ state the stage passes through):
   of a computed NaN. Where the reference gets NaN from finite inputs, the
   port's outputs must be the reference's with D23 (agreed) applied, and
   finite. The 3 x 4 grid (3 processes per grid column) is also bit for
-  bit equal.
+  bit equal (with GCC; not with the reference's icpx reductions, see step
+  4.4, "Open").
 
 - 4.4 *(done)* v := A u (`au`, the unrolled kernel and the sums over
   threads and the grid): `PentadiagonalReduction::multiplyMatrix(a, lda,
@@ -1612,6 +1623,28 @@ state the stage passes through):
   the generic variant (no row blocks; for gfortran-compiled code, which
   the Intel variant was not tuned for), so the variants' speeds are to be
   compared on Kon's workstation too.
+
+  *The 2 x 3 grid with Intel compilers (review of 4.4, second round).* With
+  both variants, only the 6-process CTest run still failed on Linux (38856
+  failed checks): v differed at rounding level wherever the reference sums
+  it over the grid row of 3 processes by hand, as D16 foresaw (see there).
+  Reproduced in the sandbox (38850 failed checks, all in v, all at L < 32;
+  the small difference in the count is presumably Intel MPI against Open
+  MPI where the reference calls `MPI_Allreduce` for the long ones). The
+  test now compares v there with a tolerance (`referenceSumsByHand`) and
+  reports how often and the largest relative difference: 2.7e-15 on 2 x 3
+  and 2.9e-14 on 3 x 4 in the sandbox.
+
+  *Open: `computeReflectors` (step 4.3) on grids with 3 or more grid rows,
+  Intel builds.* On 3 x 4 (12 processes; sandbox, with the reference's
+  icpx reduction path) the lockstep test also fails in `computeReflectors`
+  (e, c, the panel buffer, u_x, u_y; 289610 failed checks, none in
+  `multiplyMatrix`): its Gram matrices (5 to 8 values) are summed over the
+  grid column, by hand in the reference when the column has 3 or more
+  processes. The CTest grids have at most 2 grid rows, so this does not
+  show there; it was not seen in step 4.3, whose 3 x 4 run used GCC. A
+  tolerance there is less simple than for v (the reflectors are scaled by
+  the pivots, the masks may switch), so it is left for a separate step.
 
   *Vectorisation.* The kernel's chunk loops are two static members with
   `__restrict` parameters (`accumulateColumn`, `accumulateGroup`): GCC 13

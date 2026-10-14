@@ -39,7 +39,9 @@
  *    the port has zeros up to ceil(L / rows) and leaves v_x alone beyond;
  *    the reference's values there are dead (its compute_v zeroes them), and
  *    on grids where rows does not divide cols its diagonal step can write
- *    there (counted, see doc/C++PORT.md, step 4.4). The time of each
+ *    there (counted, see doc/C++PORT.md, step 4.4). Where the reference
+ *    sums v over 3 or more processes by hand (referenceSumsByHand; icpx
+ *    builds), v is compared with a tolerance instead (D16). The time of each
  *    call is summed for the port and the reference (each call including the
  *    start of its parallel region);
  *  - storePanel (eigen_prd_panel_store): A;
@@ -142,6 +144,13 @@ private:
 
     /// The port's v_x before multiplyMatrix.
     std::vector<double> m_vxInput;
+
+    /// Tolerance of v where the reference sums by hand (relative to the largest |v| of the column).
+    static constexpr double kTolerance = 1e-13;
+
+    /// Pairs whose v was compared with kTolerance, and the largest relative difference there.
+    Index m_toleranceComparisons = 0;
+    double m_largestDifference = 0.0;
 
     const std::string m_where;
     const int m_n32;    // n for the reference
@@ -341,7 +350,63 @@ private:
         {
             ++m_referenceBeyond;
         }
+
+        // Where the reference sums by hand (see referenceSumsByHand), the
+        // result within kTolerance of the reference's, relative to the
+        // largest |v| of its column on this process.
+        if (referenceSumsByHand(column))
+        {
+            ++m_toleranceComparisons;
+            for (Index k = slot; k <= slot + 1; ++k)
+            {
+                const double* reference = vx() + k * m_nv;
+                const double* port = m_vx.data() + k * m_nv;
+                double scale = 0.0;
+                for (Index r = 0; r < resultRows; ++r)
+                {
+                    scale = std::max(scale, std::abs(reference[r]));
+                }
+                for (Index r = 0; r < resultRows; ++r)
+                {
+                    const double difference = std::abs(port[r] - reference[r]);
+                    const double relative = scale > 0.0 ? difference / scale : difference;
+                    m_largestDifference = std::max(m_largestDifference, relative);
+                    Checks::check(relative <= kTolerance || Checks::sameValues(port + r, reference + r, 1),
+                                  at(part + ": v_x beyond the tolerance"));
+                    vxExpected[static_cast<std::size_t>(k * m_nv + r)] = port[r];
+                }
+            }
+        }
         compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data());
+    }
+
+    /**
+     * Whether the reference's eigen_prd_au sums a vector over a grid row or
+     * column of 3 or more processes with its own algorithm, so that the
+     * port's MPI_Allreduce (D16) can round differently. The reference's
+     * C++ reduce (src/comm/comm.hpp, which eigen_prd_au calls through
+     * reduce_dbl_C) does so for vectors of fewer than max(processes, 32)
+     * elements when it is compiled by icpx (__INTEL_LLVM_COMPILER: a gather
+     * to rank 0, summed in rank order with Kahan's compensation); otherwise,
+     * and for longer vectors, it calls MPI_Allreduce as the port. Assumes
+     * that the reference's C++ was compiled by the same compiler as this
+     * test, and that no I_MPI_ADJUST_* variable makes it choose its binary
+     * tree for the long vectors. With 2 processes every algorithm gives the
+     * same sum.
+     */
+    bool referenceSumsByHand(Index column) const
+    {
+#if defined(__INTEL_LLVM_COMPILER)
+        const Index rows = m_layout.gridRows();
+        const Index cols = m_layout.gridCols();
+        const Index columnSums = 2 * Math::ceilDiv(column + 1, cols);  // over the grid column (rows processes)
+        const Index rowSums = 2 * Math::ceilDiv(column - 1, rows);     // over the grid row (cols processes)
+        return (rows >= 3 && columnSums < std::max<Index>(rows, 32)) ||
+               (cols >= 3 && rowSums < std::max<Index>(cols, 32));
+#else
+        (void)column;
+        return false;
+#endif
     }
 
     void checkStorePanel(int m0, int iBase)
@@ -551,6 +616,8 @@ public:
         Index d23Applied = 0;       ///< pairs where D23 changed the result
         Index referenceBeyond = 0;  ///< pairs where the reference's v_x differs below the result (dead entries)
         Index products = 0;         ///< calls of multiplyMatrix
+        Index toleranceComparisons = 0;  ///< pairs whose v was compared with kTolerance
+        double largestDifference = 0.0;  ///< the largest relative difference of v there
         double portSeconds = 0.0;       ///< time of the port's multiplyMatrix
         double referenceSeconds = 0.0;  ///< time of the reference's eigen_prd_au
 
@@ -560,6 +627,8 @@ public:
             d23Applied += other.d23Applied;
             referenceBeyond += other.referenceBeyond;
             products += other.products;
+            toleranceComparisons += other.toleranceComparisons;
+            largestDifference = std::max(largestDifference, other.largestDifference);
             portSeconds += other.portSeconds;
             referenceSeconds += other.referenceSeconds;
         }
@@ -578,6 +647,8 @@ public:
         summary.d23Applied = m_d23Applied;
         summary.referenceBeyond = m_referenceBeyond;
         summary.products = m_products;
+        summary.toleranceComparisons = m_toleranceComparisons;
+        summary.largestDifference = m_largestDifference;
         summary.portSeconds = m_portSeconds;
         summary.referenceSeconds = m_referenceSeconds;
         return summary;
@@ -676,8 +747,19 @@ public:
 
         double seconds[2] = {summary.portSeconds, summary.referenceSeconds};
         MPI_Allreduce(MPI_IN_PLACE, seconds, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-        Index referenceBeyond = summary.referenceBeyond;
-        MPI_Allreduce(MPI_IN_PLACE, &referenceBeyond, 1, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
+        Index counts[2] = {summary.referenceBeyond, summary.toleranceComparisons};
+        MPI_Allreduce(MPI_IN_PLACE, counts, 2, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
+        const Index referenceBeyond = counts[0];
+        double largestDifference = summary.largestDifference;
+        MPI_Allreduce(MPI_IN_PLACE, &largestDifference, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+        std::ostringstream tolerance;
+        if (counts[1] > 0)
+        {
+            tolerance << "; v compared with a tolerance in " << counts[1]
+                      << " pair(s) on all processes together (the reference sums by hand), largest relative "
+                         "difference "
+                      << std::scientific << std::setprecision(1) << largestDifference;
+        }
         std::ostringstream times;
         times << std::fixed << std::setprecision(3) << seconds[0] << " s, reference " << seconds[1] << " s";
 
@@ -687,7 +769,8 @@ public:
             " kernel: " + std::to_string(orders.size() * cases.size()) +
             " stages, " + std::to_string(summary.panels) + " panels in lockstep with the reference (D23 applied in " +
             std::to_string(summary.d23Applied) + " pair(s) on this process; the reference's v_x differs below the "
-            "result in " + std::to_string(referenceBeyond) + " pair(s) on all processes together); v := A u (" +
+            "result in " + std::to_string(referenceBeyond) + " pair(s) on all processes together" + tolerance.str() +
+            "); v := A u (" +
             std::to_string(summary.products) + " calls): port " + times.str() + " (maximum over the processes)");
         MPI_Finalize();
         return result;
