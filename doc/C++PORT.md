@@ -1646,6 +1646,11 @@ state the stage passes through):
   tolerance there is less simple than for v (the reflectors are scaled by
   the pivots, the masks may switch), so it is left for a separate step.
 
+  *A sporadic hang (review of 4.4, third round).* About one run in 50 of
+  the lockstep test hung on Linux: a heap overflow in the reference's
+  `eigen_prd_stub` (its work buffer `v_t` is too small for small block
+  sizes), fixed in the reference; section 6, "Other reference bugs".
+
   *Vectorisation.* The kernel's chunk loops are two static members with
   `__restrict` parameters (`accumulateColumn`, `accumulateGroup`): GCC 13
   vectorised the group loop only then (restrict on local pointers is not
@@ -1842,6 +1847,45 @@ production inside a dedicated communicator.
   used, so on Linux the results are right; on macOS the reference crashes
   there (segmentation fault in `dgemm`, Kon). With the default m = 128 it
   does not occur.
+- **The reduction writes past its work buffer `v_t`** (found in step 4.4;
+  **fixed in the reference**). `eigen_prd_stub` (`src/eigen_prd.F`)
+  allocates `v_t` with `l_array_2 = max(max(m, 2) nz, nx + 4 m + 6)`
+  elements (nx = ceil(n / rows), nz = ceil(nx / (cols / gcd))), plus a
+  slack of `n_columns` = 65536, of which a cache-alignment offset
+  (`offset6`, from the addresses of `v_t` and A, so different from run to
+  run) takes up to all but one element. `eigen_prd_au` uses it as
+  `v_t(1:nv, 1:2)`, up to nv + ceil(n / cols) elements in `body2` and
+  2 x_pos in its reductions (`body3` reads there too). Where that exceeds
+  `l_array_2`, the excess goes into the slack, and past the allocation
+  when the offset leaves less slack than the excess: rarely, depending on
+  the heap addresses. Affected: small block sizes (in the lockstep test:
+  every case with m = 2, and m = 4 and 16 for small n; up to 188 doubles
+  too many), and with the default m = 48 the 1 x p grids (a prime number
+  of processes) from about p = 67 at large n (8393 doubles at p = 67,
+  n = 575000); not the square grids of production.
+
+  How it showed: the lockstep test hung about once in 50 runs on Kon's
+  Linux workstation (`pentadiagonal_reduction.np2` or `.np4`, also before
+  step 4.4). Stacks: three processes waiting in collectives of
+  `eigen_prd`'s `compute_u`, the fourth inside `allocate` in
+  `eigen_prd_stub`, spinning in tbbmalloc's large-object cache (ifx's
+  runtime allocates through tbbmalloc), corrupted by earlier calls with
+  m = 2. Confirmed in the sandbox: with the offsets forced to their
+  maximum (a patched `CSTAB_round_offset`), valgrind (red zones of 4 KB)
+  shows the writes past `v_t` (`eigen_prd_t2.F` lines 1033, 1275 and the
+  reductions at 178 and 202) and reads (1331); `eigen_prd` called as a
+  whole then differs from the lockstep driver (whose buffers have 1024
+  spare elements), and on 4 processes glibc detects the corrupted heap at
+  the `deallocate` (`eigen_prd.F:262`) and aborts, where Open MPI's
+  backtrace handler deadlocks on the malloc lock: a hang again.
+
+  Fix (Kon, step 4.4 review), one line in `eigen_prd_stub`:
+  `l_array_2 = MAX(l_array_2, 2*nv)`. It only enlarges the buffer, so the
+  arithmetic does not change. With it, under the same forced offsets,
+  valgrind finds no access outside an allocation (1 and 2 processes, all
+  cases of the lockstep test), and the test passes on 1, 2, 4 and 6
+  processes. The reference must be rebuilt (`make -C src && make -C src
+  install`).
 
 ### After phase 2 (C++ scaling)
 

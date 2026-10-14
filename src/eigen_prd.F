@@ -197,6 +197,9 @@
 !
       l_array_1 = MAX(MAX(m_orig,2)*ny, nx+4*m_orig+6)
       l_array_2 = MAX(MAX(m_orig,2)*nz, nx+4*m_orig+6)
+!     eigen_prd_au uses v_t as v_t(1:nv,1:2) (C++ port, step 4.4: heap
+!     overflow for small block sizes and on 1 x p grids otherwise)
+      l_array_2 = MAX(l_array_2, 2*nv)
 
       allocate(
      &     w(1:nm*m_orig+n_columns),
