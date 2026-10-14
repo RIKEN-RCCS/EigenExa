@@ -185,7 +185,8 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
 | `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above 2^31 elements (about 2.2 GB per process; `ctest -L large`) |
 | `Python3_EXECUTABLE`                 | first `python3` found           | Python used by these tests |
-| `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests, e.g. `--oversubscribe` |
+| `EIGENEXA_TEST_OVERSUBSCRIBE`        | `ON` with Open MPI, else `OFF`  | Pass `--oversubscribe` to `mpiexec` in the tests (some run up to 20 processes; only Open MPI needs and accepts the flag) |
+| `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests |
 
 Tests run with `OMP_NUM_THREADS=1` per process. The configure output shows
 whether the MPI library has the MPI-4 large-count functions

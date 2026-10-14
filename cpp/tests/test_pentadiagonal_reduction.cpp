@@ -32,7 +32,11 @@
  *    the panel buffer, the four vector buffers, the diagonal buffer, e and
  *    the 2 x 2 scalars c; where the reference turns finite inputs into NaN
  *    (the all-ones matrix), the port's results must be the reference's with
- *    D23 applied (the second reflector dropped) and finite;
+ *    D23 applied (the second reflector dropped) and finite; where the
+ *    reference sums the Gram matrices over 3 or more processes by hand
+ *    (grids with 3 or more grid rows, icpx builds; referenceSumsByHand), the
+ *    pair's reflectors (in the panel buffer, u_x, u_y), e and c are compared
+ *    with a tolerance instead (D16);
  *  - multiplyMatrix (eigen_prd_au), for every pair: A (the zeroing below
  *    the diagonal), the result v in v_x (the local rows of
  *    the global rows < L), and all other buffers unchanged. Below the result
@@ -56,8 +60,9 @@
  * Also matrices that make the pairs of columns rank-deficient, so that
  * computeReflectors takes its other branches: zero, banded (nothing to
  * reduce) and all ones (equal columns), for some n with block sizes 4, 16.
- * CTest runs it on 1, 2, 4 and 6 processes, with 1 and 2 OpenMP threads, and
- * on 1 process with 3 threads.
+ * CTest runs it on 1, 2, 3, 4, 5, 6, 8, 10, 12 and 20 processes (grids
+ * 1 x 1, 1 x 2, 1 x 3, 2 x 2, 1 x 5, 2 x 3, 2 x 4, 2 x 5, 3 x 4, 4 x 5), each
+ * with 1, 2 and 3 OpenMP threads.
  *
  * With "--n N --block-size M", only the random matrix of size N with block
  * size M runs, grid order 'C': for timing v := A u at sizes where it
@@ -145,11 +150,12 @@ private:
     /// The port's v_x before multiplyMatrix.
     std::vector<double> m_vxInput;
 
-    /// Tolerance of v where the reference sums by hand (relative to the largest |v| of the column).
+    /// Tolerance where the reference sums by hand (relative to a scale of the values compared).
     static constexpr double kTolerance = 1e-13;
 
-    /// Pairs whose v was compared with kTolerance, and the largest relative difference there.
-    Index m_toleranceComparisons = 0;
+    /// Pairs whose v, or whose reflectors, were compared with kTolerance; the largest relative difference there.
+    Index m_toleranceProducts = 0;
+    Index m_toleranceReflectors = 0;
     double m_largestDifference = 0.0;
 
     const std::string m_where;
@@ -280,9 +286,47 @@ private:
         const bool referenceNaN = !allFinite(m_e) || !std::isfinite(m_cReference[0]) || !std::isfinite(m_cReference[3]);
         if (!(m_finiteInputs && referenceNaN))
         {
-            compareBuffers(part);
-            Checks::check(Checks::sameValues(m_e, m_ePort), at(part + ": e"));
-            Checks::check(Checks::sameValues(m_cReference, m_c, 4), at(part + ": c"));
+            // Where the reference sums the Gram matrices (8 and 5 values,
+            // over the grid column) by hand, the pair's columns of w, u_x and
+            // u_y and its entries of e within kTolerance relative to the
+            // largest of these entries of e (sigma_0, sigma_1, sigma_1 r12,
+            // A(L, column), the same on every process; the entries of a
+            // Householder vector are at most 2 |sigma|), and c relative to
+            // itself.
+            std::vector<double> w(m_w.begin(), m_w.end());
+            std::vector<double> u0x(ux(), ux() + m_ux.size());
+            std::vector<double> u0y(uy(), uy() + m_uy.size());
+            std::vector<double> e = m_e;
+            double c[4] = {m_cReference[0], m_cReference[1], m_cReference[2], m_cReference[3]};
+            if (referenceSumsByHand(8, m_layout.gridRows()))
+            {
+                ++m_toleranceReflectors;
+                const double scale = std::max(largestMagnitude(m_e.data() + column - 1, 2),
+                                              largestMagnitude(m_e.data() + m_lde + column - 1, 2));
+                for (Index k = slot; k <= slot + 1; ++k)
+                {
+                    compareWithTolerance(m_w.data() + k * m_nm, m_panel.data() + k * m_nm, m_nm, w.data() + k * m_nm,
+                                         scale, part + ": panel buffer w");
+                    compareWithTolerance(ux() + k * m_nv, m_ux.data() + k * m_nv, m_nv, u0x.data() + k * m_nv, scale,
+                                         part + ": u_x");
+                    compareWithTolerance(uy() + k * m_nv, m_uy.data() + k * m_nv, m_nv, u0y.data() + k * m_nv, scale,
+                                         part + ": u_y");
+                }
+                for (const Index first : {column - 1, m_lde + column - 1})
+                {
+                    const auto offset = static_cast<std::size_t>(first);
+                    compareWithTolerance(m_e.data() + offset, m_ePort.data() + offset, 2, e.data() + offset, scale,
+                                         part + ": e");
+                }
+                for (const int k : {0, 3})
+                {
+                    compareWithTolerance(m_cReference + k, m_c + k, 1, c + k, std::abs(m_cReference[k]),
+                                         part + ": c");
+                }
+            }
+            compareBuffers(part, w.data(), u0x.data(), u0y.data(), vx());
+            Checks::check(Checks::sameValues(e, m_ePort), at(part + ": e"));
+            Checks::check(Checks::sameValues(c, m_c, 4), at(part + ": c"));
             return;
         }
 
@@ -351,62 +395,81 @@ private:
             ++m_referenceBeyond;
         }
 
-        // Where the reference sums by hand (see referenceSumsByHand), the
-        // result within kTolerance of the reference's, relative to the
-        // largest |v| of its column on this process.
-        if (referenceSumsByHand(column))
+        // Where the reference sums v by hand, the result within kTolerance,
+        // relative to the largest |v| of the column on this process.
+        const Index rows = m_layout.gridRows();
+        const Index cols = m_layout.gridCols();
+        if (referenceSumsByHand(2 * Math::ceilDiv(column + 1, cols), rows) ||
+            referenceSumsByHand(2 * Math::ceilDiv(column - 1, rows), cols))
         {
-            ++m_toleranceComparisons;
+            ++m_toleranceProducts;
             for (Index k = slot; k <= slot + 1; ++k)
             {
                 const double* reference = vx() + k * m_nv;
-                const double* port = m_vx.data() + k * m_nv;
-                double scale = 0.0;
-                for (Index r = 0; r < resultRows; ++r)
-                {
-                    scale = std::max(scale, std::abs(reference[r]));
-                }
-                for (Index r = 0; r < resultRows; ++r)
-                {
-                    const double difference = std::abs(port[r] - reference[r]);
-                    const double relative = scale > 0.0 ? difference / scale : difference;
-                    m_largestDifference = std::max(m_largestDifference, relative);
-                    Checks::check(relative <= kTolerance || Checks::sameValues(port + r, reference + r, 1),
-                                  at(part + ": v_x beyond the tolerance"));
-                    vxExpected[static_cast<std::size_t>(k * m_nv + r)] = port[r];
-                }
+                compareWithTolerance(reference, m_vx.data() + k * m_nv, resultRows, vxExpected.data() + k * m_nv,
+                                     largestMagnitude(reference, resultRows), part + ": v_x");
             }
         }
         compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data());
     }
 
     /**
-     * Whether the reference's eigen_prd_au sums a vector over a grid row or
-     * column of 3 or more processes with its own algorithm, so that the
-     * port's MPI_Allreduce (D16) can round differently. The reference's
-     * C++ reduce (src/comm/comm.hpp, which eigen_prd_au calls through
-     * reduce_dbl_C) does so for vectors of fewer than max(processes, 32)
-     * elements when it is compiled by icpx (__INTEL_LLVM_COMPILER: a gather
-     * to rank 0, summed in rank order with Kahan's compensation); otherwise,
-     * and for longer vectors, it calls MPI_Allreduce as the port. Assumes
-     * that the reference's C++ was compiled by the same compiler as this
-     * test, and that no I_MPI_ADJUST_* variable makes it choose its binary
-     * tree for the long vectors. With 2 processes every algorithm gives the
-     * same sum.
+     * Whether the reference sums a vector of @p length elements over
+     * @p processes processes with its own algorithm, so that the port's
+     * MPI_Allreduce (D16) can round differently. The reference's C++ reduce
+     * (src/comm/comm.hpp, which its parts call through reduce_dbl_C) does so
+     * for vectors of fewer than max(processes, 32) elements when it is
+     * compiled by icpx (__INTEL_LLVM_COMPILER: a gather to rank 0, summed in
+     * rank order with Kahan's compensation); otherwise, and for longer
+     * vectors, it calls MPI_Allreduce as the port. Assumes that the
+     * reference's C++ was compiled by the same compiler as this test, and
+     * that no I_MPI_ADJUST_* variable makes it choose its binary tree for the
+     * long vectors. With 1 or 2 processes every algorithm gives the same sum.
      */
-    bool referenceSumsByHand(Index column) const
+    static bool referenceSumsByHand(Index length, Index processes)
     {
 #if defined(__INTEL_LLVM_COMPILER)
-        const Index rows = m_layout.gridRows();
-        const Index cols = m_layout.gridCols();
-        const Index columnSums = 2 * Math::ceilDiv(column + 1, cols);  // over the grid column (rows processes)
-        const Index rowSums = 2 * Math::ceilDiv(column - 1, rows);     // over the grid row (cols processes)
-        return (rows >= 3 && columnSums < std::max<Index>(rows, 32)) ||
-               (cols >= 3 && rowSums < std::max<Index>(cols, 32));
+        return processes >= 3 && length < std::max<Index>(processes, 32);
 #else
-        (void)column;
+        (void)length;
+        (void)processes;
         return false;
 #endif
+    }
+
+    /// The largest |value| of the @p count values at @p values (0 for none).
+    static double largestMagnitude(const double* values, Index count)
+    {
+        double largest = 0.0;
+        for (Index r = 0; r < count; ++r)
+        {
+            largest = std::max(largest, std::abs(values[r]));
+        }
+        return largest;
+    }
+
+    /**
+     * The @p count values of the port at @p port within kTolerance x
+     * @p scale of the reference's at @p reference (any two NaNs count as
+     * equal); records the largest difference relative to @p scale, and
+     * copies the port's values to @p expected, so that the bitwise
+     * comparison of the whole buffer that follows passes there.
+     */
+    void compareWithTolerance(const double* reference, const double* port, Index count, double* expected,
+                              double scale, const std::string& what)
+    {
+        for (Index r = 0; r < count; ++r)
+        {
+            const double difference = std::abs(port[r] - reference[r]);
+            const double relative = scale > 0.0 ? difference / scale : difference;
+            if (std::isfinite(relative))
+            {
+                m_largestDifference = std::max(m_largestDifference, relative);
+            }
+            Checks::check(relative <= kTolerance || Checks::sameValues(port + r, reference + r, 1),
+                          at(what + " beyond the tolerance"));
+            expected[r] = port[r];
+        }
     }
 
     void checkStorePanel(int m0, int iBase)
@@ -616,8 +679,9 @@ public:
         Index d23Applied = 0;       ///< pairs where D23 changed the result
         Index referenceBeyond = 0;  ///< pairs where the reference's v_x differs below the result (dead entries)
         Index products = 0;         ///< calls of multiplyMatrix
-        Index toleranceComparisons = 0;  ///< pairs whose v was compared with kTolerance
-        double largestDifference = 0.0;  ///< the largest relative difference of v there
+        Index toleranceProducts = 0;     ///< pairs whose v was compared with kTolerance
+        Index toleranceReflectors = 0;   ///< pairs whose reflectors were compared with kTolerance
+        double largestDifference = 0.0;  ///< the largest relative difference there
         double portSeconds = 0.0;       ///< time of the port's multiplyMatrix
         double referenceSeconds = 0.0;  ///< time of the reference's eigen_prd_au
 
@@ -627,7 +691,8 @@ public:
             d23Applied += other.d23Applied;
             referenceBeyond += other.referenceBeyond;
             products += other.products;
-            toleranceComparisons += other.toleranceComparisons;
+            toleranceProducts += other.toleranceProducts;
+            toleranceReflectors += other.toleranceReflectors;
             largestDifference = std::max(largestDifference, other.largestDifference);
             portSeconds += other.portSeconds;
             referenceSeconds += other.referenceSeconds;
@@ -647,7 +712,8 @@ public:
         summary.d23Applied = m_d23Applied;
         summary.referenceBeyond = m_referenceBeyond;
         summary.products = m_products;
-        summary.toleranceComparisons = m_toleranceComparisons;
+        summary.toleranceProducts = m_toleranceProducts;
+        summary.toleranceReflectors = m_toleranceReflectors;
         summary.largestDifference = m_largestDifference;
         summary.portSeconds = m_portSeconds;
         summary.referenceSeconds = m_referenceSeconds;
@@ -747,18 +813,18 @@ public:
 
         double seconds[2] = {summary.portSeconds, summary.referenceSeconds};
         MPI_Allreduce(MPI_IN_PLACE, seconds, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-        Index counts[2] = {summary.referenceBeyond, summary.toleranceComparisons};
-        MPI_Allreduce(MPI_IN_PLACE, counts, 2, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
+        Index counts[3] = {summary.referenceBeyond, summary.toleranceProducts, summary.toleranceReflectors};
+        MPI_Allreduce(MPI_IN_PLACE, counts, 3, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
         const Index referenceBeyond = counts[0];
         double largestDifference = summary.largestDifference;
         MPI_Allreduce(MPI_IN_PLACE, &largestDifference, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
         std::ostringstream tolerance;
-        if (counts[1] > 0)
+        if (counts[1] > 0 || counts[2] > 0)
         {
-            tolerance << "; v compared with a tolerance in " << counts[1]
-                      << " pair(s) on all processes together (the reference sums by hand), largest relative "
-                         "difference "
-                      << std::scientific << std::setprecision(1) << largestDifference;
+            tolerance << "; where the reference sums by hand, compared with a tolerance: v in " << counts[1]
+                      << ", the reflectors in " << counts[2]
+                      << " pair(s) on all processes together, largest relative difference " << std::scientific
+                      << std::setprecision(1) << largestDifference;
         }
         std::ostringstream times;
         times << std::fixed << std::setprecision(3) << seconds[0] << " s, reference " << seconds[1] << " s";

@@ -8,6 +8,12 @@ Registers <target> as the CTest tests <name>.np<p> for every p in
 EIGENEXA_TEST_NPROCS, launched through mpiexec. Each process runs with one
 OpenMP thread unless the environment of the test is changed.
 ]]
+# Open MPI: allow more processes than cores (EIGENEXA_TEST_OVERSUBSCRIBE);
+# extends MPIEXEC_PREFLAGS for the tests of this directory only.
+if(EIGENEXA_TEST_OVERSUBSCRIBE)
+    list(APPEND MPIEXEC_PREFLAGS --oversubscribe)
+endif()
+
 function(eigenexa_add_mpi_test name target)
     foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
         add_test(NAME ${name}.np${np}
@@ -246,29 +252,33 @@ set_tests_properties(vector_redistribution.np6 PROPERTIES
     PROCESSORS 6 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
 
 # --- Pentadiagonal reduction (src/PentadiagonalReduction.hpp; roadmap phase 4):
-# lockstep with the reference's eigen_prd, driven part by part; with 1 and 2
-# OpenMP threads, with 3 on one process (an odd number of threads: another
-# order of the sum over the threads in v := A u), and on a 2 x 3 grid
-# (6 processes).
+# lockstep with the reference's eigen_prd, driven part by part, on every grid
+# shape up to 20 processes that differs in a way the reduction cares about
+# (1 x p grids, rows dividing cols or not, 3 or more grid rows), each with 1,
+# 2 and 3 OpenMP threads (an odd number of threads sums in another order).
+# Named pentadiagonal_reduction.np<processes>.threads<threads>. The larger
+# runs oversubscribe a workstation (20 processes x 3 threads), hence
+# OMP_WAIT_POLICY=passive and the longer timeouts (and, with Open MPI,
+# --oversubscribe: EIGENEXA_TEST_OVERSUBSCRIBE).
 if(EIGENEXA_WITH_REFERENCE)
     add_executable(test_pentadiagonal_reduction test_pentadiagonal_reduction.cpp)
     target_link_libraries(test_pentadiagonal_reduction PRIVATE eigenexa_test_support eigenexa_reference_shim)
-    eigenexa_add_mpi_test(pentadiagonal_reduction test_pentadiagonal_reduction)
-    foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
-        add_test(NAME pentadiagonal_reduction_threads.np${np}
-                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
-                         ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
-        set_tests_properties(pentadiagonal_reduction_threads.np${np} PROPERTIES
-            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 300)
+    foreach(np IN ITEMS 1 2 3 4 5 6 8 10 12 20)
+        foreach(threads IN ITEMS 1 2 3)
+            set(_name pentadiagonal_reduction.np${np}.threads${threads})
+            math(EXPR _processors "${np} * ${threads}")
+            if(_processors GREATER 12)
+                set(_timeout 1800)
+            else()
+                set(_timeout 600)
+            endif()
+            add_test(NAME ${_name}
+                     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                             ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
+            set_tests_properties(${_name} PROPERTIES
+                PROCESSORS ${_processors}
+                ENVIRONMENT "OMP_NUM_THREADS=${threads};OMP_WAIT_POLICY=passive"
+                TIMEOUT ${_timeout})
+        endforeach()
     endforeach()
-    add_test(NAME pentadiagonal_reduction_3threads.np1
-             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
-                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
-    set_tests_properties(pentadiagonal_reduction_3threads.np1 PROPERTIES
-        PROCESSORS 3 ENVIRONMENT "OMP_NUM_THREADS=3;OMP_WAIT_POLICY=passive" TIMEOUT 300)
-    add_test(NAME pentadiagonal_reduction.np6
-             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
-                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
-    set_tests_properties(pentadiagonal_reduction.np6 PROPERTIES
-        PROCESSORS 6 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
 endif()

@@ -85,6 +85,17 @@ endif()
 # Needed to tell Intel MPI / Open MPI / MPICH apart (MKL's BLACS must match).
 set(MPI_DETERMINE_LIBRARY_VERSION ON)
 find_package(MPI REQUIRED COMPONENTS CXX)
+
+# Open MPI's mpiexec refuses to start more processes than there are cores
+# unless told to oversubscribe; some tests need up to 20 processes. Other MPI
+# libraries oversubscribe by default and would reject the flag.
+if(MPI_CXX_LIBRARY_VERSION_STRING MATCHES "Open MPI")
+    set(_eigenexa_open_mpi ON)
+else()
+    set(_eigenexa_open_mpi OFF)
+endif()
+option(EIGENEXA_TEST_OVERSUBSCRIBE
+    "Pass --oversubscribe to mpiexec in the tests (default: ON with Open MPI)" ${_eigenexa_open_mpi})
 find_package(OpenMP REQUIRED COMPONENTS CXX)
 include(EigenExaMath)        # defines EigenExa::Math
 
@@ -253,7 +264,7 @@ message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
 message(STATUS "EigenExa: FMA contraction = ${EIGENEXA_FP_CONTRACT_ENABLED} (EIGENEXA_FP_CONTRACT=${EIGENEXA_FP_CONTRACT})")
 message(STATUS "EigenExa: matvec kernel   = ${_eigenexa_reduction_kernel} (EIGENEXA_REDUCTION_KERNEL=${EIGENEXA_REDUCTION_KERNEL})")
 message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE} (Fortran stages: ${EIGENEXA_HAVE_FORTRAN_STAGES})")
-message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS}")
+message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS} (oversubscribe: ${EIGENEXA_TEST_OVERSUBSCRIBE})")
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")
 message(STATUS "EigenExa: MPI large count = ${EIGENEXA_HAVE_MPI_LARGE_COUNT}")
 message(STATUS "EigenExa: large tests     = ${EIGENEXA_LARGE_TESTS}")

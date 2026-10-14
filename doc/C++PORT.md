@@ -1521,8 +1521,8 @@ state the stage passes through):
   of a computed NaN. Where the reference gets NaN from finite inputs, the
   port's outputs must be the reference's with D23 (agreed) applied, and
   finite. The 3 x 4 grid (3 processes per grid column) is also bit for
-  bit equal (with GCC; not with the reference's icpx reductions, see step
-  4.4, "Open").
+  bit equal (with GCC; with the reference's icpx reductions within a
+  tolerance, see step 4.4, "Complete coverage").
 
 - 4.4 *(done)* v := A u (`au`, the unrolled kernel and the sums over
   threads and the grid): `PentadiagonalReduction::multiplyMatrix(a, lda,
@@ -1635,21 +1635,47 @@ state the stage passes through):
   reports how often and the largest relative difference: 2.7e-15 on 2 x 3
   and 2.9e-14 on 3 x 4 in the sandbox.
 
-  *Open: `computeReflectors` (step 4.3) on grids with 3 or more grid rows,
-  Intel builds.* On 3 x 4 (12 processes; sandbox, with the reference's
-  icpx reduction path) the lockstep test also fails in `computeReflectors`
+  *`computeReflectors` (step 4.3) on grids with 3 or more grid rows, Intel
+  builds.* On 3 x 4 (12 processes; sandbox, with the reference's icpx
+  reduction path) the lockstep test also failed in `computeReflectors`
   (e, c, the panel buffer, u_x, u_y; 289610 failed checks, none in
   `multiplyMatrix`): its Gram matrices (5 to 8 values) are summed over the
   grid column, by hand in the reference when the column has 3 or more
-  processes. The CTest grids have at most 2 grid rows, so this does not
-  show there; it was not seen in step 4.3, whose 3 x 4 run used GCC. A
-  tolerance there is less simple than for v (the reflectors are scaled by
-  the pivots, the masks may switch), so it is left for a separate step.
+  processes. The CTest grids then had at most 2 grid rows; it was not seen
+  in step 4.3, whose 3 x 4 run used GCC. Resolved with the complete test
+  coverage (below).
 
   *A sporadic hang (review of 4.4, third round).* About one run in 50 of
   the lockstep test hung on Linux: a heap overflow in the reference's
   `eigen_prd_stub` (its work buffer `v_t` is too small for small block
   sizes), fixed in the reference; section 6, "Other reference bugs".
+
+  *Complete coverage (Kon, step 4.4 review).* CTest runs the lockstep test
+  on 1, 2, 3, 4, 5, 6, 8, 10, 12 and 20 processes (grids 1 x 1, 1 x 2,
+  1 x 3, 2 x 2, 1 x 5, 2 x 3, 2 x 4, 2 x 5, 3 x 4, 4 x 5), each with 1, 2
+  and 3 threads: 30 runs, `pentadiagonal_reduction.np<p>.threads<t>`
+  (passive OpenMP waiting; timeouts 600 s, 1800 s above 12 processors).
+  With Open MPI the tests pass `--oversubscribe` to `mpiexec` (CMake
+  option `EIGENEXA_TEST_OVERSUBSCRIBE`, ON when CMake finds Open MPI):
+  without it, Open MPI refuses to start more processes than cores (10, 12
+  and 20 on Kon's Mac); other MPI libraries oversubscribe anyway and would
+  reject the flag.
+  The grids with 3 or more grid rows (3 x 4, 4 x 5) need the tolerance
+  for `computeReflectors` in Intel builds: where the reference sums the
+  Gram matrices by hand (`referenceSumsByHand(8, rows)`), the pair's
+  reflectors (panel buffer, u_x, u_y) and its entries of e are compared
+  within 1e-13 relative to the largest of those entries of e (sigma_0,
+  sigma_1, sigma_1 r12, A(L, column): the same on every process, and the
+  entries of a Householder vector are at most 2 |sigma|), and c relative
+  to itself. (A first try relative to the largest local value of each
+  vector failed on processes that hold only one or two entries of a
+  short reflector.) The test's helpers `referenceSumsByHand(length,
+  processes)` and `compareWithTolerance` serve both parts. In the sandbox
+  (reference emulating icpx, Intel kernel variant): 3 x 4 and 4 x 5 pass
+  with 1 thread (largest relative differences 2.9e-14 and 4.0e-14), 3 x 4
+  with 2 threads and 2 x 3 with 3 threads too; the generic build passes
+  the 18 CTest runs on 1 to 6 processes (the sandbox has 2 cores, so the
+  larger combinations ran there only as listed).
 
   *Vectorisation.* The kernel's chunk loops are two static members with
   `__restrict` parameters (`accumulateColumn`, `accumulateGroup`): GCC 13
@@ -1675,6 +1701,18 @@ state the stage passes through):
   the port's call follows the copy of A for its inputs, so its A may be
   warmer in the cache than the reference's; the stage benchmark of step
   4.7 is the real comparison.
+
+  Measured on Kon's workstation (icpx, ifx, Intel MPI; n = 4000, block
+  size 48, 2 x 2 grid, 2 threads; 1999 calls): Intel variant, port 1.517 s
+  against the reference's 1.309 s (1.16 times); generic variant, port
+  1.641 s against 1.313 s (1.25 times; its comparison fails there, as
+  expected, since that reference runs the Intel variant). The array
+  accumulators that made GCC's code as fast as gfortran's do not do the
+  same for icpx. Accepted (Kon, step 4.4 review): the port stays bit for
+  bit, with both variants and `EIGENEXA_REDUCTION_KERNEL`, and a little
+  slower than the reference until phase 8, which rewrites this kernel
+  without the reference's summation order (phase 8, "Without the
+  reference").
 - 4.5 The corrections of v (`compute_v`) and of the panel
   (`local_2update`). Lockstep test.
 - 4.6 The trailing update (`common_2update`) and the whole stage. Test:
@@ -1722,6 +1760,65 @@ they are found:
   before orthogonalisation). Backward stable and the textbook test, but
   it changes results for nearly dependent pairs, and the constant c is a
   choice to justify (LAPACK's `dlarfg` keeps the exact test).
+
+*Without the reference* (Kon, step 4.4 review). Once the whole solver is
+C++ and established against the reference, phase 8 drops the comparison
+with the reference altogether: what counts is a library that is
+mathematically correct and as fast as possible, not bitwise equality with
+the Fortran. So:
+- the tests check mathematics, with external tools and known answers:
+  eigenvalues against NumPy (`numpy.linalg.eigh`) for small n, residual
+  and orthogonality for any n (D8), and matrices with a prescribed
+  spectrum, Q diag(lambda) Q^T, also with clustered and degenerate
+  eigenvalues (section 3, item 1); per stage, invariants instead of the
+  reference's intermediate values (e.g. the eigenvalues of T against those
+  of A, and Q^T A Q = T through the back-transformation);
+- reassociation comes back where it pays (D18: today never, so that the
+  port can be bit for bit), with FMA contraction and architecture flags,
+  and the summation orders copied from the reference (D20, D16's
+  consequences, the per-thread sums) are free to change;
+- consequently the kernel variants and `EIGENEXA_REDUCTION_KERNEL` go,
+  and so do the lockstep tests' reference shims.
+
+Candidates enabled by this, collected as they are found:
+- reduction, v := A u (`multiplyMatrix`, from step 4.4). The port copies
+  the reference's hand-unrolled kernel (groups of 4 columns, row blocks,
+  single leading columns, per-thread partial vectors summed in a fixed
+  order, the zeroing of rows below the diagonal that the groups read) in
+  two compiler-dependent variants, and is 1.16 times slower than the
+  reference on Kon's workstation. The product itself is simple: one pass
+  over the local part of the strictly upper triangle U gives U u (by
+  local row, with u in the column distribution) and U^T u (by local
+  column, column dot products with u in the row distribution), for two
+  vectors at once. Two ways to write it plainly, to be compared with a
+  benchmark of the kernel alone (reference `au`, both ways; Kon's
+  workstation), taking the simplest one that is at least as fast:
+  1. Plain loops, the compiler vectorising: per local column, one loop
+     over the rows above its diagonal doing both the row updates and the
+     dot products, with `#pragma omp simd reduction(+: ...)` on the dot
+     products (allows reassociation in exactly those sums, portable
+     across GCC, icpx and Clang); cache blocking by rows kept. No zeroing
+     below the diagonal needed (each column stops at its diagonal).
+     Risk: the reference's groups of 4 columns also save a load and store
+     of the row vectors per column (an unroll-and-jam that compilers rarely
+     do by themselves), so this may be slower.
+  2. BLAS on tiles: the local triangle cut into tiles of about 256 x 256,
+     dealt to the threads; per tile two calls, `dgemm` with the two
+     reflectors as right-hand sides for U u and the transposed product for
+     U^T u, the second finding the tile still in cache. Diagonal tiles
+     are computed whole, with zeros below the diagonal (the trailing
+     update then must keep the lower triangle zero, or the diagonal tiles
+     use a small loop), wasting less than half a tile each (about 5 % at
+     realistic sizes). The least code of our own; MKL brings AVX-512 and
+     FMA (already relied on in the back-transformation). Risk: the
+     efficiency of `dgemm` with only two right-hand sides, to be measured.
+  With tiles, the result can also be made independent of the number of
+  threads: partial vectors per column tile instead of per thread, summed
+  in tile order.
+- reduction, the other parts (steps 4.5, 4.6: `compute_v`,
+  `local_2update`, the trailing update): the same, written for clarity
+  and speed rather than the reference's order (the trailing update is
+  `dgemm` on tiles already).
 
 Phases 4, 5 and 8 are split into concrete steps when each phase starts, after
 reading the Fortran in detail.
