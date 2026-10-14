@@ -247,7 +247,9 @@ set_tests_properties(vector_redistribution.np6 PROPERTIES
 
 # --- Pentadiagonal reduction (src/PentadiagonalReduction.hpp; roadmap phase 4):
 # lockstep with the reference's eigen_prd, driven part by part; with 1 and 2
-# OpenMP threads, and on a 2 x 3 grid (6 processes).
+# OpenMP threads, with 3 on one process (an odd number of threads: another
+# order of the sum over the threads in v := A u), and on a 2 x 3 grid
+# (6 processes).
 if(EIGENEXA_WITH_REFERENCE)
     add_executable(test_pentadiagonal_reduction test_pentadiagonal_reduction.cpp)
     target_link_libraries(test_pentadiagonal_reduction PRIVATE eigenexa_test_support eigenexa_reference_shim)
@@ -259,6 +261,11 @@ if(EIGENEXA_WITH_REFERENCE)
         set_tests_properties(pentadiagonal_reduction_threads.np${np} PROPERTIES
             PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 300)
     endforeach()
+    add_test(NAME pentadiagonal_reduction_3threads.np1
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(pentadiagonal_reduction_3threads.np1 PROPERTIES
+        PROCESSORS 3 ENVIRONMENT "OMP_NUM_THREADS=3;OMP_WAIT_POLICY=passive" TIMEOUT 300)
     add_test(NAME pentadiagonal_reduction.np6
              COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
                      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})

@@ -753,6 +753,34 @@ does not touch, bit for bit equal to the reference's; the port's e and c
 must be finite. (In these pairs u_0 is already exactly 0 after the second
 pass, so only sigma_0 and beta_0 change.)
 
+### D24. The reduction's parts open their own parallel regions; communication between them. **Proposed** (step 4.4)
+
+The reference runs the whole reduction in one OpenMP parallel region
+(`eigen_prd_stub`): every part is called by all threads, the master thread
+alone communicates or runs the sequential parts (`compute_u`,
+`local_2update`, the panel loads and stores), and barriers separate the
+parts. Proposal: as in the back-transformation (steps 3.1, 3.3), every
+member of `PentadiagonalReduction` is called from one thread, outside
+parallel regions; a member that computes in parallel opens its own region
+(`multiplyMatrix`: one region for the zeroing, the kernel and the sums over
+the threads), and its reductions run on the calling thread after the
+region. Reasons: each member is self-contained (no orphaned barriers or
+master sections, no "must be called by all threads of the enclosing
+region" contract), and the driver of step 4.6 reads like the algorithm.
+Cost: one region start per parallel part, i.e. a few per pair of columns
+(not measured separately yet; the benchmark of step 4.7 shows it). At the
+target size (n = 575000: 287500 pairs, so about a million region starts
+of a few microseconds each) that is seconds in a stage of hours; at
+n = 10000 on Kon's workstation (5000 pairs) some tens of milliseconds of
+the 20.7 s reduction. The arithmetic does not change: the thread
+partition of every kernel is the reference's (D20), and the number of
+threads of a region is that of the reference's region
+(`omp_get_max_threads()`).
+
+The lockstep test follows the same structure: its driver runs on the main
+thread, and the reference's parts that `eigen_prd_body` calls from all
+threads run on all threads of a region of their own (step 4.4).
+
 ---
 
 ## 3. Testing strategy
@@ -836,6 +864,11 @@ pass, so only sigma_0 and beta_0 change.)
 | `i_base`, `m0` (`eigen_prd`) | columns left of a panel (= 0-based first column), its width | `base`, `width`; `panelBase`, `panelWidth` |
 | `mm`, `i_block` (`eigen_prd`) | panel count + 1, panel index + 2 | `panelCount()`, panel q |
 | `w`, `d_t`, `nv` (`eigen_prd`) | panel buffer, diagonal by local column, leading dimension of the vector buffers | `m_panel`, `m_diagonal`, `m_ldv` |
+| `eigen_prd_au`             | v := A u for a pair of reflectors                 | `PentadiagonalReduction::multiplyMatrix` |
+| `eigen_prd_au_body1`, `_body2`, `_body3` (`au`) | the kernel, the sum over the threads, the diagonal | `accumulateProducts`, `sumOverThreads`, (in `multiplyMatrix`) |
+| `x_pos`, `y_pos`, `n2` (`au`) | common local length of v (rows), of the column sums, local columns with global index < L | `rowLength`, `columnLength`, `columnCount` |
+| `u0_z`, `u1_z`, `v0_z`, `v1_z` | per-thread parts of U u (by row) and U^T u (by column) | `m_threadProducts` |
+| `DO_UNROLL`, `LX`, `VLEN` (`au_body1`) | columns per group, rows per block, rows per chunk | `kUnroll` (4), `kRowBlock` (576), `kRowChunk` (96) |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 | `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
@@ -1249,7 +1282,7 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.3 done)*
+**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.4 done)*
 
 A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
 reflectors of Q (read by the back-transformation, phase 3), T is returned
@@ -1359,7 +1392,9 @@ branch for columns beyond n in `eigen_prd_init`; `eigen_prd_init` and
 
 *Decisions:* D20 (port the generic kernel variant, with the reference's
 thread partition), D21 (one collective over the grid column for the
-row-to-column redistribution; `MPI_Allgatherv`, refined in 4.1), D22 (even reduction block sizes) agreed.
+row-to-column redistribution; `MPI_Allgatherv`, refined in 4.1), D22
+(even reduction block sizes) agreed; D24 (a parallel region per part,
+communication between them) proposed in 4.4.
 
 *Steps* (each part tested bit for bit against the reference's own routine,
 called through a test shim after `eigen_init`: the routines are public
@@ -1453,9 +1488,107 @@ state the stage passes through):
   finite. The 3 x 4 grid (3 processes per grid column) is also bit for
   bit equal.
 
-- 4.4 v := A u (`au`, the unrolled kernel and the sums over threads and
-  the grid). Lockstep test with 1, 2 and 3 threads; time per call against
-  the reference's, since this kernel is half of the stage's time.
+- 4.4 *(done)* v := A u (`au`, the unrolled kernel and the sums over
+  threads and the grid): `PentadiagonalReduction::multiplyMatrix(a, lda,
+  base, width, column)`, for the pair of global columns column - 1, column
+  and L = column - 1, v_k = A(0 .. L - 1, 0 .. L - 1) u_k, k = 0, 1, from
+  the strictly upper triangle of A and the diagonal in `m_diagonal`
+  (v = U u + U^T u + D u):
+  - one parallel region (D24, proposed): before the panel's first pair,
+    the rows just below the diagonal that the groups of 4 columns read
+    := 0 in A, as the reference; each thread's share of U u (by local row)
+    and U^T u (by local column) into its own vectors (`accumulateProducts`,
+    the generic kernel of `eigen_prd_au_body1`, loop for loop: row blocks
+    of 576, columns one by one up to a multiple of 4 and then in groups of
+    4, dealt round-robin to the threads, chunks of 96 rows, the split loops
+    and the `0 +` that starts each row update); the threads' vectors summed
+    in the reference's order (`sumOverThreads`, `eigen_prd_au_body2`);
+  - on the calling thread: U^T u summed over the grid column, added, with
+    D u, at the process's diagonal elements g < L (`eigen_prd_au_body3`),
+    v summed over the grid row; both vectors in one message each time, of
+    the reference's lengths (2 y_pos and 2 x_pos; D16).
+  Differences that do not change the arithmetic: the row blocks matter
+  (the split into single columns and groups depends on the block), the
+  chunks of 96 do not (a column's dot product runs through them in order),
+  but are kept; the threads' sums (`body2`) use all threads (`omp for`),
+  where the reference leaves the master thread idle, and the diagonal step
+  (`body3`) runs on the calling thread instead of thread 1 (both are
+  element-wise, so the partition does not matter); the reductions also run
+  on one process (identities), where the reference skips them; not ported
+  (as D17): the other four kernel variants (D20) and `DO_ITR`, the
+  cache-alignment offsets of the per-thread vectors, the check `j > nv`
+  in `body3` (never true). The per-thread vectors are members, sized for
+  `omp_get_max_threads()` and enlarged if a later call has more threads
+  (the reference allocates them in `eigen_prd_init`).
+
+  *Finding: the reference's diagonal step touches one element too many on
+  some grids.* `body3` loops over (i_3 - diag_0) / (rows / gcd) + 1 own
+  diagonal elements, i_3 the local columns with global index <= L
+  (1-based). If the first own diagonal element lies beyond L, the quotient
+  is negative and Fortran truncates it towards zero: the count is 1 instead
+  of 0 whenever rows / gcd(rows, cols) > 1, i.e. rows does not divide
+  cols. The step then adds v_t + d_t u of a diagonal element g > L to v_x
+  at g's local row, which is not part of the result. Simulating the index
+  arithmetic (1 .. 64 processes, n < 120, the block sizes of the test):
+  - 2 x 3: g lies within y_pos, where v_t and u are 0: zeros are added;
+  - 2 x 5, 3 x 4, 2 x 7, 3 x 5 (and more processes): g can lie beyond y_pos, where
+    v_t holds data of earlier calls (and u its padding), added to a local
+    row beyond ceil(L / rows), which neither the reduction over the grid
+    row nor anything later reads;
+  - 4 x 5 (20 processes), and 28, 30, 35, 40, 42, 44, ... processes: also
+    to a local row within ceil(L / rows) (a global row > L), which is
+    summed over the grid row; `compute_v` zeroes it first thing
+    (`eigen_vector_zeropad_x`).
+  So the result is never affected. The port adds the diagonal for g < L
+  only, and its v has zeros below the result up to ceil(L / rows) (the
+  padding convention of `VectorRedistribution`).
+
+  Lockstep test (`test_pentadiagonal_reduction`): before each `au`, the
+  port's `multiplyMatrix` on copies of the reference's state; afterwards
+  A (whole local array: the zeroing), v in the local rows of the global
+  rows < L, and all other buffers compared bit for bit; below the result
+  the port must have zeros up to ceil(L / rows) and v_x unchanged beyond,
+  and the test counts the pairs where the reference's dead entries there
+  differ. The driver was restructured for D24: its loop runs on the main
+  thread, the reference's `compute_u`, `au`, `compute_v` and
+  `common_2update` on all threads of a region of their own,
+  `eigen_prd_init` in a region (it allocates the per-thread vectors for
+  the team), the master-thread parts on the main thread; the driver's
+  result still equals `eigen_prd` called as a whole. New CTest variant:
+  1 process with 3 threads (an odd number of threads sums in another
+  order). Passed in the sandbox (GCC 13, gfortran, Open MPI 4.1, OpenBLAS)
+  on 1, 2, 4 and 6 processes with 1 thread, on 1 process with 2 and 3
+  threads, on 2 processes with 2 and 3 threads, and on 3, 5, 8, 10, 12 and 20
+  processes with 1 thread (grids 1 x 3, 1 x 5, 2 x 4, 2 x 5, 3 x 4,
+  4 x 5): all 882 stages bit for bit. The reference's dead entries below
+  the result differed from the port's in 1354 pairs (summed over the
+  processes) on 2 x 5 and 27800 on 4 x 5, as the simulation predicted,
+  and in none on the other grids.
+
+  *Vectorisation.* The kernel's chunk loops are two static members with
+  `__restrict` parameters (`accumulateColumn`, `accumulateGroup`): GCC 13
+  vectorised the group loop only then (restrict on local pointers is not
+  enough for it), as gfortran does with the reference's dummy arrays.
+  Neither compiler reassociates the dot products: they are vectorised as
+  in-order ("fold-left") sums, which keeps the results bit for bit; for
+  GCC to pack two of them into one vector register, as gfortran does, the
+  accumulators are local arrays rather than scalars. Before these two
+  changes the port's calls took 1.5 and 1.15 times the reference's in the
+  sandbox (n = 2000, one process); after them 1.04 at n = 2000, 0.98 at
+  n = 3000, equal at n = 600. In a micro-benchmark of the group loop alone,
+  GCC's code is now as fast as gfortran's. The Intel compilers may need
+  other treatment: to be seen on Kon's workstation.
+
+  Timing: the summary line gives the summed time of the port's and the
+  reference's calls (each including the start of its parallel region;
+  maximum over the processes). The test's matrices are small and the
+  sandbox is oversubscribed, so its numbers say nothing; for a
+  measurement, the test takes `--n N --block-size M` (one random matrix,
+  grid order 'C'), e.g. on Kon's workstation `OMP_NUM_THREADS=2 mpiexec
+  -n 4 test_pentadiagonal_reduction --n 4000 --block-size 48`. Caveat:
+  the port's call follows the copy of A for its inputs, so its A may be
+  warmer in the cache than the reference's; the stage benchmark of step
+  4.7 is the real comparison.
 - 4.5 The corrections of v (`compute_v`) and of the panel
   (`local_2update`). Lockstep test.
 - 4.6 The trailing update (`common_2update`) and the whole stage. Test:

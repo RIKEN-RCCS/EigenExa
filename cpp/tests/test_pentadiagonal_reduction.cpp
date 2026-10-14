@@ -5,14 +5,20 @@
  *        reference's eigen_prd.
  *
  * The test drives the reference through the whole stage with a copy of
- * eigen_prd_body (src/eigen_prd.F): the same OpenMP parallel region, the
- * same barriers, the reference's parts called through the test shim. Before
- * each part that is already ported, the port's part runs on copies of the
- * reference's current inputs; afterwards both outputs must be bit for bit
- * equal. So every ported part is checked on every state the stage passes
- * through. Bit for bit means: equal bits, except that any two NaNs count as
- * equal (Checks::sameValues; the reference itself produces NaNs for the
- * all-ones matrix, see the cases). The checks so far (steps 4.2 and 4.3):
+ * eigen_prd_body (src/eigen_prd.F), its parts called through the test shim
+ * in the same order. The driver runs on the main thread; the parts that
+ * eigen_prd_body calls from all threads of its parallel region (compute_u,
+ * au, compute_v, common_2update) run on all threads of a parallel region of
+ * their own, those it calls from the master thread on the main thread
+ * (eigen_prd_init in a parallel region too, since it sizes its per-thread
+ * buffers by the team). The port's parts are called from the main thread
+ * (they open their own parallel regions). Before each part that is already
+ * ported, the port's part runs on copies of the reference's current inputs;
+ * afterwards both outputs must be bit for bit equal. So every ported part
+ * is checked on every state the stage passes through. Bit for bit means:
+ * equal bits, except that any two NaNs count as equal (Checks::sameValues;
+ * the reference itself produces NaNs for the all-ones matrix, see the
+ * cases). The checks so far (steps 4.2 to 4.4):
  *  - the panels: count, first column and width of each, in processing
  *    order, as the reference's loop over i_block;
  *  - the workspace: the leading dimension of the vector buffers is the
@@ -27,6 +33,15 @@
  *    the 2 x 2 scalars c; where the reference turns finite inputs into NaN
  *    (the all-ones matrix), the port's results must be the reference's with
  *    D23 applied (the second reflector dropped) and finite;
+ *  - multiplyMatrix (eigen_prd_au), for every pair: A (the zeroing below
+ *    the diagonal), the result v in v_x (the local rows of
+ *    the global rows < L), and all other buffers unchanged. Below the result
+ *    the port has zeros up to ceil(L / rows) and leaves v_x alone beyond;
+ *    the reference's values there are dead (its compute_v zeroes them), and
+ *    on grids where rows does not divide cols its diagonal step can write
+ *    there (counted, see doc/C++PORT.md, step 4.4). The time of each
+ *    call is summed for the port and the reference (each call including the
+ *    start of its parallel region);
  *  - storePanel (eigen_prd_panel_store): A;
  *  - finalise (eigen_prd_final): A, d, and e (entries 0 .. n - 1 of both
  *    parts).
@@ -39,7 +54,12 @@
  * Also matrices that make the pairs of columns rank-deficient, so that
  * computeReflectors takes its other branches: zero, banded (nothing to
  * reduce) and all ones (equal columns), for some n with block sizes 4, 16.
- * CTest runs it on 1, 2, 4 and 6 processes, with 1 and 2 OpenMP threads.
+ * CTest runs it on 1, 2, 4 and 6 processes, with 1 and 2 OpenMP threads, and
+ * on 1 process with 3 threads.
+ *
+ * With "--n N --block-size M", only the random matrix of size N with block
+ * size M runs, grid order 'C': for timing v := A u at sizes where it
+ * matters (the summary line gives the times, maximum over the processes).
  *
  * The test class derives from PentadiagonalReduction: the port's parts and
  * buffers are its protected members.
@@ -49,6 +69,7 @@
  */
 #include "Checks.hpp"
 #include "EigenExa/LocalLayout.hpp"
+#include "EigenExa/Log.hpp"
 #include "FortranStages.hpp"
 #include "Math.hpp"
 #include "PentadiagonalReduction.hpp"
@@ -62,8 +83,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <initializer_list>
+#include <iomanip>
 #include <numeric>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,6 +125,17 @@ private:
 
     /// Pairs where D23 changed the result (the reference got NaN from finite inputs).
     Index m_d23Applied = 0;
+
+    /// Pairs where the reference's v_x differs from the port's below the result (dead entries).
+    Index m_referenceBeyond = 0;
+
+    /// Calls of multiplyMatrix, and the time of the port's and the reference's calls.
+    Index m_products = 0;
+    double m_portSeconds = 0.0;
+    double m_referenceSeconds = 0.0;
+
+    /// The port's v_x before multiplyMatrix.
+    std::vector<double> m_vxInput;
 
     const std::string m_where;
     const int m_n32;    // n for the reference
@@ -147,11 +182,11 @@ private:
         copy(m_dT.data(), m_diagonal);
     }
 
-    void compareBuffers(const std::string& part) { compareBuffers(part, m_w.data(), ux(), uy()); }
+    void compareBuffers(const std::string& part) { compareBuffers(part, m_w.data(), ux(), uy(), vx()); }
 
-    /// The port's buffers against the reference's, with expected values of w, u_x and u_y given separately.
+    /// The port's buffers against the reference's, with expected values of w, u_x, u_y and v_x given separately.
     void compareBuffers(const std::string& part, const double* wExpected, const double* uxExpected,
-                        const double* uyExpected)
+                        const double* uyExpected, const double* vxExpected)
     {
         const auto equal = [](const double* reference, const std::vector<double>& port)
         {
@@ -160,7 +195,7 @@ private:
         Checks::check(equal(wExpected, m_panel), at(part + ": panel buffer w"));
         Checks::check(equal(uxExpected, m_ux), at(part + ": u_x"));
         Checks::check(equal(uyExpected, m_uy), at(part + ": u_y"));
-        Checks::check(equal(vx(), m_vx), at(part + ": v_x"));
+        Checks::check(equal(vxExpected, m_vx), at(part + ": v_x"));
         Checks::check(equal(vy(), m_vy), at(part + ": v_y"));
         Checks::check(equal(m_dT.data(), m_diagonal), at(part + ": diagonal buffer d_t"));
     }
@@ -173,8 +208,17 @@ private:
     {
         saveInputs();
         initialise(m_aPort.data(), m_nm, m_dPort.data(), m_ePort.data(), m_lde);
-        eigenexa_reference_prd_init(m_a.data(), m_nm, m_n32, m_d.data(), m_e.data(), m_lde, m_uT.data(), m_vT.data(),
-                                    m_nv);
+        // In a parallel region, on the master thread (as in eigen_prd_body):
+        // eigen_prd_init allocates the per-thread buffers of eigen_prd_au for
+        // the team.
+#pragma omp parallel
+        {
+            if (omp_get_thread_num() == 0)
+            {
+                eigenexa_reference_prd_init(m_a.data(), m_nm, m_n32, m_d.data(), m_e.data(), m_lde, m_uT.data(),
+                                            m_vT.data(), m_nv);
+            }
+        }
         compareMatrix("initialise");
         Checks::check(Checks::sameValues(m_d, m_dPort), at("initialise: d"));
         Checks::check(Checks::sameValues(m_e, m_ePort), at("initialise: e"));
@@ -234,7 +278,7 @@ private:
         const auto w = withZeros(m_w.data(), m_panel.size(), slot * m_nm, rowsAbove);
         const auto u0x = withZeros(ux(), m_ux.size(), slot * m_nv, rowsAbove);
         const auto u0y = withZeros(uy(), m_uy.size(), slot * m_nv, m_layout.localColCount(L));
-        compareBuffers(d23Part, w.data(), u0x.data(), u0y.data());
+        compareBuffers(d23Part, w.data(), u0x.data(), u0y.data(), vx());
 
         std::vector<double> e = m_e;
         e[static_cast<std::size_t>(m_lde + column - 1)] = 0.0;
@@ -243,6 +287,55 @@ private:
                       at(d23Part + ": the port's e or c is not finite"));
         Checks::check(Checks::sameValues(e, m_ePort), at(d23Part + ": e"));
         Checks::check(Checks::sameValues(c, m_c, 4), at(d23Part + ": c"));
+    }
+
+    /// Before the reference's au: the port's multiplyMatrix on copies of its inputs.
+    void runMultiplyMatrix(int iBase, int m0, int i)
+    {
+        saveInputs();
+        copyBuffersToPort();
+        m_vxInput = m_vx;
+        const double start = MPI_Wtime();
+        multiplyMatrix(m_aPort.data(), m_nm, iBase, m0, Index{i} - 1);
+        m_portSeconds += MPI_Wtime() - start;
+        ++m_products;
+    }
+
+    /**
+     * After the reference's au: A, v and the other buffers against the
+     * port's. v must be equal in the local rows of the global rows < L (the
+     * result). Below them, the port has zeros up to the common local length
+     * ceil(L / rows) and v_x unchanged beyond; the reference's entries there
+     * are not compared (they are dead: its compute_v zeroes them up to
+     * ceil(L / rows) and nothing reads the rest), only counted where they
+     * differ from the port's.
+     */
+    void compareMultiplyMatrix(int i, Index slot)
+    {
+        const Index column = Index{i} - 1;
+        const Index L = column - 1;
+        const std::string part = "multiplyMatrix(column " + std::to_string(column) + ")";
+        compareMatrix(part);
+
+        std::vector<double> vxExpected(vx(), vx() + m_vx.size());
+        const Index resultRows = m_layout.localRowCount(L);
+        const Index rowLength = Math::ceilDiv(L, m_layout.gridRows());
+        bool differs = false;
+        for (Index k = slot; k <= slot + 1; ++k)
+        {
+            for (Index r = resultRows; r < m_nv; ++r)
+            {
+                const auto index = static_cast<std::size_t>(k * m_nv + r);
+                const double port = r < rowLength ? 0.0 : m_vxInput[index];
+                differs = differs || !Checks::sameBits(vxExpected[index], port);
+                vxExpected[index] = port;
+            }
+        }
+        if (differs)
+        {
+            ++m_referenceBeyond;
+        }
+        compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data());
     }
 
     void checkStorePanel(int m0, int iBase)
@@ -266,7 +359,17 @@ private:
                       at("finalise: e"));
     }
 
-    /// The stage, as eigen_prd_body: all threads of one parallel region.
+    /// Runs @p part on all threads of a parallel region of its own.
+    template <typename Part>
+    static void onAllThreads(Part part)
+    {
+#pragma omp parallel
+        {
+            part();
+        }
+    }
+
+    /// The stage, as eigen_prd_body (see the file comment for the threads).
     void runLockstep()
     {
         const int n = m_n32;
@@ -274,92 +377,64 @@ private:
         const int nm = m_nm;
         const int nv = m_nv;
 
-#pragma omp parallel
+        checkInitialise();
+
+        // The reference's loop bounds, verbatim (doc/C++PORT.md, coding style).
+        const int mm = ((n - (2 + n % 2)) - 1) / m + 1 + 1;
+        for (int iBlock = mm; iBlock >= 2; --iBlock)
         {
-            const bool master = omp_get_thread_num() == 0;
-            if (master)
+            const int iBase = (iBlock - 2) * m + (2 + n % 2);
+            const int m0 = std::min(m, n - iBase);
+            if (m0 < 1)
             {
-                checkInitialise();
+                continue;
             }
 
-            // The reference's loop bounds, verbatim (doc/C++PORT.md, coding style).
-            const int mm = ((n - (2 + n % 2)) - 1) / m + 1 + 1;
+            checkLoadPanel(m0, iBase, iBlock);
 
-#pragma omp barrier
-
-            for (int iBlock = mm; iBlock >= 2; --iBlock)
+            const int k3 = std::max(1, 3 * (2 - iBlock));
+            for (int k1 = m0; k1 >= k3; k1 -= 2)
             {
-#pragma omp barrier
-                const int iBase = (iBlock - 2) * m + (2 + n % 2);
-                const int m0 = std::min(m, n - iBase);
-                if (m0 < 1)
+                const int k4 = k1 - 1;
+                const Index slot = Index{k4} - 1;  // panel slot of the pair's first column
+                const int i = iBase + k1;
+
+                runComputeReflectors(iBase, i);
+                onAllThreads([&]
                 {
-                    continue;
-                }
+                    eigenexa_reference_prd_compute_u(m_w.data() + slot * nm, nm, ux() + slot * nv, uy() + slot * nv,
+                                                     nv, m_uT.data(), m_vT.data(), i, m_cReference, m_e.data(),
+                                                     m_lde);
+                });
+                compareReflectors(i, slot);
 
-                if (master)
+                runMultiplyMatrix(iBase, m0, i);
+                const double start = MPI_Wtime();
+                onAllThreads([&]
                 {
-                    checkLoadPanel(m0, iBase, iBlock);
-                }
+                    eigenexa_reference_prd_au(m_a.data(), nm, ux() + slot * nv, uy() + slot * nv, vx() + slot * nv,
+                                              nv, m_uT.data(), m_vT.data(), m_dT.data(), i, iBase, m0);
+                });
+                m_referenceSeconds += MPI_Wtime() - start;
+                compareMultiplyMatrix(i, slot);
 
-                const int k3 = std::max(1, 3 * (2 - iBlock));
-
-#pragma omp barrier
-
-                for (int k1 = m0; k1 >= k3; k1 -= 2)
+                onAllThreads([&]
                 {
-                    const int k4 = k1 - 1;
-                    const Index slot = Index{k4} - 1;  // panel slot of the pair's first column
+                    eigenexa_reference_prd_compute_v(ux(), vx(), vy(), nv, m_uT.data(), m_vT.data(), m_cReference,
+                                                     i, iBase, m0);
+                });
+                eigenexa_reference_prd_local_2update(m_w.data(), nm, ux(), uy(), vx(), vy(), nv, iBase, i);
+            }
 
-#pragma omp barrier
+            checkStorePanel(m0, iBase);
 
-                    const int i = iBase + k1;
-                    if (master)
-                    {
-                        runComputeReflectors(iBase, i);
-                    }
-                    eigenexa_reference_prd_compute_u(m_w.data() + slot * nm, nm, ux() + slot * nv, uy() + slot * nv, nv,
-                                                     m_uT.data(), m_vT.data(), i, m_cReference, m_e.data(), m_lde);
-#pragma omp barrier
-                    if (master)
-                    {
-                        compareReflectors(i, slot);
-                    }
-#pragma omp barrier
-                    eigenexa_reference_prd_au(m_a.data(), nm, ux() + slot * nv, uy() + slot * nv, vx() + slot * nv, nv,
-                                              m_uT.data(), m_vT.data(), m_dT.data(), i, iBase, m0);
-#pragma omp barrier
-                    eigenexa_reference_prd_compute_v(ux(), vx(), vy(), nv, m_uT.data(), m_vT.data(), m_cReference, i,
-                                                     iBase, m0);
-#pragma omp barrier
-                    if (master)
-                    {
-                        eigenexa_reference_prd_local_2update(m_w.data(), nm, ux(), uy(), vx(), vy(), nv, iBase, i);
-                    }
-                }
-
-#pragma omp barrier
-
-                if (master)
-                {
-                    checkStorePanel(m0, iBase);
-                }
-
-#pragma omp barrier
-
+            onAllThreads([&]
+            {
                 eigenexa_reference_common_2update(m_a.data(), nm, ux(), uy(), vx(), vy(), nv, m0, iBase);
-
-#pragma omp barrier
-#pragma omp barrier
-            }
-
-#pragma omp barrier
-
-            if (master)
-            {
-                checkFinalise();
-            }
+            });
         }
+
+        checkFinalise();
 
         // The panels, as the port enumerates them (processed from the last to the first).
         const Index count = panelCount();
@@ -463,34 +538,85 @@ public:
         Checks::check(m_ldPanel == m_nm, at("leading dimension of the panel buffer"));
     }
 
-    /// The stage in lockstep with the reference, then the driver against eigen_prd; returns the number of panels.
-    /**
-     * The stage in lockstep with the reference, then the driver against
-     * eigen_prd; returns the number of panels and of pairs where D23 changed
-     * the result.
-     */
-    std::pair<Index, Index> check()
+    /// What a run of the stage counted (summed over the cases in run()).
+    struct Summary
+    {
+        Index panels = 0;           ///< panels in lockstep
+        Index d23Applied = 0;       ///< pairs where D23 changed the result
+        Index referenceBeyond = 0;  ///< pairs where the reference's v_x differs below the result (dead entries)
+        Index products = 0;         ///< calls of multiplyMatrix
+        double portSeconds = 0.0;       ///< time of the port's multiplyMatrix
+        double referenceSeconds = 0.0;  ///< time of the reference's eigen_prd_au
+
+        void add(const Summary& other)
+        {
+            panels += other.panels;
+            d23Applied += other.d23Applied;
+            referenceBeyond += other.referenceBeyond;
+            products += other.products;
+            portSeconds += other.portSeconds;
+            referenceSeconds += other.referenceSeconds;
+        }
+    };
+
+    /// The stage in lockstep with the reference, then the driver against eigen_prd.
+    Summary check()
     {
         const std::vector<double> a = m_a;
         const std::vector<double> d = m_d;
         const std::vector<double> e = m_e;
         runLockstep();
         compareWithWholeStage(a, d, e);
-        return {static_cast<Index>(m_panels.size()), m_d23Applied};
+        Summary summary;
+        summary.panels = static_cast<Index>(m_panels.size());
+        summary.d23Applied = m_d23Applied;
+        summary.referenceBeyond = m_referenceBeyond;
+        summary.products = m_products;
+        summary.portSeconds = m_portSeconds;
+        summary.referenceSeconds = m_referenceSeconds;
+        return summary;
     }
 
-    /// Runs all cases; returns the exit code.
-    static int run(int argc, char** argv)
+    /// A case: the matrix and its size, the block size.
+    struct Case
     {
-        int provided = MPI_THREAD_SINGLE;
-        MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+        Index n;
+        Index blockSize;
+        Matrix matrix;
+    };
 
-        struct Case
+    /**
+     * The cases: all (see the file comment), or with "--n N --block-size M"
+     * only the random matrix of that size and block size. Sets @p orders to
+     * the grid orders to run ("CR", or "C" for a single case).
+     */
+    static std::vector<Case> casesFrom(int argc, char** argv, std::string& orders)
+    {
+        Index singleN = 0;
+        Index singleBlockSize = 0;
+        for (int k = 1; k < argc; ++k)
         {
-            Index n;
-            Index blockSize;
-            Matrix matrix;
-        };
+            const std::string arg = argv[k];
+            if ((arg == "--n" || arg == "--block-size") && k + 1 < argc)
+            {
+                (arg == "--n" ? singleN : singleBlockSize) = std::strtoll(argv[++k], nullptr, 10);
+            }
+            else
+            {
+                Log::fail("usage: test_pentadiagonal_reduction [--n N --block-size M]", MPI_COMM_WORLD, 1);
+            }
+        }
+        if (singleN != 0 || singleBlockSize != 0)
+        {
+            if (singleN < 1 || singleBlockSize < 2 || singleBlockSize % 2 != 0)
+            {
+                Log::fail("--n must be positive, --block-size even and positive", MPI_COMM_WORLD, 1);
+            }
+            orders = "C";
+            return {{singleN, singleBlockSize, Matrix::Random}};
+        }
+
+        orders = "CR";
         std::vector<Case> cases;
         for (const Index blockSize : {2, 4, 16, 48})
         {
@@ -512,11 +638,21 @@ public:
             }
             cases.push_back({100, 16, matrix});
         }
+        return cases;
+    }
+
+    /// Runs all cases; returns the exit code.
+    static int run(int argc, char** argv)
+    {
+        int provided = MPI_THREAD_SINGLE;
+        MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+
+        std::string orders;
+        const std::vector<Case> cases = casesFrom(argc, argv, orders);
 
         int rows = 0, cols = 0;
-        Index panels = 0;
-        Index d23Applied = 0;
-        for (const char order : {'C', 'R'})
+        Summary summary;
+        for (const char order : orders)
         {
             const GridOrder gridOrder = ProcessGrid::orderFromLetter(order);
             FortranStages::init(MPI_COMM_WORLD, gridOrder);
@@ -526,20 +662,26 @@ public:
                 cols = grid.cols();
                 for (const Case& c : cases)
                 {
-                    const auto [casePanels, caseD23] =
-                        PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check();
-                    panels += casePanels;
-                    d23Applied += caseD23;
+                    summary.add(PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check());
                 }
             }
             FortranStages::free();
         }
 
+        double seconds[2] = {summary.portSeconds, summary.referenceSeconds};
+        MPI_Allreduce(MPI_IN_PLACE, seconds, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+        Index referenceBeyond = summary.referenceBeyond;
+        MPI_Allreduce(MPI_IN_PLACE, &referenceBeyond, 1, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
+        std::ostringstream times;
+        times << std::fixed << std::setprecision(3) << seconds[0] << " s, reference " << seconds[1] << " s";
+
         const int result = Checks::summarise(
             "PentadiagonalReduction on a " + std::to_string(rows) + " x " + std::to_string(cols) + " grid, " +
-            std::to_string(omp_get_max_threads()) + " thread(s): " + std::to_string(2 * cases.size()) + " stages, " +
-            std::to_string(panels) + " panels in lockstep with the reference (D23 applied in " +
-            std::to_string(d23Applied) + " pair(s) on this process)");
+            std::to_string(omp_get_max_threads()) + " thread(s): " + std::to_string(orders.size() * cases.size()) +
+            " stages, " + std::to_string(summary.panels) + " panels in lockstep with the reference (D23 applied in " +
+            std::to_string(summary.d23Applied) + " pair(s) on this process; the reference's v_x differs below the "
+            "result in " + std::to_string(referenceBeyond) + " pair(s) on all processes together); v := A u (" +
+            std::to_string(summary.products) + " calls): port " + times.str() + " (maximum over the processes)");
         MPI_Finalize();
         return result;
     }

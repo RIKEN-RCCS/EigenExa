@@ -84,6 +84,10 @@ For benchmark and smoke tests, something similar to `benchmark_sorbus/main.cpp` 
    Exception: bridges with LAPACK and Fortran version of EigenExa.
 3. No one function should ever be reimplemented in the final code base. If only a private function from one class is
    needed somewhere else, it should be refactored out to a helper class (depends on the context) and reused.
+4. No testing code should leak into the main code base. Everything related to the tests always should stay in `tests`.
+   If some counter/access/change is needed to test something for some class, the class should be inherited inside of
+   `tests`. The only allowed change in the main codebase because of tests is making certain class fields `protected`
+   instead of keeping them `private`.
 
 # Code of Conduct
 
@@ -92,3 +96,12 @@ For benchmark and smoke tests, something similar to `benchmark_sorbus/main.cpp` 
    understand the code and be able to maintain it once it is ready, also without AI assistants.
    So, all the tasks along the way should be granulated into observable and testable pices.
 3. Each change should be reviewed by Kon, and he is the only one who commits to git.
+4. Keep your tasks and changes **small and observable**.
+   By doing a step from the roadmap, if something does not go smoothly
+   (crashing, deadlocking, reporting wrong/unexpected results), and **3** fixing attempts did not bring you to success,
+   **abort and report to Kon**. The rule of thumb: inference should not take longer than 30 minutes of wall-clock time.
+   If you are about to run a test that might take long in your sandbox, think twice: Kon always can run it for you
+   on a **MUCH** (orders of magnitude) powerful machine. It is completely OK to subdivide the roadmap step in case of
+   difficulties rather than trying to finish it at any cost.
+5. You do not need to fix everything by your own.
+   Discussing problems with Kon is completely OK and desired way to proceed.

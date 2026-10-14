@@ -9,6 +9,8 @@
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
 
+#include <omp.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -28,7 +30,9 @@ PentadiagonalReduction::PentadiagonalReduction(const ProcessGrid& grid, Index n,
       m_vx(static_cast<std::size_t>(m_ldv * m_blockSize)),
       m_vy(static_cast<std::size_t>(m_ldv * m_blockSize)),
       m_diagonal(static_cast<std::size_t>(m_ldv)),
-      m_redistribution(grid, n)
+      m_redistribution(grid, n),
+      m_threadProducts(static_cast<std::size_t>(kProductsPerThread * m_ldv * omp_get_max_threads())),
+      m_packed(static_cast<std::size_t>(2 * m_ldv))
 {
     // nop.
 }
@@ -393,6 +397,250 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double*
     m_redistribution.rowsToColumns(L + 1, ux0, ux1, uy0, uy1);
     m_redistribution.padRows(ux0, L + 1);
     m_redistribution.padRows(ux1, L + 1);
+}
+
+void PentadiagonalReduction::multiplyMatrix(double* a, Index lda, Index base, Index width, Index column)
+{
+    const Index L = column - 1;  // v := A(0 .. L - 1, 0 .. L - 1) u
+    const Index slot = column - 1 - base;
+    const Index columnCount = m_layout.localColCount(L);
+    const Index rowLength = Math::ceilDiv(L, m_grid.rows());            // common local length of v (x)
+    const Index columnLength = Math::ceilDiv(column + 1, m_grid.cols());  // the reference's y_pos
+    const bool firstPair = column == base + width - 1;
+
+    const int maxThreads = omp_get_max_threads();
+    const auto productsSize = static_cast<std::size_t>(kProductsPerThread * m_ldv * maxThreads);
+    if (m_threadProducts.size() < productsSize)
+    {
+        m_threadProducts.resize(productsSize);
+    }
+
+    double* vx0 = m_vx.data() + slot * m_ldv;
+    double* vx1 = vx0 + m_ldv;
+    double* packed = m_packed.data();
+    const Index stride = kProductsPerThread * m_ldv;  // between the threads' vectors
+
+#pragma omp parallel num_threads(maxThreads)
+    {
+        const int thread = omp_get_thread_num();
+        const int threads = omp_get_num_threads();
+        double* products = threadProducts(thread);
+        std::fill_n(products, rowLength, 0.0);
+        std::fill_n(products + m_ldv, rowLength, 0.0);
+        std::fill_n(products + 2 * m_ldv, columnLength, 0.0);
+        std::fill_n(products + 3 * m_ldv, columnLength, 0.0);
+
+        // 1. The rows below the diagonal that the groups of kUnroll columns read.
+        if (firstPair)
+        {
+#pragma omp for schedule(static)
+            for (Index j = 0; j < columnCount; ++j)
+            {
+                const Index g = m_layout.globalCol(j);
+                const Index first = m_layout.localRowCount(g + 1);
+                const Index last = std::min(m_layout.localRowCount(g + (kUnroll - 1) * m_grid.cols() + 1), lda);
+                if (first < last)
+                {
+                    std::fill(a + j * lda + first, a + j * lda + last, 0.0);
+                }
+            }
+        }
+
+        // 2. This thread's parts of U u and U^T u.
+        accumulateProducts(a, lda, slot, columnCount, thread, threads);
+#pragma omp barrier
+
+        // 3. Summed over the threads: U u into v, U^T u packed for the reduction.
+#pragma omp for schedule(static) nowait
+        for (Index r = 0; r < rowLength; ++r)
+        {
+            vx0[r] = sumOverThreads(m_threadProducts.data() + r, stride, threads);
+            vx1[r] = sumOverThreads(m_threadProducts.data() + m_ldv + r, stride, threads);
+        }
+#pragma omp for schedule(static)
+        for (Index c = 0; c < columnLength; ++c)
+        {
+            packed[c] = sumOverThreads(m_threadProducts.data() + 2 * m_ldv + c, stride, threads);
+            packed[columnLength + c] = sumOverThreads(m_threadProducts.data() + 3 * m_ldv + c, stride, threads);
+        }
+    }
+
+    // 4. U^T u over the grid column; added, with D u, at my diagonal elements.
+    MPI::allreduceInPlace(packed, 2 * columnLength, MPI_SUM, m_grid.colComm());
+    const double* uy0 = m_uy.data() + slot * m_ldv;
+    const double* uy1 = uy0 + m_ldv;
+    for (Index g = m_layout.firstOwnDiagonal(0); g >= 0 && g < L; g += m_layout.diagonalPeriod())
+    {
+        const Index row = m_layout.localRow(g);
+        const Index col = m_layout.localCol(g);
+        const double d = m_diagonal[static_cast<std::size_t>(col)];
+        vx0[row] = vx0[row] + packed[col] + d * uy0[col];
+        vx1[row] = vx1[row] + packed[columnLength + col] + d * uy1[col];
+    }
+
+    // 5. v over the grid row, both vectors in one message.
+    std::copy(vx0, vx0 + rowLength, packed);
+    std::copy(vx1, vx1 + rowLength, packed + rowLength);
+    MPI::allreduceInPlace(packed, 2 * rowLength, MPI_SUM, m_grid.rowComm());
+    std::copy(packed, packed + rowLength, vx0);
+    std::copy(packed + rowLength, packed + 2 * rowLength, vx1);
+}
+
+void PentadiagonalReduction::accumulateProducts(const double* a, Index lda, Index slot, Index columnCount, int thread,
+                                                int threads)
+{
+    if (columnCount == 0)
+    {
+        return;
+    }
+    const double* ux0 = m_ux.data() + slot * m_ldv;
+    const double* ux1 = ux0 + m_ldv;
+    const double* uy0 = m_uy.data() + slot * m_ldv;
+    const double* uy1 = uy0 + m_ldv;
+    double* rows0 = threadProducts(thread);  // U u_0, U u_1 by local row
+    double* rows1 = rows0 + m_ldv;
+    double* cols0 = rows1 + m_ldv;  // U^T u_0, U^T u_1 by local column
+    double* cols1 = cols0 + m_ldv;
+
+    // Rows above the diagonal of the last column.
+    const Index rowCount = m_layout.localRowCount(m_layout.globalCol(columnCount - 1));
+    for (Index blockStart = 0; blockStart < rowCount; blockStart += kRowBlock)
+    {
+        const Index blockEnd = std::min(rowCount, blockStart + kRowBlock);
+
+        // The columns right of the block's first row; the first ones one by one,
+        // so that the rest is a multiple of kUnroll.
+        const Index firstColumn = m_layout.localColCount(m_layout.globalRow(blockStart));
+        if (firstColumn >= columnCount)
+        {
+            continue;
+        }
+        const Index firstGroup = firstColumn + (columnCount - firstColumn) % kUnroll;
+
+        for (Index c = firstColumn + thread; c < firstGroup; c += threads)
+        {
+            const Index end = std::min(blockEnd, m_layout.localRowCount(m_layout.globalCol(c)));
+            for (Index chunk = blockStart; chunk < end; chunk += kRowChunk)
+            {
+                const Index count = std::min(end, chunk + kRowChunk) - chunk;
+                accumulateColumn(a + c * lda + chunk, ux0 + chunk, ux1 + chunk, uy0[c], uy1[c], count, rows0 + chunk,
+                                 rows1 + chunk, cols0[c], cols1[c]);
+            }
+        }
+
+        for (Index c = firstGroup + kUnroll * thread; c < columnCount; c += kUnroll * threads)
+        {
+            double y0[kUnroll], y1[kUnroll], w0[kUnroll], w1[kUnroll];
+            for (Index k = 0; k < kUnroll; ++k)
+            {
+                y0[k] = uy0[c + k];
+                y1[k] = uy1[c + k];
+                w0[k] = cols0[c + k];
+                w1[k] = cols1[c + k];
+            }
+            const Index end = std::min(blockEnd, m_layout.localRowCount(m_layout.globalCol(c + kUnroll - 1)));
+            for (Index chunk = blockStart; chunk < end; chunk += kRowChunk)
+            {
+                const Index count = std::min(end, chunk + kRowChunk) - chunk;
+                accumulateGroup(a + c * lda + chunk, lda, ux0 + chunk, ux1 + chunk, y0, y1, count, rows0 + chunk,
+                                rows1 + chunk, w0, w1);
+            }
+            for (Index k = 0; k < kUnroll; ++k)
+            {
+                cols0[c + k] = w0[k];
+                cols1[c + k] = w1[k];
+            }
+        }
+    }
+}
+
+void PentadiagonalReduction::accumulateColumn(const double* __restrict a, const double* __restrict u0,
+                                              const double* __restrict u1, double y0, double y1, Index count,
+                                              double* __restrict rows0, double* __restrict rows1, double& w0,
+                                              double& w1)
+{
+    double dot[2] = {w0, w1};  // an array, as in accumulateGroup
+    for (Index r = 0; r < count; ++r)
+    {
+        dot[0] = dot[0] + a[r] * u0[r];
+        dot[1] = dot[1] + a[r] * u1[r];
+    }
+    w0 = dot[0];
+    w1 = dot[1];
+
+    for (Index r = 0; r < count; ++r)
+    {
+        // 0.0 + ...: the reference's v0 = 0; v0 = v0 + ...
+        const double v0 = 0.0 + a[r] * y0;
+        const double v1 = 0.0 + a[r] * y1;
+        rows0[r] = rows0[r] + v0;
+        rows1[r] = rows1[r] + v1;
+    }
+}
+
+void PentadiagonalReduction::accumulateGroup(const double* __restrict a, Index lda, const double* __restrict u0,
+                                             const double* __restrict u1, const double (&y0)[kUnroll],
+                                             const double (&y1)[kUnroll], Index count, double* __restrict rows0,
+                                             double* __restrict rows1, double (&w0)[kUnroll], double (&w1)[kUnroll])
+{
+    static_assert(kUnroll == 4, "accumulateGroup is written out for groups of 4 columns");
+    const double* a0 = a;
+    const double* a1 = a0 + lda;
+    const double* a2 = a1 + lda;
+    const double* a3 = a2 + lda;
+
+    // The accumulators of the dot products as arrays (u_0 and u_1 each in one):
+    // so GCC vectorizes the in-order sums over two columns at a time, as
+    // gfortran does with the reference (with scalars it sums one at a time,
+    // about 10 % slower).
+    double dot0[kUnroll] = {w0[0], w0[1], w0[2], w0[3]};
+    double dot1[kUnroll] = {w1[0], w1[1], w1[2], w1[3]};
+
+    // The dot products of the first two columns (the reference's split loop).
+    for (Index r = 0; r < count; ++r)
+    {
+        const double x0 = u0[r];
+        const double x1 = u1[r];
+        dot0[0] = dot0[0] + a0[r] * x0;
+        dot1[0] = dot1[0] + a0[r] * x1;
+        dot0[1] = dot0[1] + a1[r] * x0;
+        dot1[1] = dot1[1] + a1[r] * x1;
+    }
+
+    // The dot products of the other two, and the row updates of all four,
+    // in the reference's order of statements.
+    for (Index r = 0; r < count; ++r)
+    {
+        const double x0 = u0[r];
+        const double x1 = u1[r];
+        // 0.0 + ...: the reference's v0 = 0; v0 = v0 + ...
+        double v0 = 0.0 + a0[r] * y0[0] + a1[r] * y0[1];
+        double v1 = 0.0 + a0[r] * y1[0] + a1[r] * y1[1];
+        dot0[2] = dot0[2] + a2[r] * x0;
+        dot1[2] = dot1[2] + a2[r] * x1;
+        dot0[3] = dot0[3] + a3[r] * x0;
+        dot1[3] = dot1[3] + a3[r] * x1;
+        v0 = v0 + a2[r] * y0[2] + a3[r] * y0[3];
+        v1 = v1 + a2[r] * y1[2] + a3[r] * y1[3];
+        rows0[r] = rows0[r] + v0;
+        rows1[r] = rows1[r] + v1;
+    }
+
+    for (Index k = 0; k < kUnroll; ++k)
+    {
+        w0[k] = dot0[k];
+        w1[k] = dot1[k];
+    }
+}
+
+double PentadiagonalReduction::sumOverThreads(const double* first, Index stride, int threads)
+{
+    double sum = threads % 2 == 1 ? first[0] : first[0] + first[stride];
+    for (int t = 2 - threads % 2; t < threads; t += 2)
+    {
+        sum = sum + first[t * stride] + first[(t + 1) * stride];
+    }
+    return sum;
 }
 
 }  // namespace EigenExa
