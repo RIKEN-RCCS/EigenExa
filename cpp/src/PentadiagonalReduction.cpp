@@ -430,7 +430,7 @@ void PentadiagonalReduction::multiplyMatrix(double* a, Index lda, Index base, In
         std::fill_n(products + 2 * m_ldv, columnLength, 0.0);
         std::fill_n(products + 3 * m_ldv, columnLength, 0.0);
 
-        // 1. The rows below the diagonal that the groups of kUnroll columns read.
+        // 1. The rows below the diagonal that the shares of kShare columns read.
         if (firstPair)
         {
 #pragma omp for schedule(static)
@@ -438,7 +438,7 @@ void PentadiagonalReduction::multiplyMatrix(double* a, Index lda, Index base, In
             {
                 const Index g = m_layout.globalCol(j);
                 const Index first = m_layout.localRowCount(g + 1);
-                const Index last = std::min(m_layout.localRowCount(g + (kUnroll - 1) * m_grid.cols() + 1), lda);
+                const Index last = std::min(m_layout.localRowCount(g + (kShare - 1) * m_grid.cols() + 1), lda);
                 if (first < last)
                 {
                     std::fill(a + j * lda + first, a + j * lda + last, 0.0);
@@ -509,15 +509,15 @@ void PentadiagonalReduction::accumulateProducts(const double* a, Index lda, Inde
         const Index blockEnd = std::min(rowCount, blockStart + kRowBlock);
 
         // The columns right of the block's first row; the first ones one by one,
-        // so that the rest is a multiple of kUnroll.
+        // so that the rest is a multiple of kShare.
         const Index firstColumn = m_layout.localColCount(m_layout.globalRow(blockStart));
         if (firstColumn >= columnCount)
         {
             continue;
         }
-        const Index firstGroup = firstColumn + (columnCount - firstColumn) % kUnroll;
+        const Index firstShare = firstColumn + (columnCount - firstColumn) % kShare;
 
-        for (Index c = firstColumn + thread; c < firstGroup; c += threads)
+        for (Index c = firstColumn + thread; c < firstShare; c += threads)
         {
             const Index end = std::min(blockEnd, m_layout.localRowCount(m_layout.globalCol(c)));
             for (Index chunk = blockStart; chunk < end; chunk += kRowChunk)
@@ -528,27 +528,38 @@ void PentadiagonalReduction::accumulateProducts(const double* a, Index lda, Inde
             }
         }
 
-        for (Index c = firstGroup + kUnroll * thread; c < columnCount; c += kUnroll * threads)
+        for (Index c = firstShare + kShare * thread; c < columnCount; c += kShare * threads)
         {
-            double y0[kUnroll], y1[kUnroll], w0[kUnroll], w1[kUnroll];
-            for (Index k = 0; k < kUnroll; ++k)
+            double y0[kGroupsPerShare][kUnroll], y1[kGroupsPerShare][kUnroll];
+            double w0[kGroupsPerShare][kUnroll], w1[kGroupsPerShare][kUnroll];
+            for (Index g = 0; g < kGroupsPerShare; ++g)
             {
-                y0[k] = uy0[c + k];
-                y1[k] = uy1[c + k];
-                w0[k] = cols0[c + k];
-                w1[k] = cols1[c + k];
+                for (Index k = 0; k < kUnroll; ++k)
+                {
+                    const Index col = c + g * kUnroll + k;
+                    y0[g][k] = uy0[col];
+                    y1[g][k] = uy1[col];
+                    w0[g][k] = cols0[col];
+                    w1[g][k] = cols1[col];
+                }
             }
-            const Index end = std::min(blockEnd, m_layout.localRowCount(m_layout.globalCol(c + kUnroll - 1)));
+            const Index end = std::min(blockEnd, m_layout.localRowCount(m_layout.globalCol(c + kShare - 1)));
             for (Index chunk = blockStart; chunk < end; chunk += kRowChunk)
             {
                 const Index count = std::min(end, chunk + kRowChunk) - chunk;
-                accumulateGroup(a + c * lda + chunk, lda, ux0 + chunk, ux1 + chunk, y0, y1, count, rows0 + chunk,
-                                rows1 + chunk, w0, w1);
+                for (Index g = 0; g < kGroupsPerShare; ++g)
+                {
+                    accumulateGroup(a + (c + g * kUnroll) * lda + chunk, lda, ux0 + chunk, ux1 + chunk, y0[g], y1[g],
+                                    count, rows0 + chunk, rows1 + chunk, w0[g], w1[g]);
+                }
             }
-            for (Index k = 0; k < kUnroll; ++k)
+            for (Index g = 0; g < kGroupsPerShare; ++g)
             {
-                cols0[c + k] = w0[k];
-                cols1[c + k] = w1[k];
+                for (Index k = 0; k < kUnroll; ++k)
+                {
+                    cols0[c + g * kUnroll + k] = w0[g][k];
+                    cols1[c + g * kUnroll + k] = w1[g][k];
+                }
             }
         }
     }

@@ -61,6 +61,11 @@
  * size M runs, grid order 'C': for timing v := A u at sizes where it
  * matters (the summary line gives the times, maximum over the processes).
  *
+ * multiplyMatrix is bit for bit equal only if the port's kernel variant is
+ * the one the reference was compiled with (EIGENEXA_REDUCTION_KERNEL: AUTO
+ * takes care of that; doc/C++PORT.md, D20); the summary line names the
+ * port's variant.
+ *
  * The test class derives from PentadiagonalReduction: the port's parts and
  * buffers are its protected members.
  *
@@ -68,6 +73,7 @@
  * rank if all checks pass.
  */
 #include "Checks.hpp"
+#include "EigenExa/Config.hpp"
 #include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/Log.hpp"
 #include "FortranStages.hpp"
@@ -677,7 +683,8 @@ public:
 
         const int result = Checks::summarise(
             "PentadiagonalReduction on a " + std::to_string(rows) + " x " + std::to_string(cols) + " grid, " +
-            std::to_string(omp_get_max_threads()) + " thread(s): " + std::to_string(orders.size() * cases.size()) +
+            std::to_string(omp_get_max_threads()) + " thread(s), " + (EIGENEXA_REDUCTION_KERNEL_INTEL ? "Intel" : "generic") +
+            " kernel: " + std::to_string(orders.size() * cases.size()) +
             " stages, " + std::to_string(summary.panels) + " panels in lockstep with the reference (D23 applied in " +
             std::to_string(summary.d23Applied) + " pair(s) on this process; the reference's v_x differs below the "
             "result in " + std::to_string(referenceBeyond) + " pair(s) on all processes together); v := A u (" +

@@ -32,15 +32,18 @@
  * L = column - 1, TRD_COMM_WORLD = comm, x_COMM_WORLD = colComm,
  * y_COMM_WORLD = rowComm; in eigen_prd_au: x_pos = rowLength, y_pos =
  * columnLength, n2 (iloop_end) = columnCount, u0_z, u1_z, v0_z, v1_z =
- * m_threadProducts, DO_UNROLL = kUnroll, LX = kRowBlock, VLEN = kRowChunk.
+ * m_threadProducts, DO_UNROLL = kUnroll, DO_ITR = kGroupsPerShare,
+ * LX = kRowBlock, VLEN = kRowChunk.
  */
 #pragma once
 
+#include "EigenExa/Config.hpp"
 #include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/Types.hpp"
 #include "VectorRedistribution.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 namespace EigenExa
@@ -214,15 +217,16 @@ protected:
      * with U the strictly upper triangle of A_L and D its diagonal.
      *  1. If column is the panel's last column (its first pair), A's local
      *     rows just below the diagonal that the unrolled kernel reads, global
-     *     rows g + 1 .. g + (kUnroll - 1) cols of every local column g < L,
+     *     rows g + 1 .. g + (kShare - 1) cols of every local column g < L,
      *     := 0 (up to lda), as the reference.
      *  2. Each thread accumulates its share of U u_k (by local row, from u in
      *     the column distribution) and U^T u_k (by local column, column dot
      *     products with u in the row distribution) into its own vectors, in
-     *     the reference's generic kernel (D20): row blocks of kRowBlock,
-     *     local columns one by one up to a multiple of kUnroll, then in
-     *     groups of kUnroll, dealt round-robin to the threads; chunks of
-     *     kRowChunk rows.
+     *     the reference's kernel (D20; its Intel or generic variant,
+     *     kIntelKernel): row blocks of kRowBlock, local columns one by one
+     *     up to a multiple of kShare, then shares of kShare columns (groups
+     *     of kUnroll), dealt round-robin to the threads; chunks of kRowChunk
+     *     rows.
      *  3. The threads' vectors summed in thread order, pairwise
      *     (sumOverThreads; the result depends on the number of threads, as
      *     in the reference).
@@ -238,14 +242,35 @@ protected:
     void multiplyMatrix(double* a, Index lda, Index base, Index width, Index column);
 
 private:
-    /// Columns per unrolled group of the matrix-vector kernel (the reference's DO_UNROLL).
+    /**
+     * Whether the matrix-vector kernel is the reference's Intel variant
+     * (EIGENEXA_REDUCTION_KERNEL; D20): the reference compiles it with Intel
+     * Fortran compilers (ifort, ifx: __INTEL_COMPILER), the generic variant
+     * with others (gfortran). Both are ported, so that the port computes as
+     * the reference it is compared with; they differ only in the constants
+     * below (blocks of rows, columns per thread share).
+     */
+    static constexpr bool kIntelKernel = EIGENEXA_REDUCTION_KERNEL_INTEL != 0;
+
+    /// Columns per unrolled group of the matrix-vector kernel (the reference's DO_UNROLL, 4 in both variants).
     static constexpr Index kUnroll = 4;
 
-    /// Local rows per block of the matrix-vector kernel (the reference's LX = VLEN * LX_ITR).
-    static constexpr Index kRowBlock = 576;
+    /// Groups of kUnroll columns per thread share (the reference's DO_ITR: Intel 4, generic 1).
+    static constexpr Index kGroupsPerShare = kIntelKernel ? 4 : 1;
 
-    /// Local rows per chunk within a block (the reference's VLEN).
-    static constexpr Index kRowChunk = 96;
+    /// Consecutive local columns dealt to one thread at a time (DO_UNROLL * DO_ITR: Intel 16, generic 4).
+    static constexpr Index kShare = kUnroll * kGroupsPerShare;
+
+    /**
+     * Local rows per block of the matrix-vector kernel (generic: the
+     * reference's LX = VLEN * LX_ITR = 576, K_LOOP = 1; Intel: K_LOOP = 0,
+     * all rows in one block, here the largest Index: the loop over the
+     * blocks then ends after one block without overflowing).
+     */
+    static constexpr Index kRowBlock = kIntelKernel ? std::numeric_limits<Index>::max() : 576;
+
+    /// Local rows per chunk within a block (the reference's VLEN: Intel 160, generic 96; no effect on the arithmetic).
+    static constexpr Index kRowChunk = kIntelKernel ? 160 : 96;
 
     /// Vectors of m_ldv per thread in m_threadProducts.
     static constexpr Index kProductsPerThread = 4;
@@ -265,20 +290,21 @@ private:
 
     /**
      * @brief One thread's share of the kernel of multiplyMatrix (step 2; the
-     *        reference's eigen_prd_au_body1 in its generic variant, after the
-     *        zeroing): adds a(r, c) u_k(c) to the row vectors at r and
+     *        reference's eigen_prd_au_body1, after the zeroing): adds a(r, c) u_k(c) to the row vectors at r and
      *        a(r, c) u_k(r) to the column vectors at c of threadProducts(@p
      *        thread), for the local columns c < @p columnCount (global < L)
      *        and their local rows r above the diagonal.
      *
      * Columns and rows as the reference: per block of kRowBlock local rows,
      * the columns with global index >= that of the block's first row; the
-     * first (count mod kUnroll) of them one by one, the k-th to thread
-     * k mod threads, the rest in groups of kUnroll, the k-th group to
-     * thread k mod threads; a group takes the rows above the diagonal of its last
-     * column for all its columns (so it reads the zeros below the others'
-     * diagonals). Each column or group in chunks of kRowChunk rows
-     * (accumulateColumn, accumulateGroup).
+     * first (count mod kShare) of them one by one, the k-th to thread
+     * k mod threads, the rest in shares of kShare columns, the k-th share
+     * to thread k mod threads; a share takes the rows above the diagonal of
+     * its last column for all its columns (so it reads the zeros below the
+     * others' diagonals). Each column, or each group of kUnroll columns of a
+     * share, in chunks of kRowChunk rows (accumulateColumn,
+     * accumulateGroup); per chunk the groups of a share one after the other
+     * (as the reference's loop over DO_ITR inside the one over chunks).
      *
      * @param slot  Panel slot of the pair's first column (u in m_ux, m_uy).
      */

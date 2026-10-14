@@ -497,27 +497,27 @@ rank 0; `MPI_Bcast`). The choice depends on the compiler:
 
 | Build                         | n < max(p, 32)  | longer vectors  |
 |-------------------------------|-----------------|-----------------|
-| GCC, gfortran, ifx            | `MPI_Allreduce` | `MPI_Allreduce` |
-| icpx (C++ back-transformation) | gather sum      | `MPI_Allreduce` |
-| classic ifort                 | gather sum      | `MPI_Allreduce` |
-| classic ifort, `I_MPI_ADJUST_ALLREDUCE` = 4, 6 or `I_MPI_ADJUST_REDUCE` = 3, 4, 6 | gather sum | binary tree |
+| GCC, gfortran                 | `MPI_Allreduce` | `MPI_Allreduce` |
+| icpx (C++ back-transformation, and the Fortran's `reduce_dbl_C`) | gather sum | `MPI_Allreduce` |
+| ifort, ifx (Fortran `reduce_dbl`) | gather sum  | `MPI_Allreduce` |
+| ifort, ifx, `I_MPI_ADJUST_ALLREDUCE` = 4, 6 or `I_MPI_ADJUST_REDUCE` = 3, 4, 6 | gather sum | binary tree |
 
-The Fortran tests `__INTEL_COMPILER` (classic ifort only), the C++
-`__INTEL_LLVM_COMPILER`. With ifort, `repro_check` reads the
-`I_MPI_ADJUST_*` variables (`src/eigen_libs0.F`), and the communicator gets
-the info `I_MPI_CBWR=2` (reproducible collectives in Intel MPI;
-`eigen_init_comm_setup`, again only under `__INTEL_COMPILER`). That ifx
-falls back to `MPI_Allreduce` is most likely an accident of the recent ifx
-support (Kon): the library was meant to run its own reductions. Both
+The Fortran tests `__INTEL_COMPILER`, the C++ `__INTEL_LLVM_COMPILER`.
+With ifort and ifx, `repro_check` reads the `I_MPI_ADJUST_*` variables
+(`src/eigen_libs0.F`), and the communicator gets the info `I_MPI_CBWR=2`
+(reproducible collectives in Intel MPI; `eigen_init_comm_setup`, again
+only under `__INTEL_COMPILER`). (Corrected in step 4.4: this text first
+said that only classic ifort defines `__INTEL_COMPILER`; ifx defines it
+too, as its release date, e.g. 20260101, so ifx builds of the reference
+take the Intel paths of the Fortran, like ifort builds.) Both
 hand-written algorithms sum with Kahan compensation, in C++ and Fortran:
 `#define Kahan 0` followed by `#ifdef Kahan` switches it on, probably not
 intended.
 
 Note: our `ProcessGrid` sets `I_MPI_CBWR=2` whenever the MPI is Intel MPI
-(`I_MPI_VERSION`), while the reference built with ifx does not. So far this
-touches only the scaling's and the thread check's tiny `MPI_MAX` reductions
-(the Fortran stages run on the reference's own communicators); for the
-ported stages it may matter, and the benchmark measures it (`--cbwr`).
+(`I_MPI_VERSION`); so does the reference built with ifort or ifx (see the
+correction above), so both run their collectives in the same mode. The
+benchmark measures its cost (`--cbwr`).
 
 Kon observed in 2024 (ifort, cluster) that the hand-written reductions
 were faster; he expected `MPI_Allreduce` to be at least as fast. Step 3.0
@@ -657,20 +657,44 @@ datacast only moves data, V is the same either way (tested on 1-6
 processes, both paths of the reference). Kon: one call is better than
 many unless proven otherwise.
 
-### D20. The reduction is ported in the reference's generic variant, with its thread partition. **Agreed** (Phase 4 plan)
+### D20. The reduction is ported in the reference's Intel and generic variants, chosen at build time, with its thread partition. **Agreed** (Phase 4 plan; revised in step 4.4)
 
 The reduction's hand-written kernels fix the order of every floating-point
 operation (unrolling by 4 and 6, row blocks of 576, chunks of 96, explicit
 partial sums), and the matrix-vector kernel exists in five variants chosen
-by the Fortran compiler. Decision: port the generic variant, the one our
-references (gfortran, ifx) run, loop for loop; give each thread the same
-columns as the reference and sum the threads' partial vectors in the same
-order. Consequences: bit for bit equal to the reference built with gfortran
-or ifx, for the same number of threads (as the reference, the result
-depends on the number of threads); not equal to a reference built with
-classic ifort or the Fujitsu compiler (other variants, other order). Any
-simplification (BLAS `dsymv`-like kernels, a thread-count-independent
-sum) belongs to phase 8.
+by the Fortran compiler. Decision: port the variants our references run,
+loop for loop; give each thread the same columns as the reference and sum
+the threads' partial vectors in the same order.
+
+The plan assumed that both references, gfortran (macOS) and ifx (Linux),
+run the generic variant. ifx, however, defines `__INTEL_COMPILER` (found in
+step 4.4: the lockstep test failed on Linux), so the Linux reference runs
+the Intel variant. Both variants are ported (Kon, step 4.4 review): they
+differ in two constants only, both with groups of 4 columns
+(`DO_UNROLL`):
+- Intel: all rows in one block (`K_LOOP` 0), each thread takes 16
+  consecutive columns at a time (`DO_ITR` 4: 4 groups), so the columns
+  taken one by one are the first count mod 16; the rows zeroed below the
+  diagonal reach 15 grid columns down; chunks of 160 rows;
+- generic: blocks of 576 rows (`K_LOOP` 1, `LX`), shares of 4 columns
+  (`DO_ITR` 1), single columns count mod 4 per block; zeroing 3 grid
+  columns down; chunks of 96 rows.
+(The chunk size does not change the arithmetic.) CMake option
+`EIGENEXA_REDUCTION_KERNEL` = `AUTO` (default), `INTEL`, `GENERIC`; `AUTO`
+takes the variant of the reference's Fortran compiler (CMake's
+`CMAKE_Fortran_COMPILER_ID` `Intel` or `IntelLLVM`: Intel, otherwise
+generic) and Intel without the reference, the variant the authors tuned
+for x86-64 (`EIGENEXA_REDUCTION_KERNEL_INTEL` in `Config.hpp`,
+`PentadiagonalReduction::kIntelKernel`).
+
+Consequences: bit for bit equal to the reference built with gfortran, ifx
+or ifort, for the same number of threads (as the reference, the result
+depends on the number of threads); not equal to a reference built with the
+Fujitsu, IBM or NEC compilers (other variants; CMake warns). Two variants
+are against keeping the port distilled (Kon); accepted for now, to keep
+the bitwise comparisons on both platforms. Any simplification (one
+variant, BLAS `dsymv`-like kernels, a thread-count-independent sum)
+belongs to phase 8.
 
 ### D21. One collective over the grid column redistributes a vector from rows to columns. **Agreed** (Phase 4 plan; refined in step 4.1: `MPI_Allgatherv`)
 
@@ -1348,9 +1372,10 @@ written out by hand in the Fortran, so the port reproduces the loops, their
 unrolling and their partition over threads:
 - the matrix-vector kernel is compiled in one of five variants, chosen by
   the Fortran compiler (`__INTEL_COMPILER`, `__FUJITSU`, `__IBM_REGISTER_VARS`,
-  `SX`, and a generic one); gfortran and ifx, our references, take the
-  generic one (`DO_UNROLL` 4, `K_LOOP` 1, `V_LOOP` 1, `DO_ITR` 1, `VLEN` 96):
-  D20;
+  `SX`, and a generic one); gfortran takes the generic one (`DO_UNROLL` 4,
+  `K_LOOP` 1, `V_LOOP` 1, `DO_ITR` 1, `VLEN` 96), ifort and ifx the Intel
+  one (`DO_UNROLL` 4, `K_LOOP` 0, `V_LOOP` 1, `DO_ITR` 4, `VLEN` 160;
+  found in step 4.4, the plan assumed the generic one for ifx): D20;
 - the threads' partial vectors in `au` are summed in thread order (pairwise,
   as in `body2`), so the reference's result depends on the number of
   threads; the port uses the same partition, so it is bit for bit equal for
@@ -1495,12 +1520,14 @@ state the stage passes through):
   the strictly upper triangle of A and the diagonal in `m_diagonal`
   (v = U u + U^T u + D u):
   - one parallel region (D24, proposed): before the panel's first pair,
-    the rows just below the diagonal that the groups of 4 columns read
+    the rows just below the diagonal that the shares of columns read
     := 0 in A, as the reference; each thread's share of U u (by local row)
     and U^T u (by local column) into its own vectors (`accumulateProducts`,
-    the generic kernel of `eigen_prd_au_body1`, loop for loop: row blocks
-    of 576, columns one by one up to a multiple of 4 and then in groups of
-    4, dealt round-robin to the threads, chunks of 96 rows, the split loops
+    the kernel of `eigen_prd_au_body1`, loop for loop, in its Intel or
+    generic variant (D20, revised in this step): row blocks (generic: 576;
+    Intel: one), columns one by one up to a multiple of the share and then
+    shares of 16 (Intel) or 4 (generic) columns in groups of 4, dealt
+    round-robin to the threads, chunks of 160 or 96 rows, the split loops
     and the `0 +` that starts each row update); the threads' vectors summed
     in the reference's order (`sumOverThreads`, `eigen_prd_au_body2`);
   - on the calling thread: U^T u summed over the grid column, added, with
@@ -1509,13 +1536,13 @@ state the stage passes through):
     the reference's lengths (2 y_pos and 2 x_pos; D16).
   Differences that do not change the arithmetic: the row blocks matter
   (the split into single columns and groups depends on the block), the
-  chunks of 96 do not (a column's dot product runs through them in order),
+  chunks do not (a column's dot product runs through them in order),
   but are kept; the threads' sums (`body2`) use all threads (`omp for`),
   where the reference leaves the master thread idle, and the diagonal step
   (`body3`) runs on the calling thread instead of thread 1 (both are
   element-wise, so the partition does not matter); the reductions also run
   on one process (identities), where the reference skips them; not ported
-  (as D17): the other four kernel variants (D20) and `DO_ITR`, the
+  (as D17): the Fujitsu, IBM and SX kernel variants (D20), the
   cache-alignment offsets of the per-thread vectors, the check `j > nv`
   in `body3` (never true). The per-thread vectors are members, sized for
   `omp_get_max_threads()` and enlarged if a later call has more threads
@@ -1564,6 +1591,27 @@ state the stage passes through):
   the result differed from the port's in 1354 pairs (summed over the
   processes) on 2 x 5 and 27800 on 4 x 5, as the simulation predicted,
   and in none on the other grids.
+
+  *The Intel variant (review of 4.4).* As first delivered, the port had
+  the generic variant only; on Kon's Linux workstation (reference built
+  with ifx) the lockstep test failed in every configuration (16322 failed
+  checks on one process, all in `multiplyMatrix`: A, from the zeroing, and
+  v). The cause: ifx defines `__INTEL_COMPILER`, so that reference runs
+  the Intel variant (D20, revised). Reproduced in the sandbox by compiling
+  the reference's `eigen_prd_t2.F` with `-D__INTEL_COMPILER=2021`
+  (gfortran): the same 16322 failed checks. With both variants ported
+  (`EIGENEXA_REDUCTION_KERNEL`), each variant is bit for bit equal to the
+  reference compiled the same way, and fails against the other (the
+  generic port against the Intel-variant reference: again 16322 failed
+  checks). Sandbox runs of the Intel variant against that reference: the
+  CTest set (1, 2, 4, 6 processes; 1, 2, 3 threads), 2 processes with 3
+  threads and 12 processes (3 x 4) all pass, and so does the generic
+  build's whole CTest suite. Timing in the sandbox (n = 2000 and 3000, one
+  process, both compiled by GCC): the Intel variant takes 1.03 and 1.02
+  times the reference's time. Both are about 1.6 times slower there than
+  the generic variant (no row blocks; for gfortran-compiled code, which
+  the Intel variant was not tuned for), so the variants' speeds are to be
+  compared on Kon's workstation too.
 
   *Vectorisation.* The kernel's chunk loops are two static members with
   `__restrict` parameters (`accumulateColumn`, `accumulateGroup`): GCC 13

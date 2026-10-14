@@ -59,6 +59,14 @@ set(EIGENEXA_FP_CONTRACT AUTO CACHE STRING
     "Let the compiler fuse a * b + c into FMA within an expression: AUTO (OFF with EIGENEXA_WITH_REFERENCE, else ON), ON, OFF")
 set_property(CACHE EIGENEXA_FP_CONTRACT PROPERTY STRINGS AUTO ON OFF)
 
+# Variant of the reduction's matrix-vector kernel (D20): the reference's
+# Intel variant (compiled by ifort and ifx) or its generic one (gfortran and
+# others). AUTO = the one the reference was compiled with (by the Fortran
+# compiler CMake uses for it), INTEL without the reference.
+set(EIGENEXA_REDUCTION_KERNEL AUTO CACHE STRING
+    "Variant of the reduction's matrix-vector kernel: AUTO (that of the reference's Fortran compiler, INTEL without the reference), INTEL, GENERIC")
+set_property(CACHE EIGENEXA_REDUCTION_KERNEL PROPERTY STRINGS AUTO INTEL GENERIC)
+
 if(EIGENEXA_ILP64 AND NOT EIGENEXA_MATH_BACKEND STREQUAL "MKL")
     message(FATAL_ERROR "EIGENEXA_ILP64=ON requires EIGENEXA_MATH_BACKEND=MKL.")
 endif()
@@ -113,6 +121,29 @@ if(EIGENEXA_WITH_REFERENCE)
     set(EIGENEXA_HAVE_FORTRAN_STAGES ON)
 else()
     set(EIGENEXA_HAVE_FORTRAN_STAGES OFF)
+endif()
+
+# The kernel variant (D20). The reference's eigen_prd_t2.F chooses it with
+# __INTEL_COMPILER, which ifort and ifx define (ifx: CMake's IntelLLVM).
+string(TOUPPER "${EIGENEXA_REDUCTION_KERNEL}" _eigenexa_reduction_kernel)
+if(_eigenexa_reduction_kernel STREQUAL "AUTO")
+    if(EIGENEXA_WITH_REFERENCE AND NOT CMAKE_Fortran_COMPILER_ID MATCHES "^Intel")
+        set(_eigenexa_reduction_kernel GENERIC)
+    else()
+        set(_eigenexa_reduction_kernel INTEL)
+    endif()
+elseif(NOT _eigenexa_reduction_kernel MATCHES "^(INTEL|GENERIC)$")
+    message(FATAL_ERROR
+        "EIGENEXA_REDUCTION_KERNEL must be AUTO, INTEL or GENERIC (got '${EIGENEXA_REDUCTION_KERNEL}').")
+endif()
+if(EIGENEXA_WITH_REFERENCE AND CMAKE_Fortran_COMPILER_ID MATCHES "^(Fujitsu|XL|XLClang|NEC)$")
+    message(WARNING "The reference compiled by ${CMAKE_Fortran_COMPILER_ID} uses a kernel variant that is not "
+                    "ported (D20): the reduction is not bit for bit equal to it.")
+endif()
+if(_eigenexa_reduction_kernel STREQUAL "INTEL")
+    set(EIGENEXA_REDUCTION_KERNEL_INTEL ON)
+else()
+    set(EIGENEXA_REDUCTION_KERNEL_INTEL OFF)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -220,6 +251,7 @@ endif()
 message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
 message(STATUS "EigenExa: FMA contraction = ${EIGENEXA_FP_CONTRACT_ENABLED} (EIGENEXA_FP_CONTRACT=${EIGENEXA_FP_CONTRACT})")
+message(STATUS "EigenExa: matvec kernel   = ${_eigenexa_reduction_kernel} (EIGENEXA_REDUCTION_KERNEL=${EIGENEXA_REDUCTION_KERNEL})")
 message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE} (Fortran stages: ${EIGENEXA_HAVE_FORTRAN_STAGES})")
 message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS}")
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")

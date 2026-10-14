@@ -180,6 +180,7 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `EIGENEXA_SCALAPACK_LIBRARY`         | searched                        | ScaLAPACK library (Generic backend) |
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
 | `EIGENEXA_FP_CONTRACT`               | `AUTO`                          | Fusing `a * b + c` into FMA within an expression: `AUTO` = `OFF` with the reference (bit-for-bit tests), `ON` without it; FMA needs a target that has it, e.g. `-DCMAKE_CXX_FLAGS=-march=native` (`-xHost` for icpx). Never reassociates (doc D18) |
+| `EIGENEXA_REDUCTION_KERNEL`          | `AUTO`                          | Variant of the reduction's matrix-vector kernel: `INTEL` or `GENERIC`, as the reference's `eigen_prd_t2.F` compiled by ifort/ifx or by other compilers (gfortran). `AUTO` = that of the reference's Fortran compiler (bit-for-bit tests), `INTEL` without the reference (doc D20) |
 | `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids 1x1, 1x2, 2x2) |
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
 | `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above 2^31 elements (about 2.2 GB per process; `ctest -L large`) |
