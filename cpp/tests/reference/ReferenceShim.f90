@@ -15,6 +15,7 @@ module eigenexa_reference_shim
                                 eigen_diag_loop_info, eigen_vector_zeropad_x, eigen_vector_zeropad_y
     use eigen_blacs_mod, only : eigen_blacs_exit
     use eigen_scaling_mod, only : eigen_scaling
+    use eigen_prd_mod, only : eigen_prd
     use eigen_prd_t8_mod, only : eigen_prd_init, eigen_prd_final
     use eigen_prd_t7_mod, only : eigen_prd_panel_load, eigen_prd_panel_store
     use eigen_prd_t4x_mod, only : eigen_prd_compute_u
@@ -166,6 +167,18 @@ contains
         integer(c_int), value, intent(in) :: length
         call eigen_vector_zeropad_y(v, int(length))
     end subroutine reference_zeropad_y
+
+    !> eigen_prd(n, a, lda, d, e, lde, block_size) (src/eigen_prd.F): the
+    !> reduction of A to pentadiagonal form as a whole. On exit, a holds the
+    !> Householder reflectors, d the diagonal, e(1:n) the first and
+    !> e(lde+1:lde+n) the second subdiagonal.
+    subroutine reference_prd(n, a, lda, d, e, lde, block_size) bind(C, name="eigenexa_reference_prd")
+        integer(c_int), value, intent(in) :: n, lda, lde, block_size
+        real(c_double), intent(inout) :: a(*)
+        real(c_double), intent(out) :: d(*)
+        real(c_double), intent(out) :: e(*)
+        call eigen_prd(int(n), a, int(lda), d, e, int(lde), int(block_size))
+    end subroutine reference_prd
 
     ! ---- The parts of the pentadiagonal reduction (eigen_prd_body, src/eigen_prd.F) ----
     ! For a driver that mirrors eigen_prd_body (tests/test_pentadiagonal_reduction.cpp).

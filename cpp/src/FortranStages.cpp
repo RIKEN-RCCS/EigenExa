@@ -18,7 +18,6 @@ extern "C"
 {
 void eigenexa_fortran_init(int comm, char order);
 void eigenexa_fortran_free();
-void eigenexa_fortran_reduction(int n, double* a, int lda, double* d, double* e, int lde, int blockSize);
 void eigenexa_fortran_divide_conquer(int n, int nvec, double* d, double* e, int lde, double* z, int ldz,
                                      int* info);
 }
@@ -42,12 +41,6 @@ void FortranStages::init(MPI_Comm comm, GridOrder order)
 void FortranStages::free()
 {
     eigenexa_fortran_free();
-}
-
-void FortranStages::reduction(Index n, double* a, Index lda, double* d, double* e, Index lde, Index blockSize)
-{
-    eigenexa_fortran_reduction(toInt(n, "n"), a, toInt(lda, "lda"), d, e, toInt(lde, "lde"),
-                               toInt(blockSize, "reduction block size"));
 }
 
 int FortranStages::divideAndConquer(Index n, double* d, double* e, Index lde, double* z, Index ldz)

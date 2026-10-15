@@ -57,21 +57,6 @@ public:
     static void free();
 
     /**
-     * @brief Reduction to pentadiagonal form (eigen_prd, src/eigen_prd.F):
-     *        A = Q T Q^T with T pentadiagonal (half-bandwidth 2).
-     * @param n         Matrix size.
-     * @param a         In: local part of A. Out: the Householder reflectors of Q.
-     * @param lda       Leading dimension of @p a.
-     * @param d         Out: diagonal of T, n elements (on every process).
-     * @param e         Out: e[0 .. n-1] first subdiagonal, e[lde .. lde+n-1]
-     *                  second subdiagonal of T, in the reference's indexing
-     *                  (on every process); 2 lde elements.
-     * @param lde       Offset of the second subdiagonal in @p e.
-     * @param blockSize Block size of the reduction (m_forward).
-     */
-    static void reduction(Index n, double* a, Index lda, double* d, double* e, Index lde, Index blockSize);
-
-    /**
      * @brief Divide-and-conquer for the pentadiagonal T (eigen_dcx, src/dcx.F).
      * @param n   Matrix size.
      * @param d   In: diagonal of T. Out: the eigenvalues, ascending.

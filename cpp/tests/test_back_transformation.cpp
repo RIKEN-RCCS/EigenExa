@@ -113,7 +113,8 @@ public:
         const Index lde = Math::roundUp(m_n, 4);
         std::vector<double> d(static_cast<std::size_t>(m_n));
         std::vector<double> e(static_cast<std::size_t>(2 * lde));
-        FortranStages::reduction(m_n, a.data(), ld, d.data(), e.data(), lde, 48);
+        eigenexa_reference_prd(static_cast<int>(m_n), a.data(), static_cast<int>(ld), d.data(), e.data(),
+                               static_cast<int>(lde), 48);
         const std::vector<double> beta(e.begin() + lde, e.begin() + lde + m_n);
         const std::vector<double> z = TestMatrix::local(m_n, 11, m_layout, ld);
 

@@ -9,7 +9,13 @@
  * matrices (magnitudes 1e-150 .. 1e100):
  *  - PentaSolver::solve gives bit-for-bit the eigenvalues and eigenvectors
  *    of the reference's eigen_sx on the same input, except for matrices that
- *    the port's scaling scales (outside [2^-200, 8.2e76], D15);
+ *    the port's scaling scales (outside [2^-200, 8.2e76], D15), and on grids
+ *    where the reference's reduction sums by hand
+ *    (ReferenceSums::byHandInReduction: icpx builds with 3 or more processes
+ *    in a grid row or column; doc/C++PORT.md, D16 and step 4.6): there the
+ *    eigenvalues within kEigenvalueTolerance relative to the largest
+ *    |eigenvalue|, and the eigenvectors only through the residual and the
+ *    orthogonality;
  *  - the residual and the orthogonality error are below 1e-12;
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
  *  - the stage times (lastTimings()) are non-negative and add up to at most
@@ -32,6 +38,7 @@
 #include "EigenExa/Config.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "ProcessGrid.hpp"
+#include "ReferenceSums.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
 
@@ -76,6 +83,15 @@ private:
     }
 
 #if EIGENEXA_HAVE_FORTRAN_STAGES
+
+    /**
+     * Tolerance of the eigenvalues where the reference's reduction sums by
+     * hand, relative to the largest |eigenvalue|: both pentadiagonal T are
+     * orthogonally similar to A up to the backward error of the reduction
+     * (about n eps ||A||_2; the eigenvalues of T differed by at most 1.5e-14
+     * relative for n <= 1000 in step 4.6).
+     */
+    static constexpr double kEigenvalueTolerance = 1e-12;
 
     /// Result of one solve: eigenvalues and the local part of the eigenvectors.
     struct Solution
@@ -158,6 +174,7 @@ private:
             {GridOrder::RowMajor, 48, 128, 0, 1e100, false},
         };
         int compared = 0;
+        int comparedEigenvalues = 0;
         for (const Case& c : cases)
         {
             PentaSolver::Options options;
@@ -201,6 +218,23 @@ private:
                 }
                 const Solution reference = solveWithReference(n, seed, options, c.extraLd, c.magnitude, layout);
 
+                if (ReferenceSums::byHandInReduction(grid.rows(), grid.cols()))
+                {
+                    double difference = 0.0;
+                    for (std::size_t i = 0; i < port.w.size(); ++i)
+                    {
+                        const double d = std::abs(port.w[i] - reference.w[i]);
+                        difference = std::max(difference, std::isnan(d) ? HUGE_VAL : d);
+                    }
+                    const double scale = std::max(std::abs(reference.w.front()), std::abs(reference.w.back()));
+                    Checks::check(difference <= kEigenvalueTolerance * scale,
+                                  where + ": eigenvalues differ from eigen_sx beyond the tolerance (max difference " +
+                                      std::to_string(difference) + ", largest |eigenvalue| " +
+                                      std::to_string(scale) + ")");
+                    ++comparedEigenvalues;
+                    continue;
+                }
+
                 // Bit-for-bit comparison; the largest difference is reported if any.
                 double maxDiffW = 0.0;
                 for (std::size_t i = 0; i < port.w.size(); ++i)
@@ -235,7 +269,9 @@ private:
         }
         if (m_rank == 0)
         {
-            std::printf("%d solves compared with eigen_sx (the others checked for accuracy)\n", compared);
+            std::printf("%d solves compared with eigen_sx bit for bit, %d by the eigenvalues (the others checked "
+                        "for accuracy)\n",
+                        compared, comparedEigenvalues);
         }
     }
 

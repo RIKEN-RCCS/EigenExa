@@ -18,7 +18,6 @@ module eigenexa_fortran_stages
     use eigen_libs_mod, only : eigen_init, eigen_free
     use eigen_libs0_mod, only : eigen_free0
     use eigen_blacs_mod, only : eigen_blacs_exit
-    use eigen_prd_mod, only : eigen_prd
     use dcx_mod, only : eigen_dcx
     implicit none
     private
@@ -46,19 +45,6 @@ contains
         call eigen_blacs_exit()
         call eigen_free0()
     end subroutine fortran_free
-
-    !> eigen_prd(n, a, lda, d, e, lde, block_size) (src/eigen_prd.F): reduction
-    !> of A to pentadiagonal form. On exit, a holds the Householder
-    !> reflectors, d the diagonal, e(1:n) the first and e(lde+1:lde+n) the
-    !> second subdiagonal.
-    subroutine fortran_reduction(n, a, lda, d, e, lde, block_size) &
-            bind(C, name="eigenexa_fortran_reduction")
-        integer(c_int), value, intent(in) :: n, lda, lde, block_size
-        real(c_double), intent(inout) :: a(*)
-        real(c_double), intent(out) :: d(*)
-        real(c_double), intent(out) :: e(*)
-        call eigen_prd(int(n), a, int(lda), d, e, int(lde), int(block_size))
-    end subroutine fortran_reduction
 
     !> eigen_dcx(n, nvec, d, e, lde, z, ldz, info, flops) (src/dcx.F):
     !> divide-and-conquer for the pentadiagonal matrix. On exit, d holds the

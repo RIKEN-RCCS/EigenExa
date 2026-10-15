@@ -146,6 +146,21 @@ void eigenexa_reference_zeropad_y(double* v, int length);
 void comm_datacast_dbl2(double* urY, double* uiY, double* urX, double* uiX, double* uT, double* uS, int* n,
                         int* colId);
 
+/**
+ * @brief The reference's reduction to pentadiagonal form as a whole,
+ *        eigen_prd (src/eigen_prd.F), after eigen_init
+ *        (eigenexa_reference_init or FortranStages::init).
+ * @param n          Matrix size.
+ * @param a          In: local part of A. Out: the Householder reflectors.
+ * @param lda        Leading dimension of @p a.
+ * @param d          Out: the diagonal of T, n elements (on every process).
+ * @param e          Out: e[0 .. n-1] the first and e[lde .. lde+n-1] the
+ *                   second subdiagonal of T (on every process); 2 lde elements.
+ * @param lde        Offset of the second subdiagonal in @p e.
+ * @param blockSize  Block size of the reduction (m_forward).
+ */
+void eigenexa_reference_prd(int n, double* a, int lda, double* d, double* e, int lde, int blockSize);
+
 // ---- The parts of the pentadiagonal reduction (eigen_prd_body, src/eigen_prd.F) ----
 // For a driver that mirrors eigen_prd_body; they need the reference's state
 // from eigen_init. Arguments as in the reference: 1-based i and iBase,

@@ -9,6 +9,7 @@
 #include "EigenExa/Log.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
+#include "PentadiagonalReduction.hpp"
 #include "ProcessGrid.hpp"
 #include "Scaling.hpp"
 
@@ -134,13 +135,17 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     const int scaleExponent = Scaling::scaleMatrix(*m_grid, n, a, lda);
 
     // Reduction to pentadiagonal form: diagonal d, subdiagonals in e (two
-    // parts of length lde, a multiple of 4 as in the reference: nme).
+    // parts of length lde, a multiple of 4 as in the reference: nme); the
+    // reflectors of Q stay in A.
     double t1 = MPI_Wtime();
     m_timings.scaling = t1 - t0;
     const Index lde = Math::roundUp(n, 4);
     std::vector<double> d(static_cast<std::size_t>(n));
     std::vector<double> e(static_cast<std::size_t>(2 * lde));
-    FortranStages::reduction(n, a, lda, d.data(), e.data(), lde, m_options.reductionBlockSize);
+    {
+        PentadiagonalReduction reduction(*m_grid, n, m_options.reductionBlockSize);
+        reduction.reduce(a, lda, d.data(), e.data(), lde);
+    }
     t0 = MPI_Wtime();
     m_timings.reduction = t0 - t1;
 

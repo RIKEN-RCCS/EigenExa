@@ -34,9 +34,9 @@
  *    (the all-ones matrix), the port's results must be the reference's with
  *    D23 applied (the second reflector dropped) and finite; where the
  *    reference sums the Gram matrices over 3 or more processes by hand
- *    (grids with 3 or more grid rows, icpx builds; referenceSumsByHand), the
- *    pair's reflectors (in the panel buffer, u_x, u_y), e and c are compared
- *    with a tolerance instead (D16);
+ *    (grids with 3 or more grid rows, icpx builds;
+ *    ReferenceSums::byHand), the pair's reflectors (in the panel buffer,
+ *    u_x, u_y), e and c are compared with a tolerance instead (D16);
  *  - multiplyMatrix (eigen_prd_au), for every pair: A (the zeroing below
  *    the diagonal), the result v in v_x (the local rows of
  *    the global rows < L), and all other buffers unchanged. Below the result
@@ -44,7 +44,7 @@
  *    the reference's values there are dead (its compute_v zeroes them), and
  *    on grids where rows does not divide cols its diagonal step can write
  *    there (counted, see doc/C++PORT.md, step 4.4). Where the reference
- *    sums v over 3 or more processes by hand (referenceSumsByHand; icpx
+ *    sums v over 3 or more processes by hand (ReferenceSums::byHand; icpx
  *    builds), v is compared with a tolerance instead (D16). The time of each
  *    call is summed for the port and the reference (each call including the
  *    start of its parallel region);
@@ -59,7 +59,7 @@
  *  - finalise (eigen_prd_final): A, d, and e (entries 0 .. n - 1 of both
  *    parts).
  * The driver itself is checked too: its A, d and e equal those of eigen_prd
- * called as a whole (through FortranStages::reduction). Then the port's
+ * called as a whole (eigenexa_reference_prd). Then the port's
  * whole stage, reduce(), on the initial A, d and e: bit for bit equal to
  * eigen_prd's, except where the reference sums by hand somewhere in the
  * stage (then the eigenvalues of T within a tolerance) or turns finite
@@ -102,6 +102,7 @@
 #include "PentadiagonalReduction.hpp"
 #include "ProcessGrid.hpp"
 #include "Reference.hpp"
+#include "ReferenceSums.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
 
@@ -328,7 +329,7 @@ private:
             std::vector<double> u0y(uy(), uy() + m_uy.size());
             std::vector<double> e = m_e;
             double c[4] = {m_cReference[0], m_cReference[1], m_cReference[2], m_cReference[3]};
-            if (referenceSumsByHand(8, m_layout.gridRows()))
+            if (ReferenceSums::byHand(8, m_layout.gridRows()))
             {
                 ++m_toleranceReflectors;
                 const double scale = std::max(largestMagnitude(m_e.data() + column - 1, 2),
@@ -431,8 +432,8 @@ private:
         // condition is the same on every process, so the reduction is safe.
         const Index rows = m_layout.gridRows();
         const Index cols = m_layout.gridCols();
-        if (referenceSumsByHand(2 * Math::ceilDiv(column + 1, cols), rows) ||
-            referenceSumsByHand(2 * Math::ceilDiv(column - 1, rows), cols))
+        if (ReferenceSums::byHand(2 * Math::ceilDiv(column + 1, cols), rows) ||
+            ReferenceSums::byHand(2 * Math::ceilDiv(column - 1, rows), cols))
         {
             ++m_toleranceProducts;
             for (Index k = slot; k <= slot + 1; ++k)
@@ -445,30 +446,6 @@ private:
             }
         }
         compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data(), vy());
-    }
-
-    /**
-     * Whether the reference sums a vector of @p length elements over
-     * @p processes processes with its own algorithm, so that the port's
-     * MPI_Allreduce (D16) can round differently. The reference's C++ reduce
-     * (src/comm/comm.hpp, which its parts call through reduce_dbl_C) does so
-     * for vectors of fewer than max(processes, 32) elements when it is
-     * compiled by icpx (__INTEL_LLVM_COMPILER: a gather to rank 0, summed in
-     * rank order with Kahan's compensation); otherwise, and for longer
-     * vectors, it calls MPI_Allreduce as the port. Assumes that the
-     * reference's C++ was compiled by the same compiler as this test, and
-     * that no I_MPI_ADJUST_* variable makes it choose its binary tree for the
-     * long vectors. With 1 or 2 processes every algorithm gives the same sum.
-     */
-    static bool referenceSumsByHand(Index length, Index processes)
-    {
-#if defined(__INTEL_LLVM_COMPILER)
-        return processes >= 3 && length < std::max<Index>(processes, 32);
-#else
-        (void)length;
-        (void)processes;
-        return false;
-#endif
     }
 
     /// The largest |value| of the @p count values at @p values (0 for none).
@@ -524,7 +501,7 @@ private:
     /**
      * After the reference's compute_v: all buffers against the port's, bit
      * for bit; where the reference sums the products over the grid column by
-     * hand (referenceSumsByHand), the pair's columns of v_x (rows < L) and
+     * hand (ReferenceSums::byHand), the pair's columns of v_x (rows < L) and
      * v_y (columns < L) within kTolerance relative to the largest |v| of the
      * pair on all processes.
      */
@@ -536,7 +513,7 @@ private:
         const std::string part = "computeUpdateVectors(column " + std::to_string(column) + ")";
         std::vector<double> vxExpected(vx(), vx() + m_vx.size());
         std::vector<double> vyExpected(vy(), vy() + m_vy.size());
-        if (referenceSumsByHand(previous > 0 ? 4 * (previous + 2) : 5, m_layout.gridRows()))
+        if (ReferenceSums::byHand(previous > 0 ? 4 * (previous + 2) : 5, m_layout.gridRows()))
         {
             ++m_toleranceUpdates;
             const Index rows = m_layout.localRowCount(L);
@@ -690,7 +667,7 @@ private:
 
     /**
      * The stage as a whole, run on @p a, @p d, @p e (copies of the initial
-     * A, d and e): eigen_prd (through FortranStages::reduction) and the
+     * A, d and e): eigen_prd (eigenexa_reference_prd) and the
      * port's reduce(). After a lockstep run, the driver's A, d and e must
      * equal eigen_prd's bit for bit. reduce()'s must equal eigen_prd's too
      * (A, the whole local array; d; entries 0 .. n - 1 of both parts of e,
@@ -699,8 +676,9 @@ private:
      *    matrix; D23 makes the port's result differ): the port's d and e
      *    must be finite, only the invariants below are checked;
      *  - where the reference sums short vectors by hand somewhere in the
-     *    stage (stageSumsByHand): the rounding differences grow along the
-     *    stage (with n = 1000 on 3 x 4, entries of d differ by 1e-11
+     *    stage (ReferenceSums::byHandInReduction): the rounding
+     *    differences grow along the stage (with n = 1000 on 3 x 4,
+     *    entries of d differ by 1e-11
      *    relative to the largest), so only the eigenvalues of T are
      *    compared (compareSpectra).
      * In every case, T (diagonal d, subdiagonals e and e(lde + .)) must keep
@@ -712,7 +690,7 @@ private:
                            bool lockstep)
     {
         std::vector<double> aReference = a, dReference = d, eReference = e;
-        FortranStages::reduction(m_n, aReference.data(), m_nm, dReference.data(), eReference.data(), m_lde, m_mOrig);
+        eigenexa_reference_prd(m_n32, aReference.data(), m_nm, dReference.data(), eReference.data(), m_lde, m_mOrig);
         if (lockstep)
         {
             Checks::check(Checks::sameBits(aReference, m_a), at("driver: A differs from eigen_prd's"));
@@ -740,7 +718,7 @@ private:
             return;
         }
 
-        if (stageSumsByHand())
+        if (ReferenceSums::byHandInReduction(m_layout.gridRows(), m_layout.gridCols()))
         {
             ++m_stageTolerance;
             compareSpectra(dReference, eReference, dPort, ePort);
@@ -751,17 +729,6 @@ private:
         Checks::check(Checks::sameValues(aReference, aPort), at("reduce(): A differs from eigen_prd's"));
         Checks::check(Checks::sameValues(dReference, dPort), at("reduce(): d differs from eigen_prd's"));
         Checks::check(Checks::sameValues(eExpected, ePort), at("reduce(): e differs from eigen_prd's"));
-    }
-
-    /**
-     * Whether the reference sums some vector of the stage by hand
-     * (referenceSumsByHand): with 3 or more processes in a grid row or
-     * column, its parts sum vectors shorter than 32 over them (at least for
-     * the pairs near the left end of A).
-     */
-    bool stageSumsByHand() const
-    {
-        return referenceSumsByHand(0, std::max(m_layout.gridRows(), m_layout.gridCols()));
     }
 
     /// T as a dense n x n matrix (column-major, lower triangle) from @p d and @p e.

@@ -29,12 +29,14 @@ endfunction()
 # --- Test support, used by every test and benchmark: pass/fail bookkeeping
 # (support/Checks.hpp), deterministic test matrices (support/TestMatrix.hpp),
 # accuracy measures (support/Verification.hpp), command lines and raw files
-# (support/CommandLine.hpp, support/RawFile.hpp). Tests may use
-# library-internal headers from ../src (e.g. Lapack.hpp, ProcessGrid.hpp).
+# (support/CommandLine.hpp, support/RawFile.hpp), where the reference sums by
+# hand (support/ReferenceSums.hpp). Tests may use library-internal headers
+# from ../src (e.g. Lapack.hpp, ProcessGrid.hpp).
 add_library(eigenexa_test_support STATIC
     support/Checks.cpp
     support/CommandLine.cpp
     support/RawFile.cpp
+    support/ReferenceSums.cpp
     support/TestMatrix.cpp
     support/Verification.cpp)
 target_include_directories(eigenexa_test_support PUBLIC

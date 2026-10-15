@@ -855,6 +855,28 @@ threads run on all threads of a region of their own (step 4.4).
    Linux, untouched pages of a large allocation cost no physical memory, so
    this exercises all offset arithmetic cheaply. The final proof is a real run
    beyond the `int32` limit on the cluster.
+8. **Who runs what** (agreed with Kon after step 4.6). The test suite is
+   too heavy for the AI's sandbox (2 cores; the 30 lockstep runs of the
+   reduction alone take hours there, the larger grids starve) and for
+   Kon's Mac (about an hour before step 4.6), while Kon's Linux
+   workstation runs all of it in under 10 minutes. Therefore:
+   - the AI builds everything before a delivery (no compiler errors or
+     warnings reach Kon) and may run a new or changed test once on one
+     process when that takes seconds, as a smoke test; it runs no process
+     or thread matrix, no emulated compiler setups (Kon has the real icpx)
+     and no benchmarks;
+   - Kon runs the complete CTest suite on Linux, and on macOS the
+     `quicktest` target of `cpp/Makefile.macos` (the default there: CTest
+     without the reduction's lockstep runs on 4 or more processes, which
+     starve on the Mac), and reports back: for each failing test its full
+     output (at least the first `FAILED:` lines); when the delivery note
+     asks for them, the summary lines of named passing tests (e.g.
+     `ctest -V -R <pattern> | grep "<summary prefix>"`), whose numbers the
+     step entries record (tolerance counts, largest differences, times);
+   - a step's entry in section 5 reports Kon's results; until he has run
+     them it says so. Tolerances are derived from the arithmetic first and
+     then confirmed with Kon's numbers (which may cost a round trip);
+   - performance is measured on Kon's workstation only.
 
 ---
 
@@ -1323,7 +1345,7 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.6 done)*
+**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.6 done, 4.7 delivered)*
 
 A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
 reflectors of Q (read by the back-transformation, phase 3), T is returned
@@ -1878,11 +1900,39 @@ state the stage passes through):
   Once, the plan's full set (n = 1 .. 1000, block sizes 2, 4, 16, 48, 64,
   128, both grid orders, the whole stage only): on 1 x 1 all 12000 stages
   bit for bit (31 minutes).
-- 4.7 Integration: `PentaSolver` calls `PentadiagonalReduction`;
-  `FortranStages::reduction` goes. `test_penta_solver` stays bit for bit
-  equal to `eigen_sx`. Benchmark on Kon's workstation, interleaved:
-  reduction within the noise of 20.7 s, total within the noise of the
-  reference.
+- 4.7 *(delivered; awaiting Kon's test run and benchmark)* Integration:
+  `PentaSolver::solve` reduces with `PentadiagonalReduction::reduce` (an
+  object per solve, in a scope of its own, so that its workspace is freed
+  before the divide-and-conquer, as `eigen_prd_stub` frees its own).
+  `FortranStages::reduction` and its wrapper in `FortranStages.f90` are
+  gone; the tests that need the reference's `eigen_prd` as a whole
+  (`test_pentadiagonal_reduction`, `test_back_transformation`) call it
+  through the test shim (`eigenexa_reference_prd` in
+  `tests/reference/ReferenceShim.f90`, declared in `Reference.hpp`), as the
+  back-transformation's tests did after step 3.4.
+  - Where the reference sums by hand (D16): the rule moved from
+    `test_pentadiagonal_reduction` to the test support
+    (`tests/support/ReferenceSums.hpp`: `byHand(length, processes)`, and
+    `byHandInReduction(rows, cols)` for the stage as a whole, step 4.6), so
+    that `test_penta_solver` uses the same rule. On those grids (icpx
+    builds with 3 or more processes in a grid row or column)
+    `test_penta_solver` cannot be bit for bit any more: it compares the
+    eigenvalues within 1e-12 relative to the largest |eigenvalue| (as the
+    spectra in step 4.6), and the eigenvectors only through the residual
+    and the orthogonality (below 1e-12, checked for every solve). With the
+    default `EIGENEXA_TEST_NPROCS` (1, 2, 4: at most 2 processes per grid
+    dimension) this case does not occur, and every solve stays bit for bit.
+  - Sandbox (smoke test only, section 3, item 8): `test_penta_solver` on
+    one process, 66 solves bit for bit equal to `eigen_sx`.
+  - Benchmark (Kon's workstation, as "After phase 3" in section 6:
+    `benchmark_solver --impl penta|reference --n 10000 --repeat 2`, p = 4,
+    `OMP_NUM_THREADS=2`, interleaved penta, reference, penta, reference).
+    The plan's target was the reduction within the noise of 20.7 s.
+    Expected instead: somewhat slower, since v := A u alone was 1.16 times
+    the reference's time in the lockstep test (step 4.4; Kon accepted
+    this until phase 8), and it is about half of the reduction's work
+    (the other half, the trailing update, is the same `dgemm` calls as the
+    reference's).
 
 **Phase 5: divide-and-conquer** (`dcx`, `my_pdsxedc`, `my_pdlaed0..3`,
 `my_pdlaedz`, `my_pdlasrt`, explicit redistribution; roughly 6-8 steps)
