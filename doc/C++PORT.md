@@ -1345,7 +1345,7 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.6 done, 4.7 delivered)*
+**Phase 4: pentadiagonal reduction** *(complete: the reduction is C++, bit for bit equal to the reference wherever the reference sums with MPI_Allreduce; section 6, "After phase 4")*
 
 A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
 reflectors of Q (read by the back-transformation, phase 3), T is returned
@@ -1900,7 +1900,7 @@ state the stage passes through):
   Once, the plan's full set (n = 1 .. 1000, block sizes 2, 4, 16, 48, 64,
   128, both grid orders, the whole stage only): on 1 x 1 all 12000 stages
   bit for bit (31 minutes).
-- 4.7 *(delivered; awaiting Kon's test run and benchmark)* Integration:
+- 4.7 *(done)* Integration:
   `PentaSolver::solve` reduces with `PentadiagonalReduction::reduce` (an
   object per solve, in a scope of its own, so that its workspace is freed
   before the divide-and-conquer, as `eigen_prd_stub` frees its own).
@@ -1922,8 +1922,9 @@ state the stage passes through):
     and the orthogonality (below 1e-12, checked for every solve). With the
     default `EIGENEXA_TEST_NPROCS` (1, 2, 4: at most 2 processes per grid
     dimension) this case does not occur, and every solve stays bit for bit.
-  - Sandbox (smoke test only, section 3, item 8): `test_penta_solver` on
-    one process, 66 solves bit for bit equal to `eigen_sx`.
+  - Kon's run: all tests pass on Linux and macOS; `test_penta_solver` on
+    1, 2 and 4 processes: 66 solves each bit for bit equal to `eigen_sx`,
+    none by the eigenvalues.
   - Benchmark (Kon's workstation, as "After phase 3" in section 6:
     `benchmark_solver --impl penta|reference --n 10000 --repeat 2`, p = 4,
     `OMP_NUM_THREADS=2`, interleaved penta, reference, penta, reference).
@@ -1932,7 +1933,11 @@ state the stage passes through):
     the reference's time in the lockstep test (step 4.4; Kon accepted
     this until phase 8), and it is about half of the reduction's work
     (the other half, the trailing update, is the same `dgemm` calls as the
-    reference's).
+    reference's). Result (section 6, "After phase 4"): total 0.9 % faster
+    than the reference (the back-transformation's gain of phase 3); the
+    reduction 20.98-21.04 s, at most 1.6 % above the Fortran stage's
+    20.7 s of the phase 3 session, probably about 0.5 %; peak memory
+    43-51 MiB less per process.
 
 **Phase 5: divide-and-conquer** (`dcx`, `my_pdsxedc`, `my_pdlaed0..3`,
 `my_pdlaedz`, `my_pdlasrt`, explicit redistribution; roughly 6-8 steps)
@@ -2243,6 +2248,38 @@ Same configuration and procedure, Kon's workstation, n = 10000,
 - Peak memory about 40 MiB less per process: one buffer for V and one for
   S / W instead of three each (3.3), and no work array for the
   reductions (D16).
+
+### After phase 4 (C++ reduction)
+
+Same configuration and procedure (step 4.7), Kon's workstation,
+n = 10000, `--repeat 2`, interleaved:
+
+| run | impl      | time [s] (best of 2) | mean [s] | reduction [s] | D&C [s] | back-transf. [s] | peak RSS / process |
+|-----|-----------|----------------------|----------|---------------|---------|------------------|--------------------|
+| 1   | penta     | 42.332               | 42.424   | 21.04         | 14.88   | 6.40             | 946 MiB            |
+| 2   | reference | 42.716               | 43.151   | -             | -       | -                | 989 MiB            |
+| 3   | penta     | 42.412               | 42.432   | 20.98         | 14.94   | 6.48             | 943 MiB            |
+| 4   | reference | 42.753               | 42.759   | -             | -       | -                | 994 MiB            |
+
+- Totals: the port is 0.34-0.38 s (0.9 %) faster than the reference in
+  both pairs, also in run 3, which comes after a reference run and so has
+  the session's drift against it. After phase 3 the margin was
+  0.45-0.49 s.
+- The C++ reduction takes 20.98-21.04 s, against 20.70-20.74 s for the
+  Fortran stage in the phase 3 session: 0.24-0.34 s (1.2-1.6 %) more.
+  But the unchanged Fortran D&C also takes 0.21-0.34 s more than in that
+  session (14.88-14.94 s against 14.60-14.67 s), so part of it, maybe
+  all, is the machine's state; the stage times of the reference are not
+  measured within a session (the benchmark times only its whole
+  `eigen_sx`). The margin on the totals, 0.1 s less than after phase 3,
+  suggests a reduction about 0.1 s (0.5 %) slower than the reference's.
+  Much less than the estimate of step 4.7 (v := A u 1.16 times slower in
+  the lockstep test, step 4.4); a guess (not measured): at n = 10000 the
+  matrix-vector kernel is bound by memory bandwidth, and the port's and
+  the reference's loops load the same data.
+- Peak memory 43-51 MiB less per process than the reference, as after
+  phase 3 (the reduction's workspace is freed before the
+  divide-and-conquer, as the reference's).
 
 ### Tiny matrices break the reference (found in step 2.1)
 
