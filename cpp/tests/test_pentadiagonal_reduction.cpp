@@ -18,7 +18,7 @@
  * is checked on every state the stage passes through. Bit for bit means:
  * equal bits, except that any two NaNs count as equal (Checks::sameValues;
  * the reference itself produces NaNs for the all-ones matrix, see the
- * cases). The checks so far (steps 4.2 to 4.4):
+ * cases). The checks so far (steps 4.2 to 4.5):
  *  - the panels: count, first column and width of each, in processing
  *    order, as the reference's loop over i_block;
  *  - the workspace: the leading dimension of the vector buffers is the
@@ -48,6 +48,11 @@
  *    builds), v is compared with a tolerance instead (D16). The time of each
  *    call is summed for the port and the reference (each call including the
  *    start of its parallel region);
+ *  - computeUpdateVectors (eigen_prd_compute_v), for every pair, run with
+ *    the reference's c: all buffers; where the reference sums the products
+ *    over 3 or more processes by hand, the pair's v_x and v_y with a
+ *    tolerance instead (D16);
+ *  - updatePanel (eigen_prd_local_2update), for every pair: all buffers;
  *  - storePanel (eigen_prd_panel_store): A;
  *  - finalise (eigen_prd_final): A, d, and e (entries 0 .. n - 1 of both
  *    parts).
@@ -156,6 +161,7 @@ private:
     /// Pairs whose v, or whose reflectors, were compared with kTolerance; the largest relative difference there.
     Index m_toleranceProducts = 0;
     Index m_toleranceReflectors = 0;
+    Index m_toleranceUpdates = 0;
     double m_largestDifference = 0.0;
 
     const std::string m_where;
@@ -203,11 +209,11 @@ private:
         copy(m_dT.data(), m_diagonal);
     }
 
-    void compareBuffers(const std::string& part) { compareBuffers(part, m_w.data(), ux(), uy(), vx()); }
+    void compareBuffers(const std::string& part) { compareBuffers(part, m_w.data(), ux(), uy(), vx(), vy()); }
 
-    /// The port's buffers against the reference's, with expected values of w, u_x, u_y and v_x given separately.
+    /// The port's buffers against the reference's, with expected values of w, u_x, u_y, v_x and v_y given separately.
     void compareBuffers(const std::string& part, const double* wExpected, const double* uxExpected,
-                        const double* uyExpected, const double* vxExpected)
+                        const double* uyExpected, const double* vxExpected, const double* vyExpected)
     {
         const auto equal = [](const double* reference, const std::vector<double>& port)
         {
@@ -217,7 +223,7 @@ private:
         Checks::check(equal(uxExpected, m_ux), at(part + ": u_x"));
         Checks::check(equal(uyExpected, m_uy), at(part + ": u_y"));
         Checks::check(equal(vxExpected, m_vx), at(part + ": v_x"));
-        Checks::check(equal(vy(), m_vy), at(part + ": v_y"));
+        Checks::check(equal(vyExpected, m_vy), at(part + ": v_y"));
         Checks::check(equal(m_dT.data(), m_diagonal), at(part + ": diagonal buffer d_t"));
     }
 
@@ -324,7 +330,7 @@ private:
                                          part + ": c");
                 }
             }
-            compareBuffers(part, w.data(), u0x.data(), u0y.data(), vx());
+            compareBuffers(part, w.data(), u0x.data(), u0y.data(), vx(), vy());
             Checks::check(Checks::sameValues(e, m_ePort), at(part + ": e"));
             Checks::check(Checks::sameValues(c, m_c, 4), at(part + ": c"));
             return;
@@ -337,7 +343,7 @@ private:
         const auto w = withZeros(m_w.data(), m_panel.size(), slot * m_nm, rowsAbove);
         const auto u0x = withZeros(ux(), m_ux.size(), slot * m_nv, rowsAbove);
         const auto u0y = withZeros(uy(), m_uy.size(), slot * m_nv, m_layout.localColCount(L));
-        compareBuffers(d23Part, w.data(), u0x.data(), u0y.data(), vx());
+        compareBuffers(d23Part, w.data(), u0x.data(), u0y.data(), vx(), vy());
 
         std::vector<double> e = m_e;
         e[static_cast<std::size_t>(m_lde + column - 1)] = 0.0;
@@ -414,7 +420,7 @@ private:
                                      part + ": v_x");
             }
         }
-        compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data());
+        compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data(), vy());
     }
 
     /**
@@ -480,6 +486,56 @@ private:
             }
             expected[r] = port[r];
         }
+    }
+
+    /// Before the reference's compute_v: the port's computeUpdateVectors on copies of its inputs (with its c).
+    void runComputeUpdateVectors(int iBase, int m0, int i)
+    {
+        saveInputs();
+        copyBuffersToPort();
+        std::copy(m_cReference, m_cReference + 4, m_c);
+        computeUpdateVectors(iBase, m0, Index{i} - 1);
+    }
+
+    /**
+     * After the reference's compute_v: all buffers against the port's, bit
+     * for bit; where the reference sums the products over the grid column by
+     * hand (referenceSumsByHand), the pair's columns of v_x (rows < L) and
+     * v_y (columns < L) within kTolerance relative to the largest |v| of the
+     * pair on all processes.
+     */
+    void compareUpdateVectors(int m0, int i, Index slot)
+    {
+        const Index column = Index{i} - 1;
+        const Index L = column - 1;
+        const Index previous = Index{m0} - slot - 2;
+        const std::string part = "computeUpdateVectors(column " + std::to_string(column) + ")";
+        std::vector<double> vxExpected(vx(), vx() + m_vx.size());
+        std::vector<double> vyExpected(vy(), vy() + m_vy.size());
+        if (referenceSumsByHand(previous > 0 ? 4 * (previous + 2) : 5, m_layout.gridRows()))
+        {
+            ++m_toleranceUpdates;
+            const Index rows = m_layout.localRowCount(L);
+            const Index cols = m_layout.localColCount(L);
+            double scale = std::max(largestMagnitude(vx() + slot * m_nv, rows),
+                                    largestMagnitude(vx() + (slot + 1) * m_nv, rows));
+            MPI_Allreduce(MPI_IN_PLACE, &scale, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+            for (Index k = slot; k <= slot + 1; ++k)
+            {
+                compareWithTolerance(vx() + k * m_nv, m_vx.data() + k * m_nv, rows, vxExpected.data() + k * m_nv,
+                                     scale, part + ": v_x");
+                compareWithTolerance(vy() + k * m_nv, m_vy.data() + k * m_nv, cols, vyExpected.data() + k * m_nv,
+                                     scale, part + ": v_y");
+            }
+        }
+        compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data(), vyExpected.data());
+    }
+
+    /// Before the reference's local_2update: the port's updatePanel on copies of its inputs.
+    void runUpdatePanel(int iBase, int i)
+    {
+        copyBuffersToPort();
+        updatePanel(iBase, Index{i} - 1);
     }
 
     void checkStorePanel(int m0, int iBase)
@@ -562,12 +618,17 @@ private:
                 m_referenceSeconds += MPI_Wtime() - start;
                 compareMultiplyMatrix(i, slot);
 
+                runComputeUpdateVectors(iBase, m0, i);
                 onAllThreads([&]
                 {
                     eigenexa_reference_prd_compute_v(ux(), vx(), vy(), nv, m_uT.data(), m_vT.data(), m_cReference,
                                                      i, iBase, m0);
                 });
+                compareUpdateVectors(m0, i, slot);
+
+                runUpdatePanel(iBase, i);
                 eigenexa_reference_prd_local_2update(m_w.data(), nm, ux(), uy(), vx(), vy(), nv, iBase, i);
+                compareBuffers("updatePanel(column " + std::to_string(i - 1) + ")");
             }
 
             checkStorePanel(m0, iBase);
@@ -691,6 +752,7 @@ public:
         Index products = 0;         ///< calls of multiplyMatrix
         Index toleranceProducts = 0;     ///< pairs whose v was compared with kTolerance
         Index toleranceReflectors = 0;   ///< pairs whose reflectors were compared with kTolerance
+        Index toleranceUpdates = 0;      ///< pairs whose update vectors were compared with kTolerance
         double largestDifference = 0.0;  ///< the largest relative difference there
         double portSeconds = 0.0;       ///< time of the port's multiplyMatrix
         double referenceSeconds = 0.0;  ///< time of the reference's eigen_prd_au
@@ -703,6 +765,7 @@ public:
             products += other.products;
             toleranceProducts += other.toleranceProducts;
             toleranceReflectors += other.toleranceReflectors;
+            toleranceUpdates += other.toleranceUpdates;
             largestDifference = std::max(largestDifference, other.largestDifference);
             portSeconds += other.portSeconds;
             referenceSeconds += other.referenceSeconds;
@@ -724,6 +787,7 @@ public:
         summary.products = m_products;
         summary.toleranceProducts = m_toleranceProducts;
         summary.toleranceReflectors = m_toleranceReflectors;
+        summary.toleranceUpdates = m_toleranceUpdates;
         summary.largestDifference = m_largestDifference;
         summary.portSeconds = m_portSeconds;
         summary.referenceSeconds = m_referenceSeconds;
@@ -823,16 +887,17 @@ public:
 
         double seconds[2] = {summary.portSeconds, summary.referenceSeconds};
         MPI_Allreduce(MPI_IN_PLACE, seconds, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-        Index counts[3] = {summary.referenceBeyond, summary.toleranceProducts, summary.toleranceReflectors};
-        MPI_Allreduce(MPI_IN_PLACE, counts, 3, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
+        Index counts[4] = {summary.referenceBeyond, summary.toleranceProducts, summary.toleranceReflectors,
+                           summary.toleranceUpdates};
+        MPI_Allreduce(MPI_IN_PLACE, counts, 4, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
         const Index referenceBeyond = counts[0];
         double largestDifference = summary.largestDifference;
         MPI_Allreduce(MPI_IN_PLACE, &largestDifference, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
         std::ostringstream tolerance;
-        if (counts[1] > 0 || counts[2] > 0)
+        if (counts[1] > 0 || counts[2] > 0 || counts[3] > 0)
         {
             tolerance << "; where the reference sums by hand, compared with a tolerance: v in " << counts[1]
-                      << ", the reflectors in " << counts[2]
+                      << ", the reflectors in " << counts[2] << ", the update vectors in " << counts[3]
                       << " pair(s) on all processes together, largest relative difference " << std::scientific
                       << std::setprecision(1) << largestDifference;
         }

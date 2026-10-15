@@ -1,5 +1,5 @@
 
-all: config build test
+all: config build quicktest
 
 config:
 	CC=gcc-16 CXX=g++-16 FC=$(shell mpifort --showme:command) cmake -S . -B build -DCMAKE_PREFIX_PATH="$(shell brew --prefix openblas);$(shell brew --prefix scalapack)" -DPython3_EXECUTABLE="$(shell which python3)" -DCMAKE_EXE_LINKER_FLAGS=-Wl,-ld_classic

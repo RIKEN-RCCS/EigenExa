@@ -903,6 +903,10 @@ threads run on all threads of a region of their own (step 4.4).
 | `x_pos`, `y_pos`, `n2` (`au`) | common local length of v (rows), of the column sums, local columns with global index < L | `rowLength`, `columnLength`, `columnCount` |
 | `u0_z`, `u1_z`, `v0_z`, `v1_z` | per-thread parts of U u (by row) and U^T u (by column) | `m_threadProducts` |
 | `DO_UNROLL`, `LX`, `VLEN` (`au_body1`) | columns per group, rows per block, rows per chunk | `kUnroll` (4), `kRowBlock` (576), `kRowChunk` (96) |
+| `eigen_prd_compute_v`      | the vectors of the rank-2 update for a pair       | `PentadiagonalReduction::computeUpdateVectors` |
+| `eigen_prd_local_2update`  | rank-2 update of the panel's columns left of the pair | `PentadiagonalReduction::updatePanel` |
+| `u0`, `u1`, `v0`, `v1` (`compute_v`, `local_2update`) | the pair's *second* and *first* column (k_1, k_1 - 1), unlike in `compute_u` | `uS`, `uF`, `vS`, `vF` |
+| `u_t(1:4, *)`, `g_g`, `LX` (`compute_v`) | the products, the 2 x 2 matrix G, rows per block | `m_updateProducts`, `gFF`, `gFS`, `gSS`, `gUU`, `kProductBlock` (1024) |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 | `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
@@ -1316,7 +1320,7 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.4 done)*
+**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.5 done)*
 
 A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
 reflectors of Q (read by the back-transformation, phase 3), T is returned
@@ -1725,8 +1729,65 @@ state the stage passes through):
   slower than the reference until phase 8, which rewrites this kernel
   without the reference's summation order (phase 8, "Without the
   reference").
-- 4.5 The corrections of v (`compute_v`) and of the panel
-  (`local_2update`). Lockstep test.
+- 4.5 *(done)* The corrections of v (`compute_v`) and of the panel
+  (`local_2update`):
+  - `PentadiagonalReduction::computeUpdateVectors(base, width, column)`
+    (`eigen_prd_compute_v`): the vectors V of the rank-2 update
+    A := A - U V^T - V U^T. The panel's pairs reach the trailing matrix
+    only after the panel (4.6), so v = A_L u from `multiplyMatrix` still
+    lacks the updates of the panel's previous pairs (the panel columns
+    right of this pair). With u = [u_F u_S], v = [v_F v_S] (the pair's
+    first and second column) and rows < L: v's padding := 0; the 2 x 2
+    matrix G (g_FF = u_F^T v_F, g_SS = u_S^T v_S, g_FS = (u_F^T v_S +
+    u_S^T v_F) / 2) and u_S^T u_F, and for each previous column l the four
+    products of u_l, v_l with u_F, u_S, each summed over blocks of 1024
+    rows (block sums added in order), then over the grid column (one
+    `MPI_Allreduce` in place, of the reference's length: 5 values for the
+    panel's first pair, else 4 (previous + 2)); G and v corrected for the
+    previous pairs, v := v - (U V^T + V U^T) u, two previous columns at a
+    time, one sum of four terms per pair and row (as the reference); with
+    C = [c_F, -c_S c_F u_S^T u_F; 0, c_S] (c = 1 / beta from
+    `computeReflectors`), S := C G C^T, halved on the diagonal and folded
+    into its upper triangle, v := v C^T - U S; v to the column
+    distribution (`VectorRedistribution`), padding := 0.
+  - `PentadiagonalReduction::updatePanel(base, column)`
+    (`eigen_prd_local_2update`): the panel's columns left of the pair
+    (global base .. column - 2), rows < L: w := (((w - u_S v_S) - v_S u_S)
+    - u_F v_F) - v_F u_F per element, u and v in the row distribution at
+    the row and in the column distribution at the column.
+  Findings, none of which changes the arithmetic:
+  - `compute_v` names the pair's columns the other way round from
+    `compute_u`: its "0" (`u0`, `v0`, `w0`) is the pair's second column
+    (k_1), "1" the first (k_1 - 1); the port says F and S.
+  - Its branch for a single previous column (`l_1 = k_1 + 1 .. l_4 - 1`)
+    never runs: k_2 - k_1 = width minus the pair's position is always even,
+    since the panel width is even (D22); the port handles the previous
+    columns in pairs only, as the reference's other branch.
+  - Neither part depends on the number of threads: each dot product is
+    summed by one thread (blocks in order, separated by barriers), and the
+    corrections are per row or per element. `local_2update` runs on the
+    master thread in the reference; the port spreads its columns over the
+    threads. Its unrolling by 6 columns and blocks of 64 rows, and
+    `compute_v`'s blocks of 32 rows for the corrections, do not change the
+    arithmetic and are not ported.
+  Lockstep test: before each `compute_v` and `local_2update`, the port's
+  part on copies of the reference's state (for `computeUpdateVectors` also
+  the reference's c, which in the D23 pairs is not the port's); afterwards
+  all buffers compared bit for bit. Where the reference sums the products
+  over 3 or more processes by hand (icpx builds, 3 or more grid rows, fewer
+  than 32 values: `referenceSumsByHand`), the pair's v_x and v_y within
+  1e-13 of the reference's, relative to the largest |v| of the pair on all
+  processes (D16).
+  Results in the sandbox: the generic build passes the 18 CTest runs on 1
+  to 6 processes (1, 2, 3 threads) bit for bit. With the reference
+  emulating icpx (Intel kernel variant), 3 x 4 and 4 x 5 with 1 thread
+  and 3 x 4 with 2 threads pass; the update vectors of 155472 (3 x 4) and
+  259120 (4 x 5) pairs on all processes together were compared with the
+  tolerance, largest relative difference 2.7e-14 with 1 thread (1.8e-15
+  with 2), i.e. a margin of about 4 to 1e-13; larger than in v := A u (7.4e-16),
+  probably because the corrections subtract the products over the
+  previous columns from the pair's own (gFF - 2 cFF and so on), which
+  amplifies rounding differences in the sums (not analysed further).
 - 4.6 The trailing update (`common_2update`) and the whole stage. Test:
   d, e and A against `eigen_prd` for n = 1 .. 1000, even m in {2, 4, 16,
   48, 64, 128}, both grid orders, 1, 2, 4, 5, 6 processes, 1, 2 and 3

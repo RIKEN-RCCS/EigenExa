@@ -11,9 +11,10 @@
  *
  * Built step by step: so far the workspace, the panel enumeration, the data
  * movement around the panels (step 4.2: initialise, loadPanel, storePanel,
- * finalise), the pairs of reflectors (step 4.3: computeReflectors) and
- * v := A u (step 4.4: multiplyMatrix). The corrections (4.5), the trailing
- * update and reduce() (4.6) follow.
+ * finalise), the pairs of reflectors (step 4.3: computeReflectors),
+ * v := A u (step 4.4: multiplyMatrix) and its corrections (step 4.5:
+ * computeUpdateVectors, updatePanel). The trailing update and reduce() (4.6)
+ * follow.
  *
  * OpenMP: every member is called from one thread, outside parallel regions;
  * the members that compute in parallel open their own regions, and all
@@ -241,6 +242,60 @@ protected:
      */
     void multiplyMatrix(double* a, Index lda, Index base, Index width, Index column);
 
+    /**
+     * @brief The vectors of the rank-2 update for the pair of reflectors of
+     *        the global columns column - 1 and column (the reference's
+     *        eigen_prd_compute_v, src/eigen_prd_t6_3.F). Collective over the
+     *        grid column; call from one thread (it opens its own parallel
+     *        regions).
+     *
+     * The panel's pairs are applied to the trailing matrix only after the
+     * panel (A := A - U V^T - V U^T, step 4.6), so v = A_L u from
+     * multiplyMatrix still lacks the updates of the panel's previous pairs
+     * (the columns right of this pair, panel slots slot + 2 .. width - 1,
+     * slot = column - 1 - base). With L = column - 1, u = [u_F u_S] the
+     * pair's reflectors (first and second column) and v = [v_F v_S] in m_ux,
+     * m_vx at the pair's slots, all rows < L:
+     *  1. v's padding := 0 (VectorRedistribution::padRows, length L);
+     *  2. G := the 2 x 2 matrix with g_FF = u_F^T v_F, g_SS = u_S^T v_S,
+     *     g_FS = (u_F^T v_S + u_S^T v_F) / 2, and u_S^T u_F; for each previous
+     *     column l the products v_l^T u_S, u_l^T u_S, v_l^T u_F, u_l^T u_F;
+     *     summed over the rows in blocks of kProductBlock (each block's sum
+     *     added to the total in order), then over the grid column
+     *     (MPI_Allreduce in place: 5 values for the panel's first pair, else
+     *     4 (previous + 2), as the reference's message);
+     *  3. v := v - (U V^T + V U^T) u over the previous pairs, and G
+     *     corrected accordingly (G := G - the previous pairs' terms; G is
+     *     then u^T A' u for the updated matrix A');
+     *  4. with C = [c_F, -c_S c_F u_S^T u_F; 0, c_S] (c = 1 / beta of the
+     *     pair, m_c, from computeReflectors): S := C G C^T, halved on the
+     *     diagonal and folded into its upper triangle; v := v C^T - U S
+     *     (generalising v - (u^T v / 2 u^T u) u of a single reflector);
+     *  5. v to the column distribution (m_vy; VectorRedistribution, length
+     *     L), and v's padding := 0 again.
+     * The arithmetic is the reference's, operation by operation; it does not
+     * depend on the number of threads.
+     */
+    void computeUpdateVectors(Index base, Index width, Index column);
+
+    /**
+     * @brief The rank-2 update of the panel's columns left of the pair:
+     *        W := W - u_S v_S^T - v_S u_S^T - u_F v_F^T - v_F u_F^T, on the
+     *        panel buffer's local columns of the global columns
+     *        base .. column - 2 and the local rows of the global rows < L =
+     *        column - 1 (the reference's eigen_prd_local_2update,
+     *        src/eigen_prd_t5.F). Local; call from one thread (it opens its
+     *        own parallel region).
+     *
+     * Each element: w := (((w - u_S(r) v_S(c)) - v_S(r) u_S(c)) - u_F(r)
+     * v_F(c)) - v_F(r) u_F(c), with u, v in the row distribution at row r and
+     * in the column distribution at column c, as the reference; its unrolling
+     * by 6 columns and blocks of 64 rows do not change the arithmetic, and
+     * neither does the split over the threads here (the reference runs it on
+     * one thread).
+     */
+    void updatePanel(Index base, Index column);
+
 private:
     /**
      * Whether the matrix-vector kernel is the reference's Intel variant
@@ -284,6 +339,17 @@ private:
 
     /// Two vectors packed for one reduction (the reference's u_t, v_t in eigen_prd_au); 2 m_ldv.
     std::vector<double> m_packed;
+
+    /// Rows per block of the sums in computeUpdateVectors (the reference's LX in eigen_prd_compute_v).
+    static constexpr Index kProductBlock = 1024;
+
+    /**
+     * The products of computeUpdateVectors, 4 per column of the panel, as the
+     * reference's u_t(1:4, *): column 0 the Gram terms u_F^T v_F, u_F^T v_S,
+     * u_S^T v_F, u_S^T v_S, column 1 u_S^T u_F (and 3 zeros), column 2 + p
+     * those of the p-th previous column; 4 (blockSize + 2).
+     */
+    std::vector<double> m_updateProducts;
 
     /// The vectors of thread @p thread in m_threadProducts (kProductsPerThread x m_ldv).
     double* threadProducts(int thread) { return m_threadProducts.data() + thread * kProductsPerThread * m_ldv; }

@@ -32,7 +32,8 @@ PentadiagonalReduction::PentadiagonalReduction(const ProcessGrid& grid, Index n,
       m_diagonal(static_cast<std::size_t>(m_ldv)),
       m_redistribution(grid, n),
       m_threadProducts(static_cast<std::size_t>(kProductsPerThread * m_ldv * omp_get_max_threads())),
-      m_packed(static_cast<std::size_t>(2 * m_ldv))
+      m_packed(static_cast<std::size_t>(2 * m_ldv)),
+      m_updateProducts(static_cast<std::size_t>(4 * (m_blockSize + 2)))
 {
     // nop.
 }
@@ -641,6 +642,193 @@ void PentadiagonalReduction::accumulateGroup(const double* __restrict a, Index l
     {
         w0[k] = dot0[k];
         w1[k] = dot1[k];
+    }
+}
+
+void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index column)
+{
+    const Index L = column - 1;  // rows 0 .. L - 1
+    const Index slot = column - 1 - base;
+    const Index previous = width - slot - 2;  // columns of the panel's previous pairs, slots slot + 2 ..
+    const Index rows = m_layout.localRowCount(L);
+    const double* uF = m_ux.data() + slot * m_ldv;  // the pair's first column
+    const double* uS = uF + m_ldv;                  // and its second
+    double* vF = m_vx.data() + slot * m_ldv;
+    double* vS = vF + m_ldv;
+    double* products = m_updateProducts.data();  // 4 per column, as the reference's u_t(1:4, *)
+
+    // 1. v's padding.
+    m_redistribution.padRows(vS, L);
+    m_redistribution.padRows(vF, L);
+
+    // 2. The products, summed over blocks of rows (each block's sum added in order).
+    std::fill_n(products, 4 * (previous + 2), 0.0);
+    for (Index blockStart = 0; blockStart < rows; blockStart += kProductBlock)
+    {
+        const Index blockEnd = std::min(rows, blockStart + kProductBlock);
+        double fF = 0.0;  // u_F^T v_F
+        double fS = 0.0;  // u_F^T v_S
+        double sF = 0.0;  // u_S^T v_F
+        double sS = 0.0;  // u_S^T v_S
+        double uu = 0.0;  // u_S^T u_F
+        for (Index r = blockStart; r < blockEnd; ++r)
+        {
+            fF = fF + uF[r] * vF[r];
+            fS = fS + uF[r] * vS[r];
+            sF = sF + uS[r] * vF[r];
+            sS = sS + uS[r] * vS[r];
+            uu = uu + uS[r] * uF[r];
+        }
+        products[0] = products[0] + fF;
+        products[1] = products[1] + fS;
+        products[2] = products[2] + sF;
+        products[3] = products[3] + sS;
+        products[4] = products[4] + uu;
+    }
+    if (previous > 0)
+    {
+#pragma omp parallel
+        {
+            for (Index blockStart = 0; blockStart < rows; blockStart += kProductBlock)
+            {
+                const Index blockEnd = std::min(rows, blockStart + kProductBlock);
+#pragma omp for schedule(static)
+                for (Index p = 0; p < previous; ++p)
+                {
+                    const double* ul = m_ux.data() + (slot + 2 + p) * m_ldv;
+                    const double* vl = m_vx.data() + (slot + 2 + p) * m_ldv;
+                    double vlS = 0.0;  // v_l^T u_S
+                    double ulS = 0.0;  // u_l^T u_S
+                    double vlF = 0.0;  // v_l^T u_F
+                    double ulF = 0.0;  // u_l^T u_F
+                    for (Index r = blockStart; r < blockEnd; ++r)
+                    {
+                        vlS = vlS + vl[r] * uS[r];
+                        ulS = ulS + ul[r] * uS[r];
+                        vlF = vlF + vl[r] * uF[r];
+                        ulF = ulF + ul[r] * uF[r];
+                    }
+                    double* sums = products + 4 * (p + 2);
+                    sums[0] = sums[0] + vlS;
+                    sums[1] = sums[1] + ulS;
+                    sums[2] = sums[2] + vlF;
+                    sums[3] = sums[3] + ulF;
+                }
+            }
+        }
+    }
+    MPI::allreduceInPlace(products, previous > 0 ? 4 * (previous + 2) : 5, MPI_SUM, m_grid.colComm());
+
+    double gFF = products[0];
+    double gFS = (products[1] + products[2]) / 2;
+    double gSS = products[3];
+    const double gUU = products[4];
+
+    // 3. The updates of the previous pairs: in G, and in v.
+    if (previous > 0)
+    {
+        double cFF = 0.0;
+        double cSF = 0.0;
+        double cFS = 0.0;
+        double cSS = 0.0;
+        for (Index p = 0; p < previous; ++p)
+        {
+            const double* sums = products + 4 * (p + 2);
+            const double vlS = sums[0];
+            const double ulS = sums[1];
+            const double vlF = sums[2];
+            const double ulF = sums[3];
+            cFF = cFF + ulF * vlF;
+            cSF = cSF + ulF * vlS;
+            cFS = cFS + ulS * vlF;
+            cSS = cSS + ulS * vlS;
+        }
+        gFF = gFF - 2 * cFF;
+        gFS = gFS - (cFS + cSF);
+        gSS = gSS - 2 * cSS;
+
+        // v := v - (U V^T + V U^T) u, the previous pairs two columns at a
+        // time (their count is even: the panel width is, D22), as the
+        // reference: per pair one sum of four terms added to v.
+#pragma omp parallel for schedule(static)
+        for (Index r = 0; r < rows; ++r)
+        {
+            double s = vS[r];
+            double f = vF[r];
+            for (Index p = 0; p < previous; p += 2)
+            {
+                const double* sums0 = products + 4 * (p + 2);
+                const double* sums1 = sums0 + 4;
+                const double ul0 = m_ux[static_cast<std::size_t>((slot + 2 + p) * m_ldv + r)];
+                const double vl0 = m_vx[static_cast<std::size_t>((slot + 2 + p) * m_ldv + r)];
+                const double ul1 = m_ux[static_cast<std::size_t>((slot + 3 + p) * m_ldv + r)];
+                const double vl1 = m_vx[static_cast<std::size_t>((slot + 3 + p) * m_ldv + r)];
+                const double ws = -ul0 * sums0[0] - vl0 * sums0[1] - ul1 * sums1[0] - vl1 * sums1[1];
+                const double wf = -ul0 * sums0[2] - vl0 * sums0[3] - ul1 * sums1[2] - vl1 * sums1[3];
+                s = s + ws;
+                f = f + wf;
+            }
+            vS[r] = s;
+            vF[r] = f;
+        }
+    }
+
+    // 4. S := C G C^T with C = [c_F, -c_S c_F u_S^T u_F; 0, c_S], then
+    //    diag(S) / 2 + upper(S); v := v C^T - U S.
+    const double c11 = m_c[0];
+    const double c12 = -m_c[3] * m_c[0] * gUU;
+    const double c22 = m_c[3];
+    const double t11 = gFF * c11 + gFS * c12;
+    const double t21 = gFS * c11 + gSS * c12;
+    const double t12 = gFS * c22;
+    const double t22 = gSS * c22;
+    const double s11 = (c11 * t11 + c12 * t21) / 2;
+    const double s12 = (c22 * t21 + (c11 * t12 + c12 * t22)) / 2;
+    const double s22 = (c22 * t22) / 2;
+#pragma omp parallel for schedule(static)
+    for (Index r = 0; r < rows; ++r)
+    {
+        const double f = vF[r] * c11 + vS[r] * c12;
+        const double s = vS[r] * c22;
+        vF[r] = f - uF[r] * s11 - uS[r] * s12;
+        vS[r] = s - uS[r] * s22;
+    }
+
+    // 5. v to the column distribution; padding.
+    double* vyF = m_vy.data() + slot * m_ldv;
+    m_redistribution.rowsToColumns(L, vF, vS, vyF, vyF + m_ldv);
+    m_redistribution.padRows(vS, L);
+    m_redistribution.padRows(vF, L);
+}
+
+void PentadiagonalReduction::updatePanel(Index base, Index column)
+{
+    const Index L = column - 1;
+    const Index slot = column - 1 - base;
+    const Index rows = m_layout.localRowCount(L);
+    const Index firstColumn = m_layout.localColCount(base);
+    const Index endColumn = m_layout.localColCount(L);  // global columns base .. L - 1
+    const double* __restrict uxF = m_ux.data() + slot * m_ldv;
+    const double* __restrict uxS = uxF + m_ldv;
+    const double* __restrict vxF = m_vx.data() + slot * m_ldv;
+    const double* __restrict vxS = vxF + m_ldv;
+    const double* uyF = m_uy.data() + slot * m_ldv;
+    const double* uyS = uyF + m_ldv;
+    const double* vyF = m_vy.data() + slot * m_ldv;
+    const double* vyS = vyF + m_ldv;
+
+#pragma omp parallel for schedule(static)
+    for (Index c = firstColumn; c < endColumn; ++c)
+    {
+        double* __restrict w = m_panel.data() + (m_layout.globalCol(c) - base) * m_ldPanel;
+        const double ySv = vyS[c];
+        const double ySu = uyS[c];
+        const double yFv = vyF[c];
+        const double yFu = uyF[c];
+        for (Index r = 0; r < rows; ++r)
+        {
+            w[r] = w[r] - uxS[r] * ySv - vxS[r] * ySu - uxF[r] * yFv - vxF[r] * yFu;
+        }
     }
 }
 
