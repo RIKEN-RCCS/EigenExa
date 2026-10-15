@@ -2029,7 +2029,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, step 5.0 done, 5.1 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0, 5.1 done, 5.2 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2208,7 +2208,7 @@ the suites (section 3, item 8).
 - 5.1 Skeleton: `DivideAndConquer` (workspace, Q's descriptor on the
   `ProcessGrid`'s BLACS context), the block-cyclic index class (D25),
   tested against ScaLAPACK's tools for many n, nb, grids.
-  *(delivered; awaiting Kon's test run)* `BlockCyclic` (src/BlockCyclic.hpp):
+  *(done)* `BlockCyclic` (src/BlockCyclic.hpp):
   one dimension of a block-cyclic distribution (block size, number of
   processes, source process) with 0-based `owner` (INDXG2P), `localIndex`
   (INDXG2L), `globalIndex` (INDXL2G) and `localCount` (NUMROC; also
@@ -2232,9 +2232,43 @@ the suites (section 3, item 8).
   whose coordinates the test compares with the `ProcessGrid`'s). The
   declarations of INDXG2P, INDXG2L, INDXL2G (used by the test) are in
   `Lapack.hpp`. Smoke test (section 3, item 8): `test_block_cyclic`, and
-  `test_divide_and_conquer` on 1 process with 1 and 2 threads.
+  `test_divide_and_conquer` on 1 process with 1 and 2 threads. Kon's run:
+  all tests pass on macOS and Linux, but for two crashes in the reference's
+  `eigen_prd` (`pentadiagonal_reduction.np12.threads1`, `.np20.threads3`),
+  whose core dumps led to the overflow of its work buffer `u_t`, fixed in
+  the reference (section 6, "Other reference bugs").
 - 5.2 Scaling, tearing and leaves (`my_pdsxedc`'s scaling, `my_pdlaed0`
   up to the leaves' eigenvalues).
+  *(delivered; awaiting Kon's test run)* New members of
+  `DivideAndConquer`:
+  - `scaleT` (`my_pdsxedc`): the norm of `dlanst('M')` over d and the
+    first subdiagonal (NaN taken as 0), d and both subdiagonals scaled by
+    `dlascl`. The empty second subdiagonal of n = 2 is skipped (the
+    reference's call there is rejected by LAPACK, step 5.0).
+  - `m_subproblemEnds` (constructor): the subproblem tree of `my_pdlaed0`,
+    the reference's IWORK(1 .. SUBPBS) after its prefix sums.
+  - `splitCoupling`, `tear` (`my_pdlaed0`): the 2 x 2 coupling block at
+    each leaf boundary, its `dgesvd`, the scaled factors u = U sqrt(S),
+    vt = sqrt(S) V^T, and the corrections U U^T, V V^T (`dgemm`, as the
+    reference) subtracted from d and e in the reference's order.
+    `splitCoupling` serves the merges too (5.6). The reference passes its
+    big work array to `dgesvd` (lwork = 7 HBW); the port a local one of
+    the same length.
+  - `solveLeaves` (`my_pdlaed0`, `lapack_eigen2`): on the owner of each
+    diagonal block of Q (`BlockCyclic::owner` of its first row and
+    column), the dense band block of the torn T built in place and solved
+    by `dsyevd('V', 'U')` with the workspace of a query per leaf, as the
+    reference (the workspace size can change `dsyevd`'s blocking, so it is
+    queried, not chosen); the leaves' eigenvalues summed over all processes
+    with only the owners contributing (exact in any order), by
+    `MPI::allreduceIdentical` (D26: `MPI_Reduce` to rank 0, `MPI_Bcast`;
+    new in `MPI.hpp`, with `Typeless::reduce` and its large-count and
+    chunked paths, tested in `test_mpi_wrappers`). `dsyevd`'s info is not
+    checked, as in the reference (the errors of the stage: step 5.7).
+  Lockstep test: before each of these parts the port's on copies of the
+  driver's inputs, afterwards compared bit for bit: the norm, d and e
+  (scaling); the tree; d and e (tearing); d and Q, the whole local array
+  of Z (leaves). Smoke test: 1 process, 1 and 2 threads, 336 stages.
 - 5.3 The vector z of a rank-one update (`my_pdlaedz`, both stages) and
   its normalisation; the reduction helper of D26.
 - 5.4 Deflation (`my_pdlaed2`), including the column exchanges between

@@ -2,8 +2,8 @@
  * @file test_mpi_wrappers.cpp
  * @brief Tests of the MPI wrappers with 64-bit counts (src/MPI.hpp).
  *
- * Every wrapper (bcast, allreduce, allreduceInPlace, send/recv, isend/irecv,
- * allgather, allgatherv) is run on small, exactly checked data in three modes:
+ * Every wrapper (bcast, allreduce, allreduceInPlace, allreduceIdentical,
+ * send/recv, isend/irecv, allgather, allgatherv) is run on small, exactly checked data in three modes:
  *  - default: classic MPI calls (counts below the chunk limit);
  *  - chunk limit 7, large-count functions allowed: the MPI-4 `_c` functions
  *    (only if the MPI library has them, otherwise this mode is skipped);
@@ -92,12 +92,24 @@ private:
                 break;
             }
         }
+        std::vector<T> identical(contribution);
         MPI::allreduceInPlace(contribution.data(), n, MPI_MAX, MPI_COMM_WORLD);
         for (Index i = 0; i < n; ++i)
         {
             if (contribution[static_cast<std::size_t>(i)] != value<T>(m_size - 1, i))
             {
                 Checks::check(false, where + ": allreduceInPlace element " + std::to_string(i));
+                break;
+            }
+        }
+
+        // allreduceIdentical (sum, in place): the sums of the allreduce above.
+        MPI::allreduceIdentical(identical.data(), n, MPI_SUM, MPI_COMM_WORLD);
+        for (Index i = 0; i < n; ++i)
+        {
+            if (identical[static_cast<std::size_t>(i)] != buffer[static_cast<std::size_t>(i)])
+            {
+                Checks::check(false, where + ": allreduceIdentical element " + std::to_string(i));
                 break;
             }
         }

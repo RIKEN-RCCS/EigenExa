@@ -138,6 +138,16 @@ public:
     template <typename T>
     static void allreduceInPlace(T* data, Index count, MPI_Op op, MPI_Comm comm);
 
+    /**
+     * @brief data := op over all processes of data (elementwise), the same
+     *        bits on every process: MPI_Reduce to rank 0 of @p comm, then
+     *        MPI_Bcast from it (doc/C++PORT.md, D26). For values every
+     *        process takes decisions on (the divide-and-conquer's), where
+     *        MPI_Allreduce does not promise identical results.
+     */
+    template <typename T>
+    static void allreduceIdentical(T* data, Index count, MPI_Op op, MPI_Comm comm);
+
     /// Blocking send of @p count elements to @p dest.
     template <typename T>
     static void send(const T* data, Index count, int dest, int tag, MPI_Comm comm);
@@ -193,6 +203,8 @@ public:
                       MPI_Comm comm);
     static void allreduce(const void* send, void* recv, Index count, MPI_Datatype type,
                           std::size_t elementSize, MPI_Op op, MPI_Comm comm);
+    static void reduce(const void* send, void* recv, Index count, MPI_Datatype type, std::size_t elementSize,
+                       MPI_Op op, int root, MPI_Comm comm);
     static void send(const void* data, Index count, MPI_Datatype type, std::size_t elementSize, int dest,
                      int tag, MPI_Comm comm);
     static void recv(void* data, Index count, MPI_Datatype type, std::size_t elementSize, int source,
@@ -231,6 +243,22 @@ template <typename T>
 void MPI::allreduceInPlace(T* data, Index count, MPI_Op op, MPI_Comm comm)
 {
     Typeless::allreduce(MPI_IN_PLACE, data, count, datatypeOf<T>(), sizeof(T), op, comm);
+}
+
+template <typename T>
+void MPI::allreduceIdentical(T* data, Index count, MPI_Op op, MPI_Comm comm)
+{
+    int rank = 0;
+    MPI_Comm_rank(comm, &rank);
+    if (rank == 0)
+    {
+        Typeless::reduce(MPI_IN_PLACE, data, count, datatypeOf<T>(), sizeof(T), op, 0, comm);
+    }
+    else
+    {
+        Typeless::reduce(data, nullptr, count, datatypeOf<T>(), sizeof(T), op, 0, comm);
+    }
+    Typeless::bcast(data, count, datatypeOf<T>(), sizeof(T), 0, comm);
 }
 
 template <typename T>

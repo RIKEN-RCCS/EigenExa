@@ -132,6 +132,31 @@ void MPI::Typeless::allreduce(const void* send, void* recv, Index count, MPI_Dat
     }
 }
 
+void MPI::Typeless::reduce(const void* send, void* recv, Index count, MPI_Datatype type, std::size_t elementSize,
+                           MPI_Op op, int root, MPI_Comm comm)
+{
+    switch (pathFor(count))
+    {
+    case Path::Classic:
+        MPI_Reduce(send, recv, static_cast<int>(count), type, op, root, comm);
+        break;
+    case Path::LargeCount:
+#if EIGENEXA_HAVE_MPI_LARGE_COUNT
+        MPI_Reduce_c(send, recv, static_cast<MPI_Count>(count), type, op, root, comm);
+#endif
+        break;
+    case Path::Chunks:
+        forEachChunk(count, [&](Index offset, int length)
+        {
+            // MPI_IN_PLACE on the root; recv is not used (null) elsewhere.
+            const void* sendChunk = (send == MPI_IN_PLACE) ? MPI_IN_PLACE : at(send, offset, elementSize);
+            void* recvChunk = recv != nullptr ? at(recv, offset, elementSize) : nullptr;
+            MPI_Reduce(sendChunk, recvChunk, length, type, op, root, comm);
+        });
+        break;
+    }
+}
+
 void MPI::Typeless::send(const void* data, Index count, MPI_Datatype type, std::size_t elementSize,
                          int dest, int tag, MPI_Comm comm)
 {

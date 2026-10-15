@@ -11,8 +11,10 @@
  * stored in the memory of Z; at the end they are redistributed to the
  * element-cyclic Z (D25, D28).
  *
- * Built step by step: so far (step 5.1) the layout of Q, its ScaLAPACK
- * descriptor and the workspace, with the reference's sizes.
+ * Built step by step: so far the layout of Q, its ScaLAPACK descriptor and
+ * the workspace, with the reference's sizes (step 5.1); the scaling of T,
+ * the subproblem tree, the tearing of T into leaves and the leaves'
+ * eigensystems (step 5.2).
  *
  * OpenMP: as PentadiagonalReduction (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
@@ -81,6 +83,68 @@ protected:
      */
     std::vector<double> m_work;
     std::vector<Index> m_iwork;
+
+    /**
+     * The subproblem tree (my_pdlaed0, as ScaLAPACK's pdlaed0): the
+     * ceil(n / blockSize) leaves halved recursively (the first half gets
+     * the smaller part) until no part has more than one leaf; entry j is
+     * the number of leaves in the parts 0 .. j (the reference's
+     * IWORK(1 .. SUBPBS) after its prefix sums). Its size, a power of 2, is
+     * the reference's SUBPBS; parts may be empty.
+     */
+    std::vector<Index> m_subproblemEnds;
+
+    /// Workspace of dsyevd for the leaves (sized by a query per leaf, as the reference).
+    std::vector<double> m_leafWork;
+    std::vector<Lapack::Int> m_leafIwork;
+
+    /**
+     * @brief Scales T by its largest magnitude (my_pdsxedc):
+     *        norm = dlanst('M') of d and the first subdiagonal e[0 .. n - 2]
+     *        (as the reference: the second subdiagonal is not looked at), 0
+     *        if NaN; if norm != 0, d and both subdiagonals scaled by
+     *        1 / norm with dlascl. For n >= 2.
+     * @param e  The subdiagonals: e[i] = T(i, i + 1), e[lde + i] = T(i, i + 2).
+     * @return   norm (0: T was not scaled).
+     *
+     * The reference also calls dlascl on the second subdiagonal for n = 2,
+     * where it is empty (m = lda = 0): LAPACK rejects that call ("parameter
+     * number 9 had an illegal value") and changes nothing; here it is skipped.
+     */
+    double scaleT(double* d, double* e, Index lde) const;
+
+    /**
+     * @brief The SVD of T's coupling block at a leaf boundary (my_pdlaed0):
+     *        C (kHalfBandwidth x kHalfBandwidth, column-major) the block
+     *        T(boundary .. boundary + 1, boundary - 2 .. boundary - 1)
+     *        transposed as the reference arranges it from e (C(hbw + k - j,
+     *        k) = E(im1 - j + k, j), 1-based, im1 = boundary), C = U S V^T
+     *        (dgesvd), then u := U sqrt(S) and vt := sqrt(S) V^T.
+     * @param boundary  Global row (0-based) where the lower block starts.
+     */
+    void splitCoupling(const double* e, Index lde, Index boundary, double (&u)[4], double (&vt)[4]) const;
+
+    /**
+     * @brief Tears T into its leaves (my_pdlaed0): at every leaf boundary
+     *        b = blockSize, 2 blockSize, ... < n, the corrections U U^T and
+     *        V V^T of splitCoupling (dgemm) subtracted from the last
+     *        diagonal entries and first subdiagonal entry of the block above
+     *        and from the first of the block below, in the reference's order.
+     */
+    void tear(double* d, double* e, Index lde) const;
+
+    /**
+     * @brief The leaves' eigensystems (my_pdlaed0, lapack_eigen2): the
+     *        owner of each diagonal block of Q builds the dense band block
+     *        of the torn T in it and solves it with dsyevd('V', 'U')
+     *        (workspace from a query, as the reference); then d := the
+     *        leaves' eigenvalues on every process (summed over all
+     *        processes, only the owners contributing; MPI::allreduceIdentical).
+     *        dsyevd's info is not checked, as in the reference.
+     * @param q  Q's local array (leading dimension m_ldq); only the leaves'
+     *           diagonal blocks are written.
+     */
+    void solveLeaves(double* d, const double* e, Index lde, double* q);
 
 public:
     /**

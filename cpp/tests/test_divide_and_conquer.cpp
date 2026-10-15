@@ -16,13 +16,18 @@
  * added, they run before the reference's on copies of their inputs and are
  * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0, 5.1):
+ * Checks so far (steps 5.0 to 5.2):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (FortranStages::divideAndConquer), bit for bit;
  *  - the port's layout of Q (block size, local rows and columns, leading
  *    dimension, storage columns), its descriptor (but its BLACS context)
- *    and its workspace sizes equal the reference's.
+ *    and its workspace sizes equal the reference's;
+ *  - scaleT (my_pdsxedc's scaling): the norm, d and e;
+ *  - the subproblem tree (my_pdlaed0's IWORK after its prefix sums);
+ *  - tear (my_pdlaed0's tearing): d and e;
+ *  - solveLeaves (lapack_eigen2 on the owners, the sum of the leaves'
+ *    eigenvalues): d and Q (the whole local array of Z).
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -478,8 +483,16 @@ private:
         {
             IWORK(j) = IWORK(j) + IWORK(j - 1);
         }
+        bool sameTree = static_cast<int>(m_subproblemEnds.size()) == subpbs;
+        for (int j = 1; sameTree && j <= subpbs; ++j)
+        {
+            sameTree = m_subproblemEnds[static_cast<std::size_t>(j - 1)] == IWORK(j);
+        }
+        Checks::check(sameTree, at("the subproblem tree"));
 
         // Tearing: the rank-HBW corrections of the diagonal blocks.
+        std::vector<double> dPort(d, d + n), ePort(e, e + 2 * lde);
+        tear(dPort.data(), ePort.data(), lde);
         double t = MPI_Wtime();
         int iinfo = 0;
         double u[kHbw * kHbw], vt[kHbw * kHbw], uut[kHbw * kHbw], vvt[kHbw * kHbw];
@@ -513,9 +526,16 @@ private:
             }
         }
         t = lap(t, m_times.tearing);
+        Checks::check(Checks::sameValues(dPort.data(), d, n) && Checks::sameValues(ePort.data(), e, 2 * lde),
+                      at("tear: d or e"));
 
         // Leaves: the owner of each diagonal block solves it; the
         // eigenvalues summed over all processes (only the owners contribute).
+        const std::size_t qSize = static_cast<std::size_t>(m_layout.ld() * m_layout.colCapacity());
+        std::copy(d, d + n, dPort.begin());
+        std::vector<double> qPort(q, q + qSize);
+        solveLeaves(dPort.data(), e, lde, qPort.data());
+        t = MPI_Wtime();
         for (int id = 1; id <= n; id += nb)
         {
             int iid = 0, jjd = 0, idrow = 0, idcol = 0;
@@ -539,6 +559,9 @@ private:
         comm_reduce_dbl(work, d, &length, &colId, &fcomm);
         std::copy(work, work + n, d);
         t = lap(t, m_times.leafSum);
+        Checks::check(Checks::sameValues(dPort.data(), d, n), at("solveLeaves: d"));
+        Checks::check(Checks::sameValues(qPort.data(), q, static_cast<Index>(qSize)), at("solveLeaves: Q"));
+        t = MPI_Wtime();
 
         // Merges, bottom-up.
         while (subpbs > 1)
@@ -631,6 +654,8 @@ private:
             }
             return;
         }
+        std::vector<double> dPort(d, d + n), ePort(e, e + 2 * lde);
+        const double portNorm = scaleT(dPort.data(), ePort.data(), lde);
         double t = MPI_Wtime();
         double orgnrm = dlanst_("M", &n, d, e, 1);
         if (std::isnan(orgnrm))
@@ -649,6 +674,9 @@ private:
             }
         }
         lap(t, m_times.scaling);
+        Checks::check(Checks::sameBits(portNorm, orgnrm) && Checks::sameValues(dPort.data(), d, n) &&
+                          Checks::sameValues(ePort.data(), e, 2 * lde),
+                      at("scaleT: the norm, d or e"));
         pdlaed0(n, d, e, lde, q, 1, 1, descq, work, iwork, info);
         t = MPI_Wtime();
         eigenexa_reference_pdlasrt(n, d, q, 1, 1, descq, work, lwork, iwork, liwork, &info);
