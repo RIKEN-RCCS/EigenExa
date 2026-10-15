@@ -253,21 +253,21 @@ add_test(NAME vector_redistribution.np6
 set_tests_properties(vector_redistribution.np6 PROPERTIES
     PROCESSORS 6 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
 
-# --- Pentadiagonal reduction (src/PentadiagonalReduction.hpp; roadmap phase 4):
-# lockstep with the reference's eigen_prd, driven part by part, on every grid
-# shape up to 20 processes that differs in a way the reduction cares about
-# (1 x p grids, rows dividing cols or not, 3 or more grid rows), each with 1,
-# 2 and 3 OpenMP threads (an odd number of threads sums in another order).
-# Named pentadiagonal_reduction.np<processes>.threads<threads>. The larger
-# runs oversubscribe a workstation (20 processes x 3 threads), hence
-# OMP_WAIT_POLICY=passive and the longer timeouts (and, with Open MPI,
-# --oversubscribe: EIGENEXA_TEST_OVERSUBSCRIBE).
-if(EIGENEXA_WITH_REFERENCE)
-    add_executable(test_pentadiagonal_reduction test_pentadiagonal_reduction.cpp)
-    target_link_libraries(test_pentadiagonal_reduction PRIVATE eigenexa_test_support eigenexa_reference_shim)
+#[[
+eigenexa_add_lockstep_test(<name> <target>)
+
+Registers the lockstep test <target> as <name>.np<processes>.threads<threads>
+on every grid shape up to 20 processes that differs in a way the stages care
+about (1 x p grids, rows dividing cols or not, 3 or more grid rows), each with
+1, 2 and 3 OpenMP threads (the reference's results depend on the number of
+threads). The larger runs oversubscribe a workstation (20 processes x 3
+threads), hence OMP_WAIT_POLICY=passive and the longer timeouts (and, with
+Open MPI, --oversubscribe: EIGENEXA_TEST_OVERSUBSCRIBE).
+]]
+function(eigenexa_add_lockstep_test name target)
     foreach(np IN ITEMS 1 2 3 4 5 6 8 10 12 20)
         foreach(threads IN ITEMS 1 2 3)
-            set(_name pentadiagonal_reduction.np${np}.threads${threads})
+            set(_name ${name}.np${np}.threads${threads})
             math(EXPR _processors "${np} * ${threads}")
             if(_processors GREATER 12)
                 set(_timeout 1800)
@@ -276,11 +276,27 @@ if(EIGENEXA_WITH_REFERENCE)
             endif()
             add_test(NAME ${_name}
                      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
-                             ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_pentadiagonal_reduction> ${MPIEXEC_POSTFLAGS})
+                             ${MPIEXEC_PREFLAGS} $<TARGET_FILE:${target}> ${MPIEXEC_POSTFLAGS})
             set_tests_properties(${_name} PROPERTIES
                 PROCESSORS ${_processors}
                 ENVIRONMENT "OMP_NUM_THREADS=${threads};OMP_WAIT_POLICY=passive"
                 TIMEOUT ${_timeout})
         endforeach()
     endforeach()
+endfunction()
+
+# --- Pentadiagonal reduction (src/PentadiagonalReduction.hpp; roadmap phase 4):
+# lockstep with the reference's eigen_prd, driven part by part.
+if(EIGENEXA_WITH_REFERENCE)
+    add_executable(test_pentadiagonal_reduction test_pentadiagonal_reduction.cpp)
+    target_link_libraries(test_pentadiagonal_reduction PRIVATE eigenexa_test_support eigenexa_reference_shim)
+    eigenexa_add_lockstep_test(pentadiagonal_reduction test_pentadiagonal_reduction)
+endif()
+
+# --- Divide-and-conquer (roadmap phase 5): lockstep with the reference's
+# eigen_dcx, driven part by part.
+if(EIGENEXA_WITH_REFERENCE)
+    add_executable(test_divide_and_conquer test_divide_and_conquer.cpp)
+    target_link_libraries(test_divide_and_conquer PRIVATE eigenexa_test_support eigenexa_reference_shim)
+    eigenexa_add_lockstep_test(divide_and_conquer test_divide_and_conquer)
 endif()

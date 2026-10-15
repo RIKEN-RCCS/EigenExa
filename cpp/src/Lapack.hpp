@@ -111,7 +111,22 @@ void descinit_(Lapack::Int* desc, const Lapack::Int* m, const Lapack::Int* n, co
                const Lapack::Int* nb, const Lapack::Int* irsrc, const Lapack::Int* icsrc,
                const Lapack::Int* ictxt, const Lapack::Int* lld, Lapack::Int* info);
 
+/// INFOG2L: local indices and owner coordinates of the global entry (grindx, gcindx) (1-based).
+void infog2l_(const Lapack::Int* grindx, const Lapack::Int* gcindx, const Lapack::Int* desc,
+              const Lapack::Int* nprow, const Lapack::Int* npcol, const Lapack::Int* myrow,
+              const Lapack::Int* mycol, Lapack::Int* lrindx, Lapack::Int* lcindx, Lapack::Int* rsrc,
+              Lapack::Int* csrc);
+
+/// INFOG1L: local index and owner of the global index gindx in one dimension (1-based).
+void infog1l_(const Lapack::Int* gindx, const Lapack::Int* nb, const Lapack::Int* nprocs,
+              const Lapack::Int* myroc, const Lapack::Int* isrcproc, Lapack::Int* lindx, Lapack::Int* rocsrc);
+
 // ---- PBLAS / ScaLAPACK -----------------------------------------------------
+
+/// PDLASET: sub(A) := alpha off the diagonal, beta on it ('U', 'L' or all).
+void pdlaset_(const char* uplo, const Lapack::Int* m, const Lapack::Int* n, const double* alpha,
+              const double* beta, double* a, const Lapack::Int* ia, const Lapack::Int* ja,
+              const Lapack::Int* desca, std::size_t uploLength);
 
 /// PDGEMM: sub(C) := alpha op(sub(A)) op(sub(B)) + beta sub(C).
 void pdgemm_(const char* transa, const char* transb, const Lapack::Int* m, const Lapack::Int* n,
@@ -127,6 +142,15 @@ double pdlange_(const char* norm, const Lapack::Int* m, const Lapack::Int* n, co
                 std::size_t normLength);
 
 // ---- BLAS ------------------------------------------------------------------
+
+/// DCOPY: y := x.
+void dcopy_(const Lapack::Int* n, const double* x, const Lapack::Int* incx, double* y, const Lapack::Int* incy);
+
+/// DSCAL: x := alpha x.
+void dscal_(const Lapack::Int* n, const double* alpha, double* x, const Lapack::Int* incx);
+
+/// DNRM2: the Euclidean norm of x.
+double dnrm2_(const Lapack::Int* n, const double* x, const Lapack::Int* incx);
 
 /// DDOT: x^T y.
 double ddot_(const Lapack::Int* n, const double* x, const Lapack::Int* incx, const double* y,
@@ -158,6 +182,20 @@ void dger_(const Lapack::Int* m, const Lapack::Int* n, const double* alpha, cons
            const Lapack::Int* incx, const double* y, const Lapack::Int* incy, double* a, const Lapack::Int* lda);
 
 // ---- LAPACK ----------------------------------------------------------------
+
+/// DLANST: norm of a symmetric tridiagonal matrix (d, e): 'M', '1', 'I' or 'F'.
+double dlanst_(const char* norm, const Lapack::Int* n, const double* d, const double* e, std::size_t normLength);
+
+/// DLASCL: A := (cto / cfrom) A, without over- or underflow ('G': a full matrix).
+void dlascl_(const char* type, const Lapack::Int* kl, const Lapack::Int* ku, const double* cfrom,
+             const double* cto, const Lapack::Int* m, const Lapack::Int* n, double* a, const Lapack::Int* lda,
+             Lapack::Int* info, std::size_t typeLength);
+
+/// DGESVD: singular value decomposition A = U diag(s) V^T.
+void dgesvd_(const char* jobu, const char* jobvt, const Lapack::Int* m, const Lapack::Int* n, double* a,
+             const Lapack::Int* lda, double* s, double* u, const Lapack::Int* ldu, double* vt,
+             const Lapack::Int* ldvt, double* work, const Lapack::Int* lwork, Lapack::Int* info,
+             std::size_t jobuLength, std::size_t jobvtLength);
 
 /// DSYEVD: all eigenvalues and (optionally) eigenvectors of a symmetric matrix.
 void dsyevd_(const char* jobz, const char* uplo, const Lapack::Int* n, double* a,

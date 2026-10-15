@@ -23,6 +23,12 @@ module eigenexa_reference_shim
     use eigen_prd_t6_3_mod, only : eigen_prd_compute_v
     use eigen_prd_t5_mod, only : eigen_prd_local_2update
     use eigen_t1_mod, only : eigen_common_2update
+    use eigen_blacs_mod, only : eigen_get_blacs_context
+    use my_pdlaedz_mod, only : my_pdlaedz
+    use my_pdlaed2_mod, only : my_pdlaed2
+    use my_pdlaed3_mod, only : my_pdlaed3
+    use my_pdlasrt_mod, only : my_pdlasrt
+    use lapack_eigen_mod, only : lapack_eigen2
     implicit none
     private
 
@@ -256,5 +262,108 @@ contains
         real(c_double), intent(inout) :: a(nm, *), d(*), e(ne, *), u_t(*)
         call eigen_prd_final(a, int(nm), int(n), d, e, int(ne), u_t)
     end subroutine reference_prd_final
+
+    ! ---- The parts of the divide-and-conquer (eigen_dcx, src/dcx.F and the files it calls) ----
+    ! For a driver that mirrors eigen_dcx, my_pdsxedc, my_pdlaed0 and my_pdlaed1
+    ! (tests/test_divide_and_conquer.cpp). Arguments as in the reference
+    ! (1-based global indices, ScaLAPACK descriptors); arrays are passed by
+    ! their first element. my_pdlaedz and my_pdlaed3 must be called by all
+    ! threads of an OpenMP parallel region (as in my_pdlaed0 and my_pdlaed1),
+    ! the others by one thread outside parallel regions.
+
+    !> eigen_get_blacs_context(): the BLACS context of the reference's grid.
+    function reference_blacs_context() bind(C, name="eigenexa_reference_blacs_context") result(context)
+        integer(c_int) :: context
+        context = int(eigen_get_blacs_context(), c_int)
+    end function reference_blacs_context
+
+    !> my_pdlaedz(istage, hbw, n, n1, id, q, iq, jq, ldq, descq, z, work, v).
+    subroutine reference_pdlaedz(istage, hbw, n, n1, id, q, iq, jq, ldq, descq, z, work, v) &
+            bind(C, name="eigenexa_reference_pdlaedz")
+        integer(c_int), value, intent(in) :: istage, hbw, n, n1, id, iq, jq, ldq
+        integer(c_int), intent(in) :: descq(9)
+        real(c_double), intent(inout) :: q(ldq, *), z(*), work(*), v(*)
+        integer :: descq_(9)
+        descq_ = int(descq)
+        call my_pdlaedz(int(istage), int(hbw), int(n), int(n1), int(id), q, int(iq), int(jq), int(ldq), descq_, &
+                        z, work, v)
+    end subroutine reference_pdlaedz
+
+    !> my_pdlaed2(ictxt, k, n, n1, nb, d, drow, dcol, q, ldq, rho, z, w, dlamda, q2, ldq2, qbuf, ctot, psm,
+    !> npcol, indx, indxc, indxp, indcol, coltyp, nn, nn1, nn2, ib1, ib2): k, rho, nn, nn1, nn2, ib1, ib2
+    !> by reference (k, nn, nn1, nn2, ib1, ib2 are outputs, rho is changed).
+    subroutine reference_pdlaed2(ictxt, k, n, n1, nb, d, drow, dcol, q, ldq, rho, z, w, dlamda, q2, ldq2, &
+                                 qbuf, ctot, psm, npcol, indx, indxc, indxp, indcol, coltyp, nn, nn1, nn2, ib1, ib2) &
+            bind(C, name="eigenexa_reference_pdlaed2")
+        integer(c_int), value, intent(in) :: ictxt, n, n1, nb, drow, dcol, ldq, ldq2, npcol
+        integer(c_int), intent(out) :: k, nn, nn1, nn2, ib1, ib2
+        real(c_double), intent(inout) :: rho
+        real(c_double), intent(inout) :: d(*), q(ldq, *), z(*), w(*), dlamda(*), q2(ldq2, *), qbuf(*)
+        integer(c_int), intent(inout) :: ctot(0:npcol - 1, 4), psm(0:npcol - 1, 4), indx(*), indxc(*), indxp(*), &
+                                         indcol(*), coltyp(*)
+        integer :: k_, nn_, nn1_, nn2_, ib1_, ib2_
+        call my_pdlaed2(int(ictxt), k_, int(n), int(n1), int(nb), d, int(drow), int(dcol), q, int(ldq), rho, z, &
+                        w, dlamda, q2, int(ldq2), qbuf, ctot, psm, int(npcol), indx, indxc, indxp, indcol, coltyp, &
+                        nn_, nn1_, nn2_, ib1_, ib2_)
+        k = int(k_, c_int)
+        nn = int(nn_, c_int)
+        nn1 = int(nn1_, c_int)
+        nn2 = int(nn2_, c_int)
+        ib1 = int(ib1_, c_int)
+        ib2 = int(ib2_, c_int)
+    end subroutine reference_pdlaed2
+
+    !> my_pdlaed3(ictxt, k, n, nb, d, drow, dcol, rho, dlamda, w, z, u, ldu, buf, indx, indcol, indrow,
+    !> indxr, indxc, ctot, npcol, info); info by reference (this thread's value).
+    subroutine reference_pdlaed3(ictxt, k, n, nb, d, drow, dcol, rho, dlamda, w, z, u, ldu, buf, indx, indcol, &
+                                 indrow, indxr, indxc, ctot, npcol, info) bind(C, name="eigenexa_reference_pdlaed3")
+        integer(c_int), value, intent(in) :: ictxt, k, n, nb, drow, dcol, ldu, npcol
+        real(c_double), value, intent(in) :: rho
+        real(c_double), intent(inout) :: d(*), dlamda(*), w(*), z(*), u(ldu, *), buf(*)
+        integer(c_int), intent(inout) :: indx(*), indcol(*), indrow(*), indxr(*), indxc(*), ctot(0:npcol - 1, 4)
+        integer(c_int), intent(out) :: info
+        integer :: info_
+        call my_pdlaed3(int(ictxt), int(k), int(n), int(nb), d, int(drow), int(dcol), rho, dlamda, w, z, u, &
+                        int(ldu), buf, indx, indcol, indrow, indxr, indxc, ctot, int(npcol), info_)
+        info = int(info_, c_int)
+    end subroutine reference_pdlaed3
+
+    !> lapack_eigen2(n_global, n, hbw, id, d, e, lde, q, ldq): one leaf.
+    subroutine reference_lapack_eigen2(n_global, n, hbw, id, d, e, lde, q, ldq) &
+            bind(C, name="eigenexa_reference_lapack_eigen2")
+        integer(c_int), value, intent(in) :: n_global, n, hbw, id, lde, ldq
+        real(c_double), intent(inout) :: d(*), e(lde, *), q(ldq, *)
+        call lapack_eigen2(int(n_global), int(n), int(hbw), int(id), d, e, int(lde), q, int(ldq))
+    end subroutine reference_lapack_eigen2
+
+    !> my_pdlasrt('I', n, d, q, iq, jq, descq, work, lwork, iwork, liwork, info).
+    subroutine reference_pdlasrt(n, d, q, iq, jq, descq, work, lwork, iwork, liwork, info) &
+            bind(C, name="eigenexa_reference_pdlasrt")
+        integer(c_int), value, intent(in) :: n, iq, jq, lwork, liwork
+        integer(c_int), intent(in) :: descq(9)
+        real(c_double), intent(inout) :: d(*), q(*), work(*)
+        integer(c_int), intent(inout) :: iwork(*)
+        integer(c_int), intent(out) :: info
+        integer :: descq_(9), info_
+        descq_ = int(descq)
+        call my_pdlasrt('I', int(n), d, q, int(iq), int(jq), descq_, work, int(lwork), iwork, int(liwork), info_)
+        info = int(info_, c_int)
+    end subroutine reference_pdlasrt
+
+    !> dc_redist1(n, nvec, nb, a, b, ldm, wk, lwk): block-cyclic -> intermediate, along the grid rows.
+    subroutine reference_dc_redist1(n, nvec, nb, a, b, ldm, wk, lwk) bind(C, name="eigenexa_reference_dc_redist1")
+        integer(c_int), value, intent(in) :: n, nvec, nb, ldm, lwk
+        real(c_double), intent(inout) :: a(ldm, *), b(ldm, *), wk(*)
+        external :: dc_redist1
+        call dc_redist1(int(n), int(nvec), int(nb), a, b, int(ldm), wk, int(lwk))
+    end subroutine reference_dc_redist1
+
+    !> dc_redist2(n, nvec, nb, a, lda, b, ldb, wk, lwk): intermediate -> element-cyclic, along the grid columns.
+    subroutine reference_dc_redist2(n, nvec, nb, a, lda, b, ldb, wk, lwk) bind(C, name="eigenexa_reference_dc_redist2")
+        integer(c_int), value, intent(in) :: n, nvec, nb, lda, ldb, lwk
+        real(c_double), intent(inout) :: a(lda, *), b(ldb, *), wk(*)
+        external :: dc_redist2
+        call dc_redist2(int(n), int(nvec), int(nb), a, int(lda), b, int(ldb), wk, int(lwk))
+    end subroutine reference_dc_redist2
 
 end module eigenexa_reference_shim

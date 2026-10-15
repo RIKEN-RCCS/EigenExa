@@ -10,6 +10,8 @@
  */
 #pragma once
 
+#include <mpi.h>
+
 extern "C"
 {
 
@@ -186,5 +188,53 @@ void eigenexa_reference_prd_panel_store(double* a, double* w, int nm, double* dT
 void eigenexa_reference_common_2update(double* a, int nm, double* ux, double* uy, double* vx, double* vy, int nv,
                                        int m, int iBase);
 void eigenexa_reference_prd_final(double* a, int nm, int n, double* d, double* e, int ne, double* uT);
+
+// ---- The parts of the divide-and-conquer (eigen_dcx, src/dcx.F and the files it calls) ----
+// For a driver that mirrors eigen_dcx, my_pdsxedc, my_pdlaed0 and my_pdlaed1;
+// they need the reference's state from eigen_init. Arguments as in the
+// reference: 1-based global indices, ScaLAPACK descriptors (9 integers).
+// pdlaedz and pdlaed3 must be called by all threads of an OpenMP parallel
+// region, the others by one thread outside parallel regions.
+
+/// @brief eigen_get_blacs_context(): the BLACS context of the reference's process grid.
+int eigenexa_reference_blacs_context();
+
+/// @brief my_pdlaedz: the vector z of a rank-one update of a merge (summed over all processes).
+void eigenexa_reference_pdlaedz(int istage, int hbw, int n, int n1, int id, double* q, int iq, int jq, int ldq,
+                                const int* descq, double* z, double* work, double* v);
+
+/// @brief my_pdlaed2: deflation; k, rho (changed), nn, nn1, nn2, ib1, ib2 by reference.
+void eigenexa_reference_pdlaed2(int ictxt, int* k, int n, int n1, int nb, double* d, int drow, int dcol, double* q,
+                                int ldq, double* rho, double* z, double* w, double* dlamda, double* q2, int ldq2,
+                                double* qbuf, int* ctot, int* psm, int npcol, int* indx, int* indxc, int* indxp,
+                                int* indcol, int* coltyp, int* nn, int* nn1, int* nn2, int* ib1, int* ib2);
+
+/// @brief my_pdlaed3: secular equation and eigenvectors of the rank-one problem; info is this thread's.
+void eigenexa_reference_pdlaed3(int ictxt, int k, int n, int nb, double* d, int drow, int dcol, double rho,
+                                double* dlamda, double* w, double* z, double* u, int ldu, double* buf, int* indx,
+                                int* indcol, int* indrow, int* indxr, int* indxc, int* ctot, int npcol, int* info);
+
+/// @brief lapack_eigen2: one leaf, the dense band block solved by dsyevd into q.
+void eigenexa_reference_lapack_eigen2(int nGlobal, int n, int hbw, int id, double* d, double* e, int lde, double* q,
+                                      int ldq);
+
+/// @brief my_pdlasrt('I', ...): eigenvalues sorted ascending, the columns of Q with them.
+void eigenexa_reference_pdlasrt(int n, double* d, double* q, int iq, int jq, const int* descq, double* work, int lwork,
+                                int* iwork, int liwork, int* info);
+
+/// @brief dc_redist1: the first pass of the redistribution of Q (along the grid rows).
+void eigenexa_reference_dc_redist1(int n, int nvec, int nb, double* a, double* b, int ldm, double* wk, int lwk);
+
+/// @brief dc_redist2: the second pass, into the element-cyclic Z (along the grid columns).
+void eigenexa_reference_dc_redist2(int n, int nvec, int nb, double* a, int lda, double* b, int ldb, double* wk,
+                                   int lwk);
+
+/**
+ * @brief The reference's sum over a communicator (comm_reduce_dbl, C++ in
+ *        src/comm/comm.hpp: reduce; the path depends on the compiler, D16):
+ *        on return both @p buf and @p work hold the sum of @p buf over the
+ *        processes of the communicator with Fortran handle @p fcomm.
+ */
+void comm_reduce_dbl(double* buf, double* work, int* n, int* colId, MPI_Fint* fcomm);
 
 }

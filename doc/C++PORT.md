@@ -815,6 +815,89 @@ The lockstep test follows the same structure: its driver runs on the main
 thread, and the reference's parts that `eigen_prd_body` calls from all
 threads run on all threads of a region of their own (step 4.4).
 
+### D25. The D&C keeps the reference's block-cyclic layout and its library calls. **Agreed** (Phase 5 plan)
+
+During the D&C the eigenvectors of T live in a 2D block-cyclic matrix Q
+(block size nb = min(64, n), the reference's `eigen_NB`; ScaLAPACK
+descriptor on the solver's process grid), stored in the memory of Z as in
+the reference (`LocalLayout::workspaceExtent` sizes Z for it), and are
+redistributed to the element-cyclic Z only at the end. The arithmetic of
+the D&C is almost entirely in library routines: LAPACK `dsyevd` (leaves),
+`dgesvd` (tearing), `dlaed4` (secular equation), `dlamc3`, `dlapst`,
+`dlanst`, `dlascl`, `dlapy2`, `drot`, `dnrm2`, `dscal`, `idamax`;
+ScaLAPACK `pdgemm`, `pdlaset`, `pdlamch`. The port calls the same
+routines with the same arguments (D7) and rewrites what the reference's own
+code does: the orchestration, the index bookkeeping and the data movement.
+ScaLAPACK's index tools (`numroc`, `indxg2p`, `indxg2l`, `indxl2g`,
+`infog1l`, `infog2l`) become a small C++ class without MPI, tested against
+ScaLAPACK. Another layout, or replacing `pdgemm`, is phase 8.
+
+### D26. Reductions in the D&C: D16, with the same bits on every process. **Agreed** (Phase 5 plan)
+
+The reference's D&C calls its hand-written binary trees directly, not
+through `reduce` (`ALLREDUCE_MPI` is never defined): so in every build, also
+with GCC, unlike the rest of the reference (D16). `ALLREDUCE_binary_sum_C`
+(with Kahan compensation) sums the vector z of each rank-one update
+(`my_pdlaedz`, all processes) and gathers the new eigenvalues
+(`my_pdlaed3`, grid column and grid row); `ALLREDUCE_binary_prod_C`
+multiplies the processes' parts of Loewner's z (`my_pdlaed3`, all
+processes); `reduce_dbl_C` gathers the leaves' eigenvalues. All of them
+end with `MPI_Bcast` from rank 0.
+
+Proposal: `MPI_Allreduce` as everywhere (D16). Bitwise consequences:
+- the sums: every entry of z has one or two nonzero contributions (the
+  rows of Q involved lie in one or two grid rows), every gathered
+  eigenvalue one; adding zeros is exact, and for x + y Kahan's
+  compensation does not change fl(x + y) (up to ties), so these should
+  stay bit for bit in any order (to be confirmed by the tests);
+- the product: one factor per process, so the order of the multiplications
+  matters with 3 or more processes, unless MPI's order happens to be the
+  tree's (likely for 4 processes, to be checked); where it differs the
+  tests compare with a tolerance (as `ReferenceSums` in phase 4).
+
+The D&C also needs every process to hold the same bits of d and z: every
+process takes the deflation decisions (`my_pdlaed2`) on its own copy, and
+diverging copies would mean wrong results or a deadlock. The reference's
+trees guarantee it (broadcast from rank 0); `MPI_Allreduce` does not by the
+standard (in practice the common algorithms do, and Intel MPI's
+`I_MPI_CBWR=2`, which `ProcessGrid` sets, is about run-to-run
+reproducibility). Options: (a) `MPI_Allreduce` and a test that compares
+the replicated vectors across processes; (b) for the replicated
+quantities of the D&C `MPI_Reduce` + `MPI_Bcast` (guaranteed, two
+collectives on vectors of at most n doubles, a few per rank-one update).
+Recommendation: (b), behind one helper of `MPI`, since a divergence would
+be silent. Agreed: (b).
+
+### D27. The D&C's thread partition is the reference's. **Agreed** (Phase 5 plan)
+
+The reference runs parts of the D&C in OpenMP regions. One of them
+changes the arithmetic with the number of threads: in `my_pdlaed3` every
+thread multiplies the Loewner factors of its eigenvalues (dealt
+round-robin, `schedule(static, 1)`), and the threads' partial products
+are multiplied in thread order. As for `au` (D20), the port keeps this
+partition, so that it is bit for bit equal for the same number of
+threads; the other loops (index tables, copies, rotations) are
+element-wise and their partition is free. Each part opens its own
+regions (D24). (The plan also proposed to switch MKL's dynamic thread
+adjustment off around the D&C, as `eigen_dcx` does under
+`#if defined(__INTEL_COMPILER) && USE_MKL`; step 5.0 found that code dead:
+`USE_MKL` is only a Makefile variable of the reference's build, never a
+preprocessor definition, so `mkl_set_dynamic` is never called, and the
+port does not call it either.)
+
+### D28. One collective redistributes Q to the element-cyclic Z. **Agreed** (Phase 5 plan)
+
+The reference moves Q from the block-cyclic to the element-cyclic layout
+in two hand-scheduled passes (`dc_redist1` along the grid rows,
+`dc_redist2` along the grid columns: pairwise send/receive rounds, with
+packing factors chosen at run time to fit the work array); `pdgemr2d` is
+the unused alternative. Proposal: one `MPI_Alltoallv` over the grid (pack
+by destination, unpack), as D19 and D21 replaced hand-written schedules.
+It is data movement only, so the result is bit for bit the same whatever
+the schedule; time and memory (send and receive buffers of about one
+local block each, against the reference's work array of the same order)
+are compared in the step.
+
 ---
 
 ## 3. Testing strategy
@@ -932,6 +1015,11 @@ threads run on all threads of a region of their own (step 4.4).
 | `eigen_common_2update` (`eigen_t1.F`) | the trailing update A := A - U V^T - V U^T after a panel | `PentadiagonalReduction::updateTrailingMatrix` |
 | `BLAS_CHUNK_M`, `BLAS_CHUNK_N`, `ii_step` (`common_2update`) | local rows and columns per block, the block counter | `kTrailingRowBlock` (96), `kTrailingColumnBlock` (32), the block's index |
 | `eigen_prd`, `eigen_prd_stub`, `eigen_prd_body` | the stage | `PentadiagonalReduction::reduce` |
+| `eigen_dcx`, `my_pdsxedc`  | the divide-and-conquer stage; its scaling and sort around `my_pdlaed0` | (phase 5) |
+| `my_pdlaed0`, `my_pdlaed1` | tearing, leaves and merges; one rank-one update of a merge | (phase 5) |
+| `my_pdlaedz`, `my_pdlaed2`, `my_pdlaed3` | the vector z of an update; deflation; secular equation and eigenvectors | (phase 5) |
+| `lapack_eigen2`, `my_pdlasrt`, `dc_redist1`, `dc_redist2` | a leaf (`dsyevd`); the final sort; the redistribution of Q to Z | (phase 5) |
+| `HBW`, `eigen_NB` (64)     | half-bandwidth of T (2); block size of Q and leaf size | `kHalfBandwidth`; (phase 5) |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 | `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
@@ -1939,8 +2027,161 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** (`dcx`, `my_pdsxedc`, `my_pdlaed0..3`,
-`my_pdlaedz`, `my_pdlasrt`, explicit redistribution; roughly 6-8 steps)
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, step 5.0 delivered)*
+
+T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
+transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
+(section 6, "After phase 4"). The reference: `dcx.F` (driver `eigen_dcx`),
+`my_pdsxedc.F`, `my_pdlaed0.F` .. `my_pdlaed3.F`, `my_pdlaedz.F`,
+`my_pdlasrt.F`, `lapack_eigen.F` (leaves), `dc_redist1.F`, `dc_redist2.F`,
+about 4000 lines of Fortran, modelled on ScaLAPACK's `pdstedc` and
+extended from tridiagonal to banded T (half-bandwidth HBW = 2).
+
+*The algorithm* (1-based, as in the reference; nb = min(64, n)):
+1. `eigen_dcx`: workspace; Q := 0, a 2D block-cyclic n x n matrix (block
+   nb) in the memory of Z (D25).
+2. `my_pdsxedc`: d and e scaled by their largest magnitude (`dlanst('M')`,
+   which sees only the first subdiagonal, see the findings); then
+   `my_pdlaed0`, `my_pdlasrt`; the eigenvalues scaled back.
+3. `my_pdlaed0`:
+   - the subproblem tree: ceil(n / nb) leaves of nb rows (the last one
+     shorter), halved recursively as in `pdlaed0`;
+   - tearing: at every leaf boundary the HBW x HBW coupling block C of T
+     (from e) is split by an SVD, C = U S V^T, and the rank-HBW
+     corrections U S U^T and V S V^T are subtracted from the corners of
+     the two diagonal blocks (d and e updated in place);
+   - leaves: the owner of each diagonal block of Q builds the dense band
+     block and solves it with `dsyevd` into Q (`lapack_eigen2`); the
+     leaves' eigenvalues are gathered on all processes (a sum, only owners
+     contribute);
+   - merges, bottom-up: for each pair of neighbours the HBW rank-one
+     updates (from the columns of [U; V]) one after the other: z (rows of
+     Q at the boundary times the update vector, `my_pdlaedz`, summed over
+     all processes), rho = |z|^2, z normalised (skipped if rho = 0);
+     `my_pdlaed1`: deflation (`my_pdlaed2`), the secular equation and the
+     eigenvectors of the rank-one problem (`my_pdlaed3`), Q := Q U
+     (`pdgemm`, one or two calls), deflated columns copied.
+4. `my_pdlaed2`: z scaled, the eigenvalues sorted (`dlapst`), deflation of
+   small z entries and of close eigenvalues by Givens rotations (`drot`;
+   the two columns of Q may live in different grid columns, then they are
+   exchanged with send/receive along the grid row); the columns of Q
+   permuted by type (first half, both, second half, deflated) into Q2;
+   index tables for `my_pdlaed3` and the `pdgemm` ranges.
+5. `my_pdlaed3`: the K non-deflated eigenvalues distributed over the
+   processes, each solved by `dlaed4`; Loewner's z (a product of factors
+   over all eigenvalues: per thread, then threads, then processes, D26,
+   D27); the new eigenvalues gathered (sums over the grid column and the
+   grid row); the eigenvectors of the rank-one problem into U (block
+   cyclic), normalised.
+6. `my_pdlasrt`: eigenvalues sorted ascending, the columns of Q permuted
+   accordingly (sent along the grid row).
+7. `eigen_dcx`: Q redistributed to the element-cyclic Z (`dc_redist1`,
+   `dc_redist2`, D28), or copied on one process; d broadcast from rank 0.
+
+*Dead or ineffective code* (not ported, as D17): `mx_pdlaed*`,
+`mx_pdstedc`, `dc2.F`, `dc2_FS.F`, `bisect*.F` (other solvers),
+`dc_redist1_r.F`, `dc_redist2_r.F`, the `pdgemr2d` path (`USE_MY_REDIST`
+is fixed to true), the `#if 0` variant of the Loewner loop, the
+`TIMER_PRINT` and flop counters (`eigen_dc_mod`), the workspace queries
+and `PXERBLA` argument checks of internal routines (their arguments are
+the port's own), the per-leaf workspace query and allocation of `dsyevd`
+(one allocation instead; same arithmetic).
+
+*Findings so far* (to be confirmed in the steps):
+- The scaling norm ignores the second subdiagonal: `dlanst('M', n, d, e)`
+  gets the first column of e only. It only scales, so the result is
+  correct (barring overflow, which the solver's scaling of A rules out);
+  kept for equality, noted for phase 8.
+- The reduction of D&C quantities never takes the MPI path (D26), so even
+  GCC builds of the reference sum and multiply by hand here.
+- The result depends on the number of threads (D27).
+
+*Tests* (as in phase 4): a lockstep driver in the test, a C++ copy of
+`eigen_dcx`, `my_pdsxedc`, `my_pdlaed0` and `my_pdlaed1` that calls the
+reference's parts through new shim wrappers (`my_pdlaedz`, `my_pdlaed2`,
+`my_pdlaed3`, `lapack_eigen2`, `my_pdlasrt`, `dc_redist1/2`); the port's
+part runs before each reference part on copies of its inputs, and the
+outputs are compared bit for bit (with a tolerance where D26 says so).
+The driver's result must equal `eigen_dcx` as a whole. Inputs: the
+pentadiagonal T is generated directly (no reduction needed): random d, e;
+and matrices that take the D&C's other paths: tridiagonal (e2 = 0), split
+(zero couplings: rho = 0), constant diagonal with tiny off-diagonals
+(heavy deflation, rotations between grid columns), identity, repeated
+eigenvalues (the testing strategy's "clustered/degenerate eigenvalues",
+section 3, item 1); n around multiples of nb (63, 64, 65, 127, ... ) and
+up to a few hundred; both grid orders; besides the comparison with the
+reference, ||T Z - Z diag(w)|| and ||Z^T Z - I|| directly (D8). Kon runs
+the suites (section 3, item 8).
+
+*Steps:*
+- 5.0 Harness and baseline: the shim wrappers, the lockstep driver
+  (reference parts only) equal to `eigen_dcx`; the time of each part at
+  n = 10000 on 2 x 2 with 2 threads (Kon), to know where the 14.9 s go
+  (`pdgemm`, `dlaed4`, the redistribution, ...). Decisions D25 to D28
+  settled.
+  *(delivered; awaiting Kon's test run and the baseline)* The reference's
+  parts callable from the tests (`tests/reference/ReferenceShim.f90`,
+  declared in `Reference.hpp`): `eigenexa_reference_blacs_context`,
+  `_pdlaedz`, `_pdlaed2`, `_pdlaed3`, `_lapack_eigen2`, `_pdlasrt`,
+  `_dc_redist1`, `_dc_redist2`, and the reference's `comm_reduce_dbl`
+  declared for direct use. The test `test_divide_and_conquer` (CTest:
+  `divide_and_conquer.np<p>.threads<t>`, the same 30 runs as the
+  reduction; the registration is now one CMake function,
+  `eigenexa_add_lockstep_test`, for both): a C++ copy of `eigen_dcx`,
+  `my_pdsxedc`, `my_pdlaed0` and `my_pdlaed1` (their own arithmetic
+  repeated with the same library calls: `dlanst`, `dlascl`, the 2 x 2
+  `dgesvd` and `dgemm` of the tearing, `dnrm2`, `dscal`, `pdlaset`,
+  `pdgemm`, `dcopy`; the parts through the shim, `my_pdlaedz` and
+  `my_pdlaed3` on all threads of a region of their own, `my_pdlaed3`'s
+  info combined by maximum as the reference's `REDUCTION(MAX: INFO)`),
+  whose eigenvalues, Z (the whole local array) and info must equal
+  `eigen_dcx`'s bit for bit. Cases: six kinds of T generated directly
+  (random, tridiagonal, split at the leaf boundaries, deflating,
+  clustered, identity), n = 1 .. 10, 20, 63, 64, 65, 100, 127 .. 129,
+  191 .. 193, 256, 257, 300, both grid orders. With `--n N [--kind K]`
+  one case with the time of every part (the baseline). The routines the
+  driver calls and the port will call (`infog1l`, `infog2l`, `pdlaset`,
+  `dlanst`, `dlascl`, `dgesvd`, `dnrm2`, `dscal`, `dcopy`) are declared in
+  `Lapack.hpp`. Smoke test (section 3, item 8): 1 process with 1 and 2
+  threads, 288 stages equal (only the copy path of the redistribution;
+  more processes are Kon's run). `cpp/Makefile.macos`: `quicktest`
+  excludes the lockstep runs on 4 or more processes of both tests.
+  Findings:
+  - `mkl_set_dynamic` in `eigen_dcx` is dead code (D27).
+  - For n = 2 the reference calls `dlascl` on the second subdiagonal with
+    m = 0 and lda = 0, which LAPACK rejects ("parameter number 9 had an
+    illegal value", printed, no other effect). The driver repeats it; the
+    port will skip empty subdiagonals.
+  - `my_pdsxedc` passes the same `INFO` to `my_pdlaed0` and then to
+    `my_pdlasrt`, which resets it: a failure of `dlaed4` in a merge never
+    reaches `eigen_dcx`'s caller (so `PentaSolver`'s check of the D&C's
+    info cannot fire). To be settled in step 5.7.
+  Baseline, to be run by Kon (n = 10000, 2 x 2, 2 threads):
+  `mpiexec -n 4 -env OMP_NUM_THREADS 2 test_divide_and_conquer --n 10000`
+  (the driver's part times; the run also does the reference's whole
+  `eigen_dcx` once for the comparison).
+- 5.1 Skeleton: `DivideAndConquer` (workspace, Q's descriptor on the
+  `ProcessGrid`'s BLACS context), the block-cyclic index class (D25),
+  tested against ScaLAPACK's tools for many n, nb, grids.
+- 5.2 Scaling, tearing and leaves (`my_pdsxedc`'s scaling, `my_pdlaed0`
+  up to the leaves' eigenvalues).
+- 5.3 The vector z of a rank-one update (`my_pdlaedz`, both stages) and
+  its normalisation; the reduction helper of D26.
+- 5.4 Deflation (`my_pdlaed2`), including the column exchanges between
+  grid columns.
+- 5.5 Secular equation and the rank-one eigenvectors (`my_pdlaed3`), with
+  the reference's thread partition (D27).
+- 5.6 The merge (`my_pdlaed1`: `pdlaset`, `pdgemm`, deflated columns) and
+  the merge loop of `my_pdlaed0`: the whole tree.
+- 5.7 Sort (`my_pdlasrt`) and unscaling: the whole `my_pdsxedc`.
+- 5.8 Redistribution to the element-cyclic Z and the broadcast of d (D28):
+  `DivideAndConquer::solve`, compared with `eigen_dcx` as a whole.
+- 5.9 Integration: `PentaSolver` calls `DivideAndConquer`;
+  `FortranStages::divideAndConquer` goes (then no Fortran stage is left;
+  whether `FortranStages` with `init`/`free` goes now or in phase 7 is
+  decided then). `test_penta_solver` bit for bit equal to `eigen_sx`
+  where D26 allows. Benchmark on Kon's workstation, interleaved: D&C
+  within the noise of the Fortran stage's 14.9 s.
 
 **Phase 6: 64-bit end to end**: ILP64 MKL on Linux, remove the size guard,
 the huge-`lda` test, then a real run beyond the `int32` limit.

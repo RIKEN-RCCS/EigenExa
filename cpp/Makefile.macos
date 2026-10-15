@@ -11,7 +11,7 @@ test:
 	ctest --test-dir build --output-on-failure
 
 quicktest:
-	ctest --test-dir build --output-on-failure -E "(pentadiagonal_reduction\.np[^123]\..*)|(pentadiagonal_reduction\.np..\..*)"
+	ctest --test-dir build --output-on-failure -E "(\.np[^123]\.threads)|(\.np..\.threads)"
 
 clean:
 	rm -rf build
