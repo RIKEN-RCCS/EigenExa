@@ -1677,6 +1677,18 @@ state the stage passes through):
   the 18 CTest runs on 1 to 6 processes (the sandbox has 2 cores, so the
   larger combinations ran there only as listed).
 
+  Then on Kon's Linux workstation the three 4 x 5 runs failed in v
+  ("v_x beyond the tolerance"): v's scale, like the reflectors' first
+  one, was the largest |v| of the column on this process, which for the
+  short vectors of the tolerance case (L < 32, 4 grid rows: a few local
+  rows) can be far below the vector's size; the sandbox had passed by luck
+  of rounding. Now the scale is the largest |v| of the column on all
+  processes (`MPI_Allreduce` with `MPI_MAX`; the tolerance case is the same
+  on every process, so the collective is safe), and a failure reports the
+  values and their relative difference. Sandbox: largest relative
+  difference 9.8e-16 on 2 x 3 and 7.4e-16 on 4 x 5 (before: 2.7e-15 and
+  4.0e-14, inflated by the local scale).
+
   *Vectorisation.* The kernel's chunk loops are two static members with
   `__restrict` parameters (`accumulateColumn`, `accumulateGroup`): GCC 13
   vectorised the group loop only then (restrict on local pointers is not

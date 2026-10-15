@@ -396,7 +396,9 @@ private:
         }
 
         // Where the reference sums v by hand, the result within kTolerance,
-        // relative to the largest |v| of the column on this process.
+        // relative to the largest |v| of the column on all processes (a
+        // process may hold only a few, small entries of a short v). The
+        // condition is the same on every process, so the reduction is safe.
         const Index rows = m_layout.gridRows();
         const Index cols = m_layout.gridCols();
         if (referenceSumsByHand(2 * Math::ceilDiv(column + 1, cols), rows) ||
@@ -406,8 +408,10 @@ private:
             for (Index k = slot; k <= slot + 1; ++k)
             {
                 const double* reference = vx() + k * m_nv;
-                compareWithTolerance(reference, m_vx.data() + k * m_nv, resultRows, vxExpected.data() + k * m_nv,
-                                     largestMagnitude(reference, resultRows), part + ": v_x");
+                double scale = largestMagnitude(reference, resultRows);
+                MPI_Allreduce(MPI_IN_PLACE, &scale, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+                compareWithTolerance(reference, m_vx.data() + k * m_nv, resultRows, vxExpected.data() + k * m_nv, scale,
+                                     part + ": v_x");
             }
         }
         compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data());
@@ -466,8 +470,14 @@ private:
             {
                 m_largestDifference = std::max(m_largestDifference, relative);
             }
-            Checks::check(relative <= kTolerance || Checks::sameValues(port + r, reference + r, 1),
-                          at(what + " beyond the tolerance"));
+            if (!(relative <= kTolerance || Checks::sameValues(port + r, reference + r, 1)))
+            {
+                std::ostringstream message;
+                message << what << " beyond the tolerance: entry " << r << ", port " << port[r] << ", reference "
+                        << reference[r] << ", relative difference " << std::scientific << std::setprecision(1)
+                        << relative;
+                Checks::check(false, at(message.str()));
+            }
             expected[r] = port[r];
         }
     }
