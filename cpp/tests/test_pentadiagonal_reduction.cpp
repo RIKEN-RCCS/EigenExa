@@ -18,7 +18,7 @@
  * is checked on every state the stage passes through. Bit for bit means:
  * equal bits, except that any two NaNs count as equal (Checks::sameValues;
  * the reference itself produces NaNs for the all-ones matrix, see the
- * cases). The checks so far (steps 4.2 to 4.5):
+ * cases). The checks:
  *  - the panels: count, first column and width of each, in processing
  *    order, as the reference's loop over i_block;
  *  - the workspace: the leading dimension of the vector buffers is the
@@ -54,17 +54,26 @@
  *    tolerance instead (D16);
  *  - updatePanel (eigen_prd_local_2update), for every pair: all buffers;
  *  - storePanel (eigen_prd_panel_store): A;
+ *  - updateTrailingMatrix (eigen_common_2update), after every panel: A (the
+ *    whole local array) and all buffers;
  *  - finalise (eigen_prd_final): A, d, and e (entries 0 .. n - 1 of both
  *    parts).
  * The driver itself is checked too: its A, d and e equal those of eigen_prd
- * called as a whole (through FortranStages::reduction).
+ * called as a whole (through FortranStages::reduction). Then the port's
+ * whole stage, reduce(), on the initial A, d and e: bit for bit equal to
+ * eigen_prd's, except where the reference sums by hand somewhere in the
+ * stage (then the eigenvalues of T within a tolerance) or turns finite
+ * inputs into NaN (D23: then only the invariants); in every case T must
+ * keep A's trace and Frobenius norm (compareWholeStage).
  *
- * Cases: block sizes 2, 4, 16, 48 for n = 1 .. 100, block sizes 48 and 64
- * for some larger n; both grid orders. A starts as a symmetric test matrix
- * with markers in its padding rows and columns; d and e start with markers.
- * Also matrices that make the pairs of columns rank-deficient, so that
- * computeReflectors takes its other branches: zero, banded (nothing to
- * reduce) and all ones (equal columns), for some n with block sizes 4, 16.
+ * Cases in lockstep: block sizes 2, 4, 16, 48 for n = 1 .. 100, block sizes
+ * 48 and 64 for some larger n; both grid orders. A starts as a symmetric
+ * test matrix with markers in its padding rows and columns; d and e start
+ * with markers. Also matrices that make the pairs of columns rank-deficient,
+ * so that computeReflectors takes its other branches: zero, banded (nothing
+ * to reduce) and all ones (equal columns), for some n with block sizes 4,
+ * 16. Cases of the whole stage only: block sizes 2, 4, 16, 48, 64, 128 for
+ * n = 101 .. 131 and n = 255, 256, 257, 300, 383, 384, 385, 500, 1000.
  * CTest runs it on 1, 2, 3, 4, 5, 6, 8, 10, 12 and 20 processes (grids
  * 1 x 1, 1 x 2, 1 x 3, 2 x 2, 1 x 5, 2 x 3, 2 x 4, 2 x 5, 3 x 4, 4 x 5), each
  * with 1, 2 and 3 OpenMP threads.
@@ -94,6 +103,7 @@
 #include "ProcessGrid.hpp"
 #include "Reference.hpp"
 #include "TestMatrix.hpp"
+#include "Verification.hpp"
 
 #include <mpi.h>
 #include <omp.h>
@@ -104,6 +114,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <iomanip>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <string>
@@ -163,6 +174,19 @@ private:
     Index m_toleranceReflectors = 0;
     Index m_toleranceUpdates = 0;
     double m_largestDifference = 0.0;
+
+    /// Tolerance of the eigenvalues of T where the reference sums by hand (relative to the largest |eigenvalue|).
+    static constexpr double kSpectrumTolerance = 1e-12;
+
+    /// Tolerance of the invariants of T (trace and Frobenius norm, relative).
+    static constexpr double kInvariantTolerance = 1e-12;
+
+    /// Stages whose reduce() was compared bit for bit, by the eigenvalues of T, or only by the invariants (D23).
+    Index m_stageExact = 0;
+    Index m_stageTolerance = 0;
+    Index m_stageD23 = 0;
+    double m_largestStageDifference = 0.0;  ///< of the eigenvalues
+    double m_largestInvariantDifference = 0.0;
 
     const std::string m_where;
     const int m_n32;    // n for the reference
@@ -547,6 +571,14 @@ private:
         compareMatrix("storePanel(base " + std::to_string(iBase) + ")");
     }
 
+    /// Before the reference's common_2update: the port's updateTrailingMatrix on copies of its inputs.
+    void runUpdateTrailingMatrix(int m0, int iBase)
+    {
+        saveInputs();
+        copyBuffersToPort();
+        updateTrailingMatrix(m_aPort.data(), m_nm, iBase, m0);
+    }
+
     void checkFinalise()
     {
         saveInputs();
@@ -633,10 +665,14 @@ private:
 
             checkStorePanel(m0, iBase);
 
+            runUpdateTrailingMatrix(m0, iBase);
             onAllThreads([&]
             {
                 eigenexa_reference_common_2update(m_a.data(), nm, ux(), uy(), vx(), vy(), nv, m0, iBase);
             });
+            const std::string part = "updateTrailingMatrix(base " + std::to_string(iBase) + ")";
+            compareMatrix(part);
+            compareBuffers(part);
         }
 
         checkFinalise();
@@ -652,13 +688,178 @@ private:
                                                  std::to_string(m_panels.size()) + " (or different columns)"));
     }
 
-    /// The driver against eigen_prd as a whole, run on @p a, @p d, @p e: copies of the initial A, d and e.
-    void compareWithWholeStage(std::vector<double> a, std::vector<double> d, std::vector<double> e)
+    /**
+     * The stage as a whole, run on @p a, @p d, @p e (copies of the initial
+     * A, d and e): eigen_prd (through FortranStages::reduction) and the
+     * port's reduce(). After a lockstep run, the driver's A, d and e must
+     * equal eigen_prd's bit for bit. reduce()'s must equal eigen_prd's too
+     * (A, the whole local array; d; entries 0 .. n - 1 of both parts of e,
+     * the rest unchanged), except
+     *  - where the reference turns finite inputs into NaN (the all-ones
+     *    matrix; D23 makes the port's result differ): the port's d and e
+     *    must be finite, only the invariants below are checked;
+     *  - where the reference sums short vectors by hand somewhere in the
+     *    stage (stageSumsByHand): the rounding differences grow along the
+     *    stage (with n = 1000 on 3 x 4, entries of d differ by 1e-11
+     *    relative to the largest), so only the eigenvalues of T are
+     *    compared (compareSpectra).
+     * In every case, T (diagonal d, subdiagonals e and e(lde + .)) must keep
+     * A's invariants under the orthogonal similarity: the trace (relative
+     * to sqrt(n) ||A||_F) and the squared Frobenius norm (relative to
+     * itself), within kInvariantTolerance.
+     */
+    void compareWholeStage(const std::vector<double>& a, const std::vector<double>& d, const std::vector<double>& e,
+                           bool lockstep)
     {
-        FortranStages::reduction(m_n, a.data(), m_nm, d.data(), e.data(), m_lde, m_mOrig);
-        Checks::check(Checks::sameBits(a, m_a), at("driver: A differs from eigen_prd's"));
-        Checks::check(Checks::sameBits(d, m_d), at("driver: d differs from eigen_prd's"));
-        Checks::check(Checks::sameBits(e, m_e), at("driver: e differs from eigen_prd's"));
+        std::vector<double> aReference = a, dReference = d, eReference = e;
+        FortranStages::reduction(m_n, aReference.data(), m_nm, dReference.data(), eReference.data(), m_lde, m_mOrig);
+        if (lockstep)
+        {
+            Checks::check(Checks::sameBits(aReference, m_a), at("driver: A differs from eigen_prd's"));
+            Checks::check(Checks::sameBits(dReference, m_d), at("driver: d differs from eigen_prd's"));
+            Checks::check(Checks::sameBits(eReference, m_e), at("driver: e differs from eigen_prd's"));
+        }
+
+        std::vector<double> aPort = a, dPort = d, ePort = e;
+        reduce(aPort.data(), m_nm, dPort.data(), ePort.data(), m_lde);
+        checkInvariants(a, dPort, ePort);
+
+        // e beyond the n entries of each part: unchanged.
+        std::vector<double> eExpected = e;
+        for (const Index first : {Index{0}, Index{m_lde}})
+        {
+            std::copy_n(eReference.begin() + first, m_n, eExpected.begin() + first);
+        }
+
+        int referenceNaN = allFinite(a) && allFinite(e) && !(allFinite(dReference) && allFinite(eExpected)) ? 1 : 0;
+        MPI_Allreduce(MPI_IN_PLACE, &referenceNaN, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+        if (referenceNaN != 0)
+        {
+            ++m_stageD23;
+            Checks::check(allFinite(dPort) && allFinite(ePort), at("reduce(): d or e not finite"));
+            return;
+        }
+
+        if (stageSumsByHand())
+        {
+            ++m_stageTolerance;
+            compareSpectra(dReference, eReference, dPort, ePort);
+            return;
+        }
+
+        ++m_stageExact;
+        Checks::check(Checks::sameValues(aReference, aPort), at("reduce(): A differs from eigen_prd's"));
+        Checks::check(Checks::sameValues(dReference, dPort), at("reduce(): d differs from eigen_prd's"));
+        Checks::check(Checks::sameValues(eExpected, ePort), at("reduce(): e differs from eigen_prd's"));
+    }
+
+    /**
+     * Whether the reference sums some vector of the stage by hand
+     * (referenceSumsByHand): with 3 or more processes in a grid row or
+     * column, its parts sum vectors shorter than 32 over them (at least for
+     * the pairs near the left end of A).
+     */
+    bool stageSumsByHand() const
+    {
+        return referenceSumsByHand(0, std::max(m_layout.gridRows(), m_layout.gridCols()));
+    }
+
+    /// T as a dense n x n matrix (column-major, lower triangle) from @p d and @p e.
+    std::vector<double> denseT(const std::vector<double>& d, const std::vector<double>& e) const
+    {
+        std::vector<double> t(static_cast<std::size_t>(m_n * m_n), 0.0);
+        for (Index c = 0; c < m_n; ++c)
+        {
+            t[static_cast<std::size_t>(c + c * m_n)] = d[static_cast<std::size_t>(c)];
+            if (c >= 1)
+            {
+                t[static_cast<std::size_t>(c + (c - 1) * m_n)] = e[static_cast<std::size_t>(c)];
+            }
+            if (c >= 2)
+            {
+                t[static_cast<std::size_t>(c + (c - 2) * m_n)] = e[static_cast<std::size_t>(m_lde + c)];
+            }
+        }
+        return t;
+    }
+
+    /**
+     * The eigenvalues of the port's T within kSpectrumTolerance of those of
+     * the reference's, relative to the largest |eigenvalue| (LAPACK on rank
+     * 0, the verdict broadcast). Both T are orthogonally similar to A up to
+     * the backward error of the reduction, so their spectra agree to about
+     * n eps ||A||_2, while single entries of T (and the reflectors in A) can
+     * differ by far more where rounding differs along the stage.
+     */
+    void compareSpectra(const std::vector<double>& dReference, const std::vector<double>& eReference,
+                        const std::vector<double>& dPort, const std::vector<double>& ePort)
+    {
+        int rank = 0;
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        double relative = 0.0;
+        if (rank == 0)
+        {
+            std::vector<double> reference, port;
+            const Lapack::Int infoReference = Verification::serialEigensystem(m_n, denseT(dReference, eReference),
+                                                                              reference, nullptr);
+            const Lapack::Int infoPort = Verification::serialEigensystem(m_n, denseT(dPort, ePort), port, nullptr);
+            double difference = 0.0;
+            for (Index k = 0; k < m_n; ++k)
+            {
+                difference = std::max(difference, std::abs(port[static_cast<std::size_t>(k)] -
+                                                           reference[static_cast<std::size_t>(k)]));
+            }
+            const double scale = std::max(std::abs(reference.front()), std::abs(reference.back()));
+            relative = infoReference != 0 || infoPort != 0 ? std::numeric_limits<double>::infinity()
+                       : scale > 0.0                       ? difference / scale
+                                                           : difference;
+        }
+        MPI_Bcast(&relative, 1, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+        if (std::isfinite(relative))
+        {
+            m_largestStageDifference = std::max(m_largestStageDifference, relative);
+        }
+        std::ostringstream message;
+        message << "reduce(): eigenvalues of T beyond the tolerance: relative difference " << std::scientific
+                << std::setprecision(1) << relative;
+        Checks::check(relative <= kSpectrumTolerance, at(message.str()));
+    }
+
+    /// The invariants of compareWholeStage: trace and Frobenius norm of A (initial, @p a) and of T (@p d, @p e).
+    void checkInvariants(const std::vector<double>& a, const std::vector<double>& d, const std::vector<double>& e)
+    {
+        double sums[2] = {0.0, 0.0};  // trace, squared Frobenius norm of A
+        for (Index j = 0; j < m_layout.localCols(); ++j)
+        {
+            for (Index i = 0; i < m_layout.localRows(); ++i)
+            {
+                const double value = a[static_cast<std::size_t>(i + j * m_nm)];
+                sums[0] += m_layout.globalRow(i) == m_layout.globalCol(j) ? value : 0.0;
+                sums[1] += value * value;
+            }
+        }
+        MPI_Allreduce(MPI_IN_PLACE, sums, 2, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+        double trace = 0.0;
+        double frobenius = 0.0;
+        for (Index c = 0; c < m_n; ++c)
+        {
+            const double first = e[static_cast<std::size_t>(c)];
+            const double second = e[static_cast<std::size_t>(m_lde + c)];
+            trace += d[static_cast<std::size_t>(c)];
+            frobenius += d[static_cast<std::size_t>(c)] * d[static_cast<std::size_t>(c)] + 2.0 * first * first +
+                         2.0 * second * second;
+        }
+        const double traceDifference = std::abs(trace - sums[0]) / (std::sqrt(static_cast<double>(m_n) * sums[1]));
+        const double normDifference = std::abs(frobenius - sums[1]) / sums[1];
+        for (const double difference : {traceDifference, normDifference})
+        {
+            if (std::isfinite(difference))  // 0 / 0 for the zero matrix
+            {
+                m_largestInvariantDifference = std::max(m_largestInvariantDifference, difference);
+                Checks::check(difference <= kInvariantTolerance,
+                              at("reduce(): trace or Frobenius norm of T differs from A's"));
+            }
+        }
     }
 
 public:
@@ -756,6 +957,11 @@ public:
         double largestDifference = 0.0;  ///< the largest relative difference there
         double portSeconds = 0.0;       ///< time of the port's multiplyMatrix
         double referenceSeconds = 0.0;  ///< time of the reference's eigen_prd_au
+        Index stageExact = 0;           ///< stages whose reduce() equals eigen_prd's bit for bit
+        Index stageTolerance = 0;       ///< stages whose reduce() was compared by the eigenvalues of T
+        Index stageD23 = 0;             ///< stages where only reduce()'s invariants could be checked (D23)
+        double largestStageDifference = 0.0;      ///< the largest relative difference of those with tolerance
+        double largestInvariantDifference = 0.0;  ///< the largest relative difference of the invariants
 
         void add(const Summary& other)
         {
@@ -769,17 +975,25 @@ public:
             largestDifference = std::max(largestDifference, other.largestDifference);
             portSeconds += other.portSeconds;
             referenceSeconds += other.referenceSeconds;
+            stageExact += other.stageExact;
+            stageTolerance += other.stageTolerance;
+            stageD23 += other.stageD23;
+            largestStageDifference = std::max(largestStageDifference, other.largestStageDifference);
+            largestInvariantDifference = std::max(largestInvariantDifference, other.largestInvariantDifference);
         }
     };
 
-    /// The stage in lockstep with the reference, then the driver against eigen_prd.
-    Summary check()
+    /// If @p lockstep, the stage in lockstep with the reference; then the stage as a whole (compareWholeStage).
+    Summary check(bool lockstep)
     {
         const std::vector<double> a = m_a;
         const std::vector<double> d = m_d;
         const std::vector<double> e = m_e;
-        runLockstep();
-        compareWithWholeStage(a, d, e);
+        if (lockstep)
+        {
+            runLockstep();
+        }
+        compareWholeStage(a, d, e, lockstep);
         Summary summary;
         summary.panels = static_cast<Index>(m_panels.size());
         summary.d23Applied = m_d23Applied;
@@ -791,15 +1005,21 @@ public:
         summary.largestDifference = m_largestDifference;
         summary.portSeconds = m_portSeconds;
         summary.referenceSeconds = m_referenceSeconds;
+        summary.stageExact = m_stageExact;
+        summary.stageTolerance = m_stageTolerance;
+        summary.stageD23 = m_stageD23;
+        summary.largestStageDifference = m_largestStageDifference;
+        summary.largestInvariantDifference = m_largestInvariantDifference;
         return summary;
     }
 
-    /// A case: the matrix and its size, the block size.
+    /// A case: the matrix and its size, the block size; in lockstep, or only the stage as a whole.
     struct Case
     {
         Index n;
         Index blockSize;
         Matrix matrix;
+        bool lockstep;
     };
 
     /**
@@ -830,7 +1050,7 @@ public:
                 Log::fail("--n must be positive, --block-size even and positive", MPI_COMM_WORLD, 1);
             }
             orders = "C";
-            return {{singleN, singleBlockSize, Matrix::Random}};
+            return {{singleN, singleBlockSize, Matrix::Random, true}};
         }
 
         orders = "CR";
@@ -839,21 +1059,35 @@ public:
         {
             for (Index n = 1; n <= 100; ++n)
             {
-                cases.push_back({n, blockSize, Matrix::Random});
+                cases.push_back({n, blockSize, Matrix::Random, true});
             }
         }
         for (const Index n : {127, 128, 200, 301})
         {
-            cases.push_back({n, 48, Matrix::Random});
-            cases.push_back({n, 64, Matrix::Random});
+            cases.push_back({n, 48, Matrix::Random, true});
+            cases.push_back({n, 64, Matrix::Random, true});
         }
         for (const Matrix matrix : {Matrix::Zero, Matrix::Banded, Matrix::Ones})
         {
             for (const Index n : {1, 2, 3, 4, 5, 6, 7, 10, 17, 40})
             {
-                cases.push_back({n, 4, matrix});
+                cases.push_back({n, 4, matrix, true});
             }
-            cases.push_back({100, 16, matrix});
+            cases.push_back({100, 16, matrix, true});
+        }
+        // The stage as a whole only: every n mod 2 and n mod blockSize for
+        // the smaller block sizes, and sizes around the trailing update's
+        // blocks (96 rows, 32 columns per process; 4 x 96 rows on 4 x 5).
+        for (const Index blockSize : {2, 4, 16, 48, 64, 128})
+        {
+            for (Index n = 101; n <= 131; ++n)
+            {
+                cases.push_back({n, blockSize, Matrix::Random, false});
+            }
+            for (const Index n : {255, 256, 257, 300, 383, 384, 385, 500, 1000})
+            {
+                cases.push_back({n, blockSize, Matrix::Random, false});
+            }
         }
         return cases;
     }
@@ -879,7 +1113,7 @@ public:
                 cols = grid.cols();
                 for (const Case& c : cases)
                 {
-                    summary.add(PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check());
+                    summary.add(PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check(c.lockstep));
                 }
             }
             FortranStages::free();
@@ -903,12 +1137,19 @@ public:
         }
         std::ostringstream times;
         times << std::fixed << std::setprecision(3) << seconds[0] << " s, reference " << seconds[1] << " s";
+        double stageDifferences[2] = {summary.largestStageDifference, summary.largestInvariantDifference};
+        MPI_Allreduce(MPI_IN_PLACE, stageDifferences, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+        std::ostringstream stage;
+        stage << "reduce() against eigen_prd: " << summary.stageExact << " bit for bit, " << summary.stageTolerance
+              << " by the eigenvalues of T (largest relative difference " << std::scientific << std::setprecision(1)
+              << stageDifferences[0] << "), " << summary.stageD23
+              << " only by the invariants (D23); invariants of T within " << stageDifferences[1];
 
         const int result = Checks::summarise(
             "PentadiagonalReduction on a " + std::to_string(rows) + " x " + std::to_string(cols) + " grid, " +
             std::to_string(omp_get_max_threads()) + " thread(s), " + (EIGENEXA_REDUCTION_KERNEL_INTEL ? "Intel" : "generic") +
-            " kernel: " + std::to_string(orders.size() * cases.size()) +
-            " stages, " + std::to_string(summary.panels) + " panels in lockstep with the reference (D23 applied in " +
+            " kernel: " + std::to_string(orders.size() * cases.size()) + " stages; " + stage.str() + "; " +
+            std::to_string(summary.panels) + " panels in lockstep with the reference (D23 applied in " +
             std::to_string(summary.d23Applied) + " pair(s) on this process; the reference's v_x differs below the "
             "result in " + std::to_string(referenceBeyond) + " pair(s) on all processes together" + tolerance.str() +
             "); v := A u (" +

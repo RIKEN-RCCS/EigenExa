@@ -907,6 +907,9 @@ threads run on all threads of a region of their own (step 4.4).
 | `eigen_prd_local_2update`  | rank-2 update of the panel's columns left of the pair | `PentadiagonalReduction::updatePanel` |
 | `u0`, `u1`, `v0`, `v1` (`compute_v`, `local_2update`) | the pair's *second* and *first* column (k_1, k_1 - 1), unlike in `compute_u` | `uS`, `uF`, `vS`, `vF` |
 | `u_t(1:4, *)`, `g_g`, `LX` (`compute_v`) | the products, the 2 x 2 matrix G, rows per block | `m_updateProducts`, `gFF`, `gFS`, `gSS`, `gUU`, `kProductBlock` (1024) |
+| `eigen_common_2update` (`eigen_t1.F`) | the trailing update A := A - U V^T - V U^T after a panel | `PentadiagonalReduction::updateTrailingMatrix` |
+| `BLAS_CHUNK_M`, `BLAS_CHUNK_N`, `ii_step` (`common_2update`) | local rows and columns per block, the block counter | `kTrailingRowBlock` (96), `kTrailingColumnBlock` (32), the block's index |
+| `eigen_prd`, `eigen_prd_stub`, `eigen_prd_body` | the stage | `PentadiagonalReduction::reduce` |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 | `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
@@ -1320,7 +1323,7 @@ simplification there is a separate, measured step (3.5).
   overlap; S tiles without the reference's off-by-one, since it reads
   beyond V.)
 
-**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.5 done)*
+**Phase 4: pentadiagonal reduction** *(in progress: plan agreed, steps 4.0 to 4.6 done)*
 
 A = Q T Q^T with T pentadiagonal; A is overwritten by the Householder
 reflectors of Q (read by the back-transformation, phase 3), T is returned
@@ -1788,10 +1791,93 @@ state the stage passes through):
   probably because the corrections subtract the products over the
   previous columns from the pair's own (gFF - 2 cFF and so on), which
   amplifies rounding differences in the sums (not analysed further).
-- 4.6 The trailing update (`common_2update`) and the whole stage. Test:
-  d, e and A against `eigen_prd` for n = 1 .. 1000, even m in {2, 4, 16,
-  48, 64, 128}, both grid orders, 1, 2, 4, 5, 6 processes, 1, 2 and 3
-  threads.
+- 4.6 *(done)* The trailing update and the whole stage:
+  `PentadiagonalReduction::updateTrailingMatrix(a, lda, base, width)`
+  (`eigen_common_2update`, src/eigen_t1.F) and the public
+  `PentadiagonalReduction::reduce(a, lda, d, e, lde)` (`eigen_prd`).
+  - `updateTrailingMatrix`: after a panel, A := A - U V^T - V U^T on the
+    columns left of it, with the panel's width reflectors and update
+    vectors (u_x, v_x by row, u_y, v_y by column). By blocks as the
+    reference's loop type 2 (its type 1 is compiled out): the local columns
+    of the global columns < base in groups of 32 (`BLAS_CHUNK_N`), for
+    each group the local rows of the global rows <= its last column in
+    blocks of 96 (`BLAS_CHUNK_M`), and in each row block the group's
+    columns from the first whose global index is >= that of the block's
+    first row (the reference's `eigen_loop_start`, `_end` and
+    `eigen_translate_l2g` translated to `localRowCount`, `localColCount`,
+    `globalRow`, `globalCol`). The blocks cover the upper triangle and the
+    diagonal, and some elements below the diagonal (dead values, but
+    compared). Each block: two `dgemm` calls with k = width, A_b := A_b -
+    U_b V_b^T, then A_b := A_b - V_b U_b^T, as the reference. The blocks
+    are collected in the reference's order and dealt round-robin to the
+    threads (`schedule(static, 1)`, the reference's `mod(ii_step,
+    local_size) == local_rank`); each `dgemm` runs on one thread inside the
+    region, as in the reference and the back-transformation (step 3.3).
+    The arithmetic is the BLAS's: equal to the reference's only with the
+    same BLAS and the same block shapes, hence the reference's blocks.
+    Not ported: the Fujitsu chunk sizes (D17), the early return for
+    `i_base <= 0` (base >= 2 always) and the unused
+    `n = eigen_translate_g2l(i_base, 'Y')`.
+  - `reduce`: `initialise`; for each panel from the last to the first,
+    `loadPanel`, for each pair of columns from the right
+    `computeReflectors`, `multiplyMatrix`, `computeUpdateVectors`,
+    `updatePanel`, then `storePanel` and `updateTrailingMatrix`; finally
+    `finalise`. Called from one thread outside parallel regions (D24).
+    The reference's loop bounds simplify: k_3 = max(1, 3 (2 - i_block)) is
+    always 1 (i_block >= 2), so every panel's pairs run down to its first
+    two columns; the panels with m0 < 1 that the reference skips are not
+    enumerated (`panelCount`, step 4.2).
+  Test (`test_pentadiagonal_reduction`):
+  - lockstep: after every panel, the port's `updateTrailingMatrix` on
+    copies of the reference's state before `common_2update`; afterwards A
+    (the whole local array) and all buffers compared bit for bit;
+  - the whole stage: in every case, `reduce()` on the initial A, d, e
+    against `eigen_prd` called as a whole: A (the whole local array), d,
+    entries 0 .. n - 1 of both parts of e (the rest unchanged), bit for
+    bit. Exceptions: where the reference sums short vectors by hand
+    anywhere in the stage (icpx builds with 3 or more processes in a grid
+    row or column, `stageSumsByHand`), the eigenvalues of the port's T
+    within 1e-12 of those of the reference's T, relative to the largest
+    |eigenvalue| (dense LAPACK `dsyevd` on rank 0, as the other tests'
+    serial reference, `Verification::serialEigensystem`); where the
+    reference turns finite inputs into NaN (the all-ones matrix; D23 makes
+    the port's result differ), the port's d and e only finite. A first
+    try compared d, e and A entry by entry within 1e-11 relative to the
+    largest magnitude of each: on 3 x 4 (sandbox, reference emulating
+    icpx) n = 1000 with block size 2 failed, d differing by 1.1e-11 in 32
+    entries. The parts' rounding differences (at most 2.7e-14, step 4.5)
+    grow along the 500 pairs of the stage: the entries of T and the
+    reflectors can be ill-conditioned functions of A, the eigenvalues
+    are not (both T are orthogonally similar to A up to the
+    backward error of the reduction, about n eps ||A||_2).
+    And in every case T must keep A's invariants under the orthogonal
+    similarity: the trace (relative to sqrt(n) ||A||_F) and the squared
+    Frobenius norm (relative to itself) within 1e-12. This is the first
+    check that does not compare with the reference (for D23 the only one);
+  - cases: besides those of the lockstep (whose whole stage is now also
+    run through `reduce()`), the whole stage only for block sizes 2, 4,
+    16, 48, 64, 128 with n = 101 .. 131 (every n mod 2 and n mod m for the
+    smaller block sizes) and n = 255, 256, 257, 300, 383, 384, 385, 500,
+    1000 (around the trailing update's blocks: 96 local rows, 32 local
+    columns; 4 x 96 global rows on 4 x 5), both grid orders. The plan's
+    n = 1 .. 1000 for every block size costs 31 minutes on one process in
+    the sandbox (measured below; the stage is O(n^3), summed over n), and
+    much more on 20 processes, for every one of the 30 CTest runs.
+  Results in the sandbox: the generic build passes the 18 CTest runs on 1
+  to 6 processes (1, 2, 3 threads): every lockstep check, and `reduce()`
+  bit for bit equal to `eigen_prd` in all 1362 stages per run except the
+  two all-ones cases where D23 applies (on the grids where the reference
+  gets NaN there); invariants within 3.9e-14. The runs take about twice as
+  long as before (2 x 3 with 3 threads: 512 s instead of 285 s, close to
+  the CTest timeout of 600 s on this 2-core sandbox). With the reference
+  emulating icpx (Intel kernel variant): 1 x 3, 3 x 4 and 4 x 5 with 1
+  thread and 2 x 3 with 3 threads pass, all 1362 stages compared by the
+  eigenvalues (on 1 x 3 except the two D23 cases), largest relative
+  difference 1.5e-14 (on 3 x 4, 4 x 5 and 2 x 3 the reference's hand sums
+  keep the all-ones matrix finite, so D23 does not apply there).
+  Once, the plan's full set (n = 1 .. 1000, block sizes 2, 4, 16, 48, 64,
+  128, both grid orders, the whole stage only): on 1 x 1 all 12000 stages
+  bit for bit (31 minutes).
 - 4.7 Integration: `PentaSolver` calls `PentadiagonalReduction`;
   `FortranStages::reduction` goes. `test_penta_solver` stays bit for bit
   equal to `eigen_sx`. Benchmark on Kon's workstation, interleaved:

@@ -5,6 +5,7 @@
 #include "PentadiagonalReduction.hpp"
 
 #include "CachePadding.hpp"
+#include "Lapack.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
@@ -12,7 +13,9 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 namespace EigenExa
 {
@@ -830,6 +833,77 @@ void PentadiagonalReduction::updatePanel(Index base, Index column)
             w[r] = w[r] - uxS[r] * ySv - vxS[r] * ySu - uxF[r] * yFv - vxF[r] * yFu;
         }
     }
+}
+
+void PentadiagonalReduction::updateTrailingMatrix(double* a, Index lda, Index base, Index width)
+{
+    // The blocks (first local row, rows, first local column, columns) in
+    // the reference's order; the reference's loop bounds translated to
+    // 0-based local indices (its loop_end(g) = localCount(g), loop_start(g)
+    // = localCount(g - 1)).
+    std::vector<std::array<Index, 4>> blocks;
+    const Index columnEnd = m_layout.localColCount(base);
+    for (Index c0 = 0; c0 < columnEnd; c0 += kTrailingColumnBlock)
+    {
+        const Index c1 = std::min(c0 + kTrailingColumnBlock, columnEnd);
+        const Index rowEnd = m_layout.localRowCount(m_layout.globalCol(c1 - 1) + 1);
+        for (Index r0 = 0; r0 < rowEnd; r0 += kTrailingRowBlock)
+        {
+            const Index r1 = std::min(r0 + kTrailingRowBlock, rowEnd);
+            const Index first = std::max(c0, m_layout.localColCount(m_layout.globalRow(r0)));
+            if (first < c1)
+            {
+                blocks.push_back({r0, r1 - r0, first, c1 - first});
+            }
+        }
+    }
+
+    const MPI_Comm comm = m_grid.comm();
+    const Lapack::Int blasK = Lapack::toInt(width, "PentadiagonalReduction: panel width", comm);
+    const Lapack::Int blasLda = Lapack::toInt(lda, "PentadiagonalReduction: lda", comm);
+    const Lapack::Int blasLdv = Lapack::toInt(m_ldv, "PentadiagonalReduction: ldv", comm);
+    const double one = 1.0;
+    const double minusOne = -1.0;
+    const double* ux = m_ux.data();
+    const double* uy = m_uy.data();
+    const double* vx = m_vx.data();
+    const double* vy = m_vy.data();
+    const Index count = static_cast<Index>(blocks.size());
+
+#pragma omp parallel for schedule(static, 1)
+    for (Index b = 0; b < count; ++b)
+    {
+        const auto [r0, rows, c0, cols] = blocks[static_cast<std::size_t>(b)];
+        const Lapack::Int blasRows = static_cast<Lapack::Int>(rows);
+        const Lapack::Int blasCols = static_cast<Lapack::Int>(cols);
+        double* block = a + r0 + c0 * lda;
+        dgemm_("N", "T", &blasRows, &blasCols, &blasK, &minusOne, ux + r0, &blasLdv, vy + c0, &blasLdv, &one, block,
+               &blasLda, 1, 1);
+        dgemm_("N", "T", &blasRows, &blasCols, &blasK, &minusOne, vx + r0, &blasLdv, uy + c0, &blasLdv, &one, block,
+               &blasLda, 1, 1);
+    }
+}
+
+void PentadiagonalReduction::reduce(double* a, Index lda, double* d, double* e, Index lde)
+{
+    initialise(a, lda, d, e, lde);
+    for (Index panel = panelCount() - 1; panel >= 0; --panel)
+    {
+        const Index base = panelBase(panel);
+        const Index width = panelWidth(panel);
+        loadPanel(a, lda, base, width);
+        // The pairs from the right; column is the second column of a pair.
+        for (Index column = base + width - 1; column > base; column -= kHalfBandwidth)
+        {
+            computeReflectors(base, column, e, lde);
+            multiplyMatrix(a, lda, base, width, column);
+            computeUpdateVectors(base, width, column);
+            updatePanel(base, column);
+        }
+        storePanel(a, lda, base, width);
+        updateTrailingMatrix(a, lda, base, width);
+    }
+    finalise(a, lda, d, e, lde);
 }
 
 double PentadiagonalReduction::sumOverThreads(const double* first, Index stride, int threads)

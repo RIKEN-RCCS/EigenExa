@@ -9,12 +9,12 @@
  * the algorithm. On exit, A holds the Householder reflectors of Q (read by
  * BackTransformation), d the diagonal of T and e its two subdiagonals.
  *
- * Built step by step: so far the workspace, the panel enumeration, the data
- * movement around the panels (step 4.2: initialise, loadPanel, storePanel,
- * finalise), the pairs of reflectors (step 4.3: computeReflectors),
- * v := A u (step 4.4: multiplyMatrix) and its corrections (step 4.5:
- * computeUpdateVectors, updatePanel). The trailing update and reduce() (4.6)
- * follow.
+ * reduce() runs the whole stage. Its parts: the data movement around the
+ * panels (initialise, loadPanel, storePanel, finalise; step 4.2), the pairs
+ * of reflectors (computeReflectors, 4.3), v := A u (multiplyMatrix, 4.4),
+ * its corrections and the update of the panel (computeUpdateVectors,
+ * updatePanel, 4.5), and the update of the matrix left of the panel
+ * (updateTrailingMatrix, 4.6).
  *
  * OpenMP: every member is called from one thread, outside parallel regions;
  * the members that compute in parallel open their own regions, and all
@@ -296,6 +296,30 @@ protected:
      */
     void updatePanel(Index base, Index column);
 
+    /**
+     * @brief After the panel of global columns base .. base + width - 1:
+     *        A := A - U V^T - V U^T on the columns left of it (the
+     *        reference's eigen_common_2update, src/eigen_t1.F). Local; call
+     *        from one thread (it opens its own parallel region).
+     *
+     * U and V are the panel's width reflectors and update vectors (m_ux,
+     * m_vx in the row distribution, m_uy, m_vy in the column distribution).
+     * A is updated by blocks, as the reference (its loop type 2): the local
+     * columns of the global columns < base in groups of
+     * kTrailingColumnBlock; for each group, the local rows of the global
+     * rows <= its last column in blocks of kTrailingRowBlock, and in each
+     * row block the group's columns from the first whose global index is
+     * >= that of the block's first row. So the blocks cover the upper
+     * triangle and the diagonal, and also elements below the diagonal
+     * within a block (their values are dead: nothing reads A's lower
+     * triangle as data). Each block: A_b := A_b - U_b V_b^T, then
+     * A_b := A_b - V_b U_b^T, two dgemm calls with k = width (the BLAS's
+     * own rounding, so equal to the reference only with the same BLAS and
+     * the same blocks); the blocks dealt round-robin to the threads in
+     * this order, as the reference (which does not change the arithmetic).
+     */
+    void updateTrailingMatrix(double* a, Index lda, Index base, Index width);
+
 private:
     /**
      * Whether the matrix-vector kernel is the reference's Intel variant
@@ -339,6 +363,12 @@ private:
 
     /// Two vectors packed for one reduction (the reference's u_t, v_t in eigen_prd_au); 2 m_ldv.
     std::vector<double> m_packed;
+
+    /// Local rows per block of updateTrailingMatrix (the reference's BLAS_CHUNK_M; Fujitsu's not ported, D17).
+    static constexpr Index kTrailingRowBlock = 96;
+
+    /// Local columns per group of updateTrailingMatrix (the reference's BLAS_CHUNK_N).
+    static constexpr Index kTrailingColumnBlock = 32;
 
     /// Rows per block of the sums in computeUpdateVectors (the reference's LX in eigen_prd_compute_v).
     static constexpr Index kProductBlock = 1024;
@@ -434,6 +464,28 @@ public:
 
     PentadiagonalReduction(const PentadiagonalReduction&) = delete;
     PentadiagonalReduction& operator=(const PentadiagonalReduction&) = delete;
+
+    /**
+     * @brief Reduces A to pentadiagonal form (the reference's eigen_prd).
+     *        Collective over the grid; call from one thread, outside
+     *        parallel regions.
+     *
+     * initialise(); for each panel, from the last to the first: loadPanel(),
+     * for each pair of its columns from the right computeReflectors(),
+     * multiplyMatrix(), computeUpdateVectors() and updatePanel(), then
+     * storePanel() and updateTrailingMatrix(); finally finalise().
+     *
+     * @param a    The local array of the symmetric A (its upper triangle
+     *             and diagonal are read; distributed as m_layout, leading
+     *             dimension @p lda). On exit: the Householder reflectors of
+     *             Q (read by BackTransformation) and the original diagonal.
+     * @param d    n elements: the diagonal of T, on every process.
+     * @param e    The two subdiagonals of T, on every process: e(c) =
+     *             T(c - 1, c) for c = 1 .. n - 1 and e(lde + c) = T(c - 2, c)
+     *             for c = 2 .. n - 1; e(0), e(lde), e(lde + 1) = 0.
+     * @param lde  Offset of the second subdiagonal in @p e, >= n.
+     */
+    void reduce(double* a, Index lda, double* d, double* e, Index lde);
 };
 
 }  // namespace EigenExa
