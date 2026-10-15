@@ -2027,7 +2027,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, step 5.0 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, step 5.0 done)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2119,7 +2119,7 @@ the suites (section 3, item 8).
   n = 10000 on 2 x 2 with 2 threads (Kon), to know where the 14.9 s go
   (`pdgemm`, `dlaed4`, the redistribution, ...). Decisions D25 to D28
   settled.
-  *(delivered; awaiting Kon's test run and the baseline)* The reference's
+  *(done)* The reference's
   parts callable from the tests (`tests/reference/ReferenceShim.f90`,
   declared in `Reference.hpp`): `eigenexa_reference_blacs_context`,
   `_pdlaedz`, `_pdlaed2`, `_pdlaed3`, `_lapack_eigen2`, `_pdlasrt`,
@@ -2178,6 +2178,31 @@ the suites (section 3, item 8).
     baseline is repeated with it:
     `mpiexec -n 4 -env OMP_NUM_THREADS 2 test_divide_and_conquer --n 10000`
     (the run also reduces A once with the reference, about 21 s).
+  - Kon's run with the "reduced" kind: all tests pass, no crash. Baseline,
+    the reduced T of the test matrix (seed 1), n = 10000, 2 x 2, 2
+    threads (maximum over the processes):
+
+    | part | time [s] | share |
+    |------|----------|-------|
+    | `pdgemm` (Q := Q2 U of the merges) | 13.100 | 88 % |
+    | secular equation (`my_pdlaed3`, `dlaed4`) | 0.827 | 5.6 % |
+    | deflation (`my_pdlaed2`) | 0.237 | 1.6 % |
+    | `pdlaset` (U := I) | 0.172 | 1.2 % |
+    | redistribution (`dc_redist1`, `dc_redist2`) | 0.156 | 1.0 % |
+    | sort (`my_pdlasrt`) | 0.153 | 1.0 % |
+    | copies of deflated columns | 0.028 | 0.2 % |
+    | leaves (`dsyevd`), their sum, z, tearing, scaling, broadcast | 0.033 | 0.2 % |
+    | driver total | 14.897 | |
+    | `eigen_dcx` as a whole | 14.783 | |
+
+    The driver takes the reference's time within 1 % (the D&C in the
+    solver: 14.9 s, "After phase 4"), so the breakdown stands for the
+    reference. The D&C is the merges' `pdgemm` calls: ScaLAPACK's, which
+    the port keeps (D25), so the port's D&C should take the reference's
+    time whatever its own code does; the code the port rewrites
+    (orchestration, deflation, the secular equation's distribution, sort,
+    redistribution) is about 1.6 s, the leaves and the tearing are
+    negligible. Phase 8 candidates follow from it (below).
 - 5.1 Skeleton: `DivideAndConquer` (workspace, Q's descriptor on the
   `ProcessGrid`'s BLACS context), the block-cyclic index class (D25),
   tested against ScaLAPACK's tools for many n, nb, grids.
@@ -2233,6 +2258,15 @@ they are found:
   before orthogonalisation). Backward stable and the textbook test, but
   it changes results for nearly dependent pairs, and the constant c is a
   choice to justify (LAPACK's `dlarfg` keeps the exact test).
+- D&C, the merges' `pdgemm` (from step 5.0: 13.1 of 14.9 s at
+  n = 10000 on 2 x 2). The update Q := Q2 U of a merge multiplies by a U
+  with known structure (identity on the deflated columns, zero blocks
+  between the two halves by column type, the reason for the reference's
+  `nn1`, `nn2` ranges), which a general `pdgemm` on the 2D block-cyclic
+  layout (D25) exploits only partly; options: local `dgemm` on the
+  blocks that are not zero, with the communication done once per merge;
+  another layout for Q during the D&C; fewer, larger updates (both
+  rank-one updates of a merge applied together).
 
 *Without the reference* (Kon, step 4.4 review). Once the whole solver is
 C++ and established against the reference, phase 8 drops the comparison
