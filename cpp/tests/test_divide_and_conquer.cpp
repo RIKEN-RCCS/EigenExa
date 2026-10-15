@@ -12,13 +12,20 @@
  * dc_redist2) are called through the test shim, on the threads the
  * reference uses: my_pdlaedz and my_pdlaed3 on all threads of a parallel
  * region of their own (in the reference: regions in my_pdlaed0 and
- * my_pdlaed1), the others on the main thread. Step 5.0: the driver alone;
- * from step 5.1 on, the port's parts run before the reference's on copies of
- * their inputs and are compared bit for bit (doc/C++PORT.md, phase 5).
+ * my_pdlaed1), the others on the main thread. As the port's parts are
+ * added, they run before the reference's on copies of their inputs and are
+ * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks (step 5.0): the driver's eigenvalues, its Z (the whole local array,
- * padding included) and its info equal those of eigen_dcx called as a whole
- * (FortranStages::divideAndConquer), bit for bit.
+ * Checks so far (steps 5.0, 5.1):
+ *  - the driver's eigenvalues, its Z (the whole local array, padding
+ *    included) and its info equal those of eigen_dcx called as a whole
+ *    (FortranStages::divideAndConquer), bit for bit;
+ *  - the port's layout of Q (block size, local rows and columns, leading
+ *    dimension, storage columns), its descriptor (but its BLACS context)
+ *    and its workspace sizes equal the reference's.
+ *
+ * The test class derives from DivideAndConquer: the port's parts and
+ * buffers are its protected members.
  *
  * Cases: pentadiagonal T generated directly (no reduction), in the input
  * format of eigen_dcx (e(i) = T(i, i + 1), e(lde + i) = T(i, i + 2), 0-based,
@@ -44,6 +51,7 @@
 #include "Checks.hpp"
 #include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/Log.hpp"
+#include "DivideAndConquer.hpp"
 #include "FortranStages.hpp"
 #include "Lapack.hpp"
 #include "Math.hpp"
@@ -67,7 +75,7 @@ namespace EigenExa::Testing
 {
 
 /// One run of the stage: the reference's eigen_dcx as a whole and the lockstep driver.
-class DivideAndConquerTest
+class DivideAndConquerTest : public DivideAndConquer
 {
 public:
     /// The kinds of T (see the file comment).
@@ -121,10 +129,10 @@ private:
     static constexpr int kLeafSize = 64;
 
     const std::string m_where;
-    const int m_n;
+    const int m_n32;             ///< n for the reference
     const int m_lde;
     const LocalLayout m_layout;  ///< the element-cyclic layout of Z (back-transformation block size 128)
-    const int m_ldz;
+    const int m_ldz32;           ///< ldz for the reference
     const int m_context;         ///< the reference's BLACS context
     int m_nprow = 1, m_npcol = 1, m_myrow = 0, m_mycol = 0;
     int m_rank = 0;
@@ -163,16 +171,16 @@ private:
      */
     void reduceTestMatrix(std::uint64_t seed)
     {
-        std::vector<double> a = TestMatrix::local(m_n, seed, m_layout, m_layout.ld());
+        std::vector<double> a = TestMatrix::local(m_n32, seed, m_layout, m_layout.ld());
         std::vector<double> e(static_cast<std::size_t>(2 * m_lde));
-        m_d.assign(static_cast<std::size_t>(m_n), 0.0);
-        eigenexa_reference_prd(m_n, a.data(), m_ldz, m_d.data(), e.data(), m_lde, 48);
+        m_d.assign(static_cast<std::size_t>(m_n32), 0.0);
+        eigenexa_reference_prd(m_n32, a.data(), m_ldz32, m_d.data(), e.data(), m_lde, 48);
         m_e.assign(static_cast<std::size_t>(2 * m_lde), 0.0);
-        for (int i = 0; i + 1 < m_n; ++i)
+        for (int i = 0; i + 1 < m_n32; ++i)
         {
             m_e[static_cast<std::size_t>(i)] = e[static_cast<std::size_t>(i + 1)];
         }
-        for (int i = 0; i + 2 < m_n; ++i)
+        for (int i = 0; i + 2 < m_n32; ++i)
         {
             m_e[static_cast<std::size_t>(m_lde + i)] = e[static_cast<std::size_t>(m_lde + i + 2)];
         }
@@ -187,14 +195,14 @@ private:
             return;
         }
         const auto element = [seed](Index i, Index j) { return TestMatrix::element(seed, i, j); };
-        m_d.assign(static_cast<std::size_t>(m_n), 0.0);
+        m_d.assign(static_cast<std::size_t>(m_n32), 0.0);
         m_e.assign(static_cast<std::size_t>(2 * m_lde), 0.0);
-        for (Index i = 0; i < m_n; ++i)
+        for (Index i = 0; i < m_n32; ++i)
         {
             const auto k = static_cast<std::size_t>(i);
             double d = element(i, i);
-            double first = i + 1 < m_n ? element(i, i + 1) : 0.0;
-            double second = i + 2 < m_n ? element(i, i + 2) : 0.0;
+            double first = i + 1 < m_n32 ? element(i, i + 1) : 0.0;
+            double second = i + 2 < m_n32 ? element(i, i + 2) : 0.0;
             switch (kind)
             {
             case Kind::Random:
@@ -234,11 +242,11 @@ private:
                 break;
             }
             m_d[k] = d;
-            if (i + 1 < m_n)
+            if (i + 1 < m_n32)
             {
                 m_e[k] = first;
             }
-            if (i + 2 < m_n)
+            if (i + 2 < m_n32)
             {
                 m_e[static_cast<std::size_t>(m_lde) + k] = second;
             }
@@ -248,6 +256,28 @@ private:
     // ---- The lockstep driver: eigen_dcx, my_pdsxedc, my_pdlaed0, my_pdlaed1 ----
     // Written with the reference's 1-based indices; Fortran arrays are
     // accessed through the lambdas named as in the reference.
+
+    /**
+     * The port's layout of Q, its descriptor and workspace sizes (step 5.1)
+     * against the reference's (eigen_dcx): the descriptor without its
+     * context (the port's is the ProcessGrid's BLACS context, the
+     * reference's its own, on the same grid).
+     */
+    void compareWorkspace(int nb, int np, int nq, int lddz, int lddw, const int* descz, int lwork, int liwork)
+    {
+        Checks::check(m_blockSize == nb && m_localRows == np && m_localCols == nq,
+                      at("block size, local rows or columns of Q"));
+        Checks::check(m_ldq == lddz && m_qColumns == lddw && qSize() == Index{lddz} * lddw,
+                      at("Q's leading dimension or storage columns"));
+        bool same = true;
+        for (int k = 0; k < Lapack::kDescriptorLength; ++k)
+        {
+            same = same && (k == 1 || m_descQ[k] == descz[k]);
+        }
+        Checks::check(same, at("Q's descriptor"));
+        Checks::check(static_cast<Index>(m_work.size()) == lwork && static_cast<Index>(m_iwork.size()) == liwork,
+                      at("workspace sizes"));
+    }
 
     /// my_pdlaed1 (src/my_pdlaed1.F): one rank-one update of a merge.
     void pdlaed1(int n, int n1, double* d, int id, double* q, int iq, int jq, const int* descq, double rho,
@@ -634,9 +664,9 @@ private:
     int dcx(double* d, double* e, double* z)
     {
         const double start = MPI_Wtime();
-        const int n = m_n;
+        const int n = m_n32;
         const int nvec = n;
-        const int ldz = m_ldz;
+        const int ldz = m_ldz32;
         const int zero = 0;
         const int nb = std::min(kLeafSize, n);
         const int np = numroc_(&n, &nb, &m_myrow, &zero, &m_nprow);
@@ -652,6 +682,7 @@ private:
         descinit_(descz, &n, &n, &nb, &nb, &zero, &zero, &m_context, &lddz, &info);
         const int lwork = std::max({1 + 6 * n + 2 * np * (nq + std::max(nq, nb)), lddz * lddw, ldz * nx});
         const int liwork = 2 + 7 * n + 8 * m_npcol;
+        compareWorkspace(nb, np, nq, lddz, lddw, descz, lwork, liwork);
         std::vector<double> work(static_cast<std::size_t>(lwork));
         std::vector<int> iwork(static_cast<std::size_t>(liwork));
         std::fill(z, z + static_cast<std::size_t>(lddz) * lddw, 0.0);
@@ -721,11 +752,12 @@ public:
     }
 
     DivideAndConquerTest(const ProcessGrid& grid, char order, int n, Kind kind)
-        : m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", " + nameOf(kind)),
-          m_n(n),
+        : DivideAndConquer(grid, n, LocalLayout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128).ld()),
+          m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", " + nameOf(kind)),
+          m_n32(n),
           m_lde(static_cast<int>(Math::roundUp(n, 4))),
           m_layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128),
-          m_ldz(static_cast<int>(m_layout.ld())),
+          m_ldz32(static_cast<int>(m_layout.ld())),
           m_context(eigenexa_reference_blacs_context())
     {
         blacs_gridinfo_(&m_context, &m_nprow, &m_npcol, &m_myrow, &m_mycol);
@@ -745,8 +777,8 @@ public:
 
         std::vector<double> wReference = m_d, eReference = m_e, zReference(zSize, kMarker);
         const double start = MPI_Wtime();
-        const int infoReference =
-            FortranStages::divideAndConquer(m_n, wReference.data(), eReference.data(), m_lde, zReference.data(), m_ldz);
+        const int infoReference = FortranStages::divideAndConquer(m_n32, wReference.data(), eReference.data(), m_lde,
+                                                                  zReference.data(), m_ldz32);
         m_times.reference += MPI_Wtime() - start;
 
         std::vector<double> w = m_d, e = m_e, z(zSize, kMarker);

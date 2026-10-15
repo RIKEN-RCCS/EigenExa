@@ -1019,7 +1019,9 @@ are compared in the step.
 | `my_pdlaed0`, `my_pdlaed1` | tearing, leaves and merges; one rank-one update of a merge | (phase 5) |
 | `my_pdlaedz`, `my_pdlaed2`, `my_pdlaed3` | the vector z of an update; deflation; secular equation and eigenvectors | (phase 5) |
 | `lapack_eigen2`, `my_pdlasrt`, `dc_redist1`, `dc_redist2` | a leaf (`dsyevd`); the final sort; the redistribution of Q to Z | (phase 5) |
-| `HBW`, `eigen_NB` (64)     | half-bandwidth of T (2); block size of Q and leaf size | `kHalfBandwidth`; (phase 5) |
+| `HBW`, `eigen_NB` (64)     | half-bandwidth of T (2); block size of Q and leaf size | `DivideAndConquer::kHalfBandwidth`, `kLeafSize` |
+| `eigen_dcx`'s `nb`, `np`, `nq`, `lddz`, `lddw`, `descz`, `work`, `iwork` | Q's block size, local rows and columns, leading dimension, storage columns, descriptor; workspace | `DivideAndConquer::m_blockSize`, `m_localRows`, `m_localCols`, `m_ldq`, `m_qColumns`, `m_descQ`, `m_work`, `m_iwork` |
+| `NUMROC`, `INDXG2P`, `INDXG2L`, `INDXL2G`, `INFOG1L` (ScaLAPACK tools, 1-based) | one dimension of a block-cyclic distribution | `BlockCyclic::localCount`, `owner`, `localIndex`, `globalIndex`, `localCount` (0-based) |
 | `nm` (`trbakwy`)           | leading dimension of a block of reflectors V      | `BackTransformation::blockLeadingDimension` |
 | `trbk_buf`                 | receive buffer of the gather                      | `m_gathered`              |
 | `eigen_trbakwy_block_body` | applies one block of reflectors                   | `BackTransformation::applyBlock` |
@@ -2027,7 +2029,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, step 5.0 done)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, step 5.0 done, 5.1 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2206,6 +2208,31 @@ the suites (section 3, item 8).
 - 5.1 Skeleton: `DivideAndConquer` (workspace, Q's descriptor on the
   `ProcessGrid`'s BLACS context), the block-cyclic index class (D25),
   tested against ScaLAPACK's tools for many n, nb, grids.
+  *(delivered; awaiting Kon's test run)* `BlockCyclic` (src/BlockCyclic.hpp):
+  one dimension of a block-cyclic distribution (block size, number of
+  processes, source process) with 0-based `owner` (INDXG2P), `localIndex`
+  (INDXG2L), `globalIndex` (INDXL2G) and `localCount` (NUMROC; also
+  INFOG1L's local index of the first own index >= g, and INFOG2L is
+  INFOG1L in both dimensions), in `Index` arithmetic. Test
+  `test_block_cyclic` (CTest `block_cyclic`, no MPI): against ScaLAPACK's
+  tools for block sizes 1, 2, 3, 7, 64, 1 .. 7 processes and every
+  source, all indices up to 3 rounds of blocks, `globalIndex` as the
+  inverse of `owner` and `localIndex`; beyond 32 bits against the
+  definitions. `DivideAndConquer` (src/DivideAndConquer.hpp): the
+  skeleton, constructed for n and the caller's ldz: Q's row and column
+  distributions (block size min(64, n), source 0), its local rows and
+  columns, leading dimension (`m_ldq`, the reference's lddz) and storage
+  columns (lddw), its ScaLAPACK descriptor on the `ProcessGrid`'s BLACS
+  context (D25), and the workspace with the reference's sizes (`m_work`,
+  `m_iwork`; the integers as `Index`; the sizes may change with the
+  steps, e.g. the redistribution of D28). `test_divide_and_conquer` now
+  derives from `DivideAndConquer` and checks, in every case, these values
+  against those of the driver's `eigen_dcx` (the descriptor without its
+  context: the reference has its own BLACS context on the same grid,
+  whose coordinates the test compares with the `ProcessGrid`'s). The
+  declarations of INDXG2P, INDXG2L, INDXL2G (used by the test) are in
+  `Lapack.hpp`. Smoke test (section 3, item 8): `test_block_cyclic`, and
+  `test_divide_and_conquer` on 1 process with 1 and 2 threads.
 - 5.2 Scaling, tearing and leaves (`my_pdsxedc`'s scaling, `my_pdlaed0`
   up to the leaves' eigenvalues).
 - 5.3 The vector z of a rank-one update (`my_pdlaedz`, both stages) and

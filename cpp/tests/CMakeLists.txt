@@ -66,6 +66,12 @@ add_executable(test_math test_math.cpp)
 target_link_libraries(test_math PRIVATE eigenexa_test_support)
 add_test(NAME math COMMAND test_math)
 
+# --- One dimension of a block-cyclic distribution (src/BlockCyclic.hpp;
+# roadmap step 5.1), against ScaLAPACK's index tools.
+add_executable(test_block_cyclic test_block_cyclic.cpp)
+target_link_libraries(test_block_cyclic PRIVATE eigenexa_test_support)
+add_test(NAME block_cyclic COMMAND test_block_cyclic)
+
 # --- LocalLayout (include/EigenExa/LocalLayout.hpp) and the cache padding.
 add_executable(test_local_layout test_local_layout.cpp)
 target_link_libraries(test_local_layout PRIVATE eigenexa_test_support)

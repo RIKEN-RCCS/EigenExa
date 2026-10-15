@@ -117,6 +117,18 @@ void infog2l_(const Lapack::Int* grindx, const Lapack::Int* gcindx, const Lapack
               const Lapack::Int* mycol, Lapack::Int* lrindx, Lapack::Int* lcindx, Lapack::Int* rsrc,
               Lapack::Int* csrc);
 
+/// INDXG2P: the process owning the global index indxglob (1-based) in one dimension.
+Lapack::Int indxg2p_(const Lapack::Int* indxglob, const Lapack::Int* nb, const Lapack::Int* iproc,
+                     const Lapack::Int* isrcproc, const Lapack::Int* nprocs);
+
+/// INDXG2L: the local index (1-based) of the global index indxglob on its owner.
+Lapack::Int indxg2l_(const Lapack::Int* indxglob, const Lapack::Int* nb, const Lapack::Int* iproc,
+                     const Lapack::Int* isrcproc, const Lapack::Int* nprocs);
+
+/// INDXL2G: the global index (1-based) of the local index indxloc on process iproc.
+Lapack::Int indxl2g_(const Lapack::Int* indxloc, const Lapack::Int* nb, const Lapack::Int* iproc,
+                     const Lapack::Int* isrcproc, const Lapack::Int* nprocs);
+
 /// INFOG1L: local index and owner of the global index gindx in one dimension (1-based).
 void infog1l_(const Lapack::Int* gindx, const Lapack::Int* nb, const Lapack::Int* nprocs,
               const Lapack::Int* myroc, const Lapack::Int* isrcproc, Lapack::Int* lindx, Lapack::Int* rocsrc);

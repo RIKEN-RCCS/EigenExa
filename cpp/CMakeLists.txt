@@ -209,7 +209,9 @@ configure_file(include/EigenExa/Config.hpp.in
 
 add_library(EigenExaPenta
     src/BackTransformation.cpp
+    src/BlockCyclic.cpp
     src/CachePadding.cpp
+    src/DivideAndConquer.cpp
     src/LocalLayout.cpp
     src/Log.cpp
     src/MPI.cpp
