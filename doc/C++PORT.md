@@ -2517,6 +2517,35 @@ production inside a dedicated communicator.
   cases of the lockstep test), and the test passes on 1, 2, 4 and 6
   processes. The reference must be rebuilt (`make -C src && make -C src
   install`).
+- **The reduction also writes past its work buffer `u_t`** (found in step
+  5.1; **fixed in the reference**). The same mechanism as `v_t`:
+  `eigen_prd_stub` allocates `u_t` with `l_array_1 = max(max(m, 2) ny,
+  nx + 4 m + 6)` elements (ny = nz max(rows, cols)) plus the slack of
+  `n_columns`, shortened by a run-dependent alignment offset (`offset5`),
+  and `eigen_prd_au_body2` writes `u_t(1:x_pos, 1:2)` with leading
+  dimension nv (`eigen_prd_t2.F` around line 1005), up to nv + x_pos
+  elements, x_pos <= nx. Exceeded for small block sizes on grids with 2 or
+  more grid rows: on the CTest grids for n <= 1000 by up to 82 doubles
+  (m = 2: 58 at n = 101 on 3 x 4, 65 at n = 114 on 4 x 5; m = 4 a few),
+  computed from the sizes. The fix of `v_t` covered 1 and 2 processes,
+  where valgrind had been run, and there `u_t` is large enough.
+
+  How it showed: after step 4.6 (which runs the whole `eigen_prd` in every
+  case of the lockstep test, including the new cases with m = 2 and
+  n = 101 .. 131), rare segfaults on rank 0 on Kon's Linux workstation
+  (`pentadiagonal_reduction.np20.threads1` once, then
+  `.np12.threads1` and `.np20.threads3` in one run of the suite; not
+  reproduced in about 50 runs in between). The core dumps: inside
+  tbbmalloc's large-object cache, called from `allocate`
+  (`eigen_prd.F:204`, n = 101, 3 x 4) and `deallocate` (`:267`, n = 114,
+  4 x 5) in `eigen_prd_stub`, with garbage sizes: a heap corrupted by an
+  earlier call. The lockstep part of the test cannot hit it (its `u_t`
+  has 1024 spare elements).
+
+  Fix (Kon, step 5.1 review), one line in `eigen_prd_stub`:
+  `l_array_1 = MAX(l_array_1, 2*nv)` (nv + x_pos <= 2 nv). It only
+  enlarges the buffer, so the arithmetic does not change. The reference
+  must be rebuilt (`make -C src && make -C src install`).
 
 ### After phase 2 (C++ scaling)
 

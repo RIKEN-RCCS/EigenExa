@@ -200,6 +200,9 @@
 !     eigen_prd_au uses v_t as v_t(1:nv,1:2) (C++ port, step 4.4: heap
 !     overflow for small block sizes and on 1 x p grids otherwise)
       l_array_2 = MAX(l_array_2, 2*nv)
+!     eigen_prd_au_body2 uses u_t as u_t(1:nv,1:2) too (C++ port, step 5.1:
+!     heap overflow for small block sizes on grids with 2 or more rows)
+      l_array_1 = MAX(l_array_1, 2*nv)
 
       allocate(
      &     w(1:nm*m_orig+n_columns),
