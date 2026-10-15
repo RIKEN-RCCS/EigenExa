@@ -14,7 +14,8 @@
  * Built step by step: so far the layout of Q, its ScaLAPACK descriptor and
  * the workspace, with the reference's sizes (step 5.1); the scaling of T,
  * the subproblem tree, the tearing of T into leaves and the leaves'
- * eigensystems (step 5.2).
+ * eigensystems (step 5.2); the vectors of a merge's rank-one updates and
+ * their z (step 5.3).
  *
  * OpenMP: as PentadiagonalReduction (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
@@ -145,6 +146,46 @@ protected:
      *           diagonal blocks are written.
      */
     void solveLeaves(double* d, const double* e, Index lde, double* q);
+
+    /**
+     * @brief The vectors of a merge's rank-one updates (my_pdlaed0): the
+     *        coupling block at @p boundary split as in tear()
+     *        (splitCoupling), v = [U; V] column by column: v[0 .. 3] for the
+     *        first update, v[4 .. 7] for the second (the reference's
+     *        V(HBW + HBW, HBW), with V(j, k) = U(j, k) and V(HBW + j, k) =
+     *        VT(k, j)).
+     * @param boundary  Global row (0-based) where the merge's second half starts.
+     */
+    void mergeVectors(const double* e, Index lde, Index boundary, double (&v)[8]) const;
+
+    /**
+     * @brief The vector z of one rank-one update of a merge (my_pdlaedz):
+     *        z = Q^T x restricted to the merge's columns, for the x that is
+     *        zero but at the rows next to the merge's boundary. The merged
+     *        subproblem has the global rows and columns first .. first +
+     *        size - 1, its first half the first @p firstHalf of them.
+     *  - stage 1 (the first update): z_j = v[0] Q(b - 2, j) + v[1] Q(b - 1, j)
+     *    for the columns j of the first half and v[2] Q(b, j) + v[3]
+     *    Q(b + 1, j) for those of the second (b = first + firstHalf);
+     *  - stage 2 (the second): z_j = v[0] Q(b - 2, j) + v[1] Q(b - 1, j) +
+     *    v[2] Q(b, j) + v[3] Q(b + 1, j) for all columns j.
+     * Each process adds the terms of its rows of Q, in this order, for its
+     * columns (the first term assigned, the others added; a process without
+     * the first row of a sum starts from 0, as the reference), then z is
+     * summed over all processes (MPI::allreduceIdentical; an entry has at
+     * most two nonzero terms, from the grid rows of b - 1 and b).
+     * @param q  Q's local array.
+     * @param z  Output: size entries, on every process.
+     */
+    void formZ(Index stage, Index first, Index size, Index firstHalf, const double* q, const double* v,
+               double* z) const;
+
+    /**
+     * @brief z := z / |z| (dnrm2, dscal as my_pdlaed0); returns rho = |z|^2,
+     *        or 0 with z unchanged if |z| = 0 (the reference then skips the
+     *        update).
+     */
+    static double normaliseZ(Index size, double* z);
 
 public:
     /**

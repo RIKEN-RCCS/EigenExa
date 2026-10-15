@@ -202,4 +202,72 @@ void DivideAndConquer::solveLeaves(double* d, const double* e, Index lde, double
     MPI::allreduceIdentical(d, m_n, MPI_SUM, comm);
 }
 
+void DivideAndConquer::mergeVectors(const double* e, Index lde, Index boundary, double (&v)[8]) const
+{
+    double u[4], vt[4];
+    splitCoupling(e, lde, boundary, u, vt);
+    for (Index k = 0; k < kHalfBandwidth; ++k)
+    {
+        for (Index j = 0; j < kHalfBandwidth; ++j)
+        {
+            v[j + k * 2 * kHalfBandwidth] = u[j + k * kHalfBandwidth];
+            v[kHalfBandwidth + j + k * 2 * kHalfBandwidth] = vt[k + j * kHalfBandwidth];
+        }
+    }
+}
+
+void DivideAndConquer::formZ(Index stage, Index first, Index size, Index firstHalf, const double* q, const double* v,
+                             double* z) const
+{
+    std::fill(z, z + size, 0.0);
+    const Index boundary = first + firstHalf;
+
+    // The terms of rows first, .., in order, for the columns [begin, end):
+    // z_j (=, then +=) coefficient Q(row, j) where this process owns row.
+    const auto addRows = [&](Index firstRow, Index rows, const double* coefficients, Index begin, Index end)
+    {
+        for (Index k = 0; k < rows; ++k)
+        {
+            const Index row = firstRow + k;
+            if (m_rowDistribution.owner(row) != m_grid.myRow())
+            {
+                continue;
+            }
+            const double* qRow = q + m_rowDistribution.localIndex(row);
+            const Index localEnd = m_colDistribution.localCount(end, m_grid.myCol());
+            for (Index c = m_colDistribution.localCount(begin, m_grid.myCol()); c < localEnd; ++c)
+            {
+                double& entry = z[m_colDistribution.globalIndex(c, m_grid.myCol()) - first];
+                const double term = coefficients[k] * qRow[c * m_ldq];
+                entry = k == 0 ? term : entry + term;
+            }
+        }
+    };
+
+    if (stage == 1)
+    {
+        addRows(boundary - kHalfBandwidth, kHalfBandwidth, v, first, boundary);
+        addRows(boundary, kHalfBandwidth, v + kHalfBandwidth, boundary, first + size);
+    }
+    else
+    {
+        addRows(boundary - kHalfBandwidth, 2 * kHalfBandwidth, v, first, first + size);
+    }
+    MPI::allreduceIdentical(z, size, MPI_SUM, m_grid.comm());
+}
+
+double DivideAndConquer::normaliseZ(Index size, double* z)
+{
+    const Lapack::Int n = static_cast<Lapack::Int>(size);
+    const Lapack::Int one = 1;
+    const double norm = dnrm2_(&n, z, &one);
+    if (norm == 0.0)
+    {
+        return 0.0;
+    }
+    const double scale = 1.0 / norm;
+    dscal_(&n, &scale, z, &one);
+    return norm * norm;
+}
+
 }  // namespace EigenExa

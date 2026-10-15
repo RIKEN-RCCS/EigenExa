@@ -2029,7 +2029,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0, 5.1 done, 5.2 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.2 done, 5.3 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2239,7 +2239,7 @@ the suites (section 3, item 8).
   the reference (section 6, "Other reference bugs").
 - 5.2 Scaling, tearing and leaves (`my_pdsxedc`'s scaling, `my_pdlaed0`
   up to the leaves' eigenvalues).
-  *(delivered; awaiting Kon's test run)* New members of
+  *(done)* New members of
   `DivideAndConquer`:
   - `scaleT` (`my_pdsxedc`): the norm of `dlanst('M')` over d and the
     first subdiagonal (NaN taken as 0), d and both subdiagonals scaled by
@@ -2269,8 +2269,37 @@ the suites (section 3, item 8).
   driver's inputs, afterwards compared bit for bit: the norm, d and e
   (scaling); the tree; d and e (tearing); d and Q, the whole local array
   of Z (leaves). Smoke test: 1 process, 1 and 2 threads, 336 stages.
+  Kon's run: all tests pass on macOS and Linux, and no more crashes of
+  the reference after the fix of `u_t`.
 - 5.3 The vector z of a rank-one update (`my_pdlaedz`, both stages) and
   its normalisation; the reduction helper of D26.
+  *(delivered; awaiting Kon's test run)* (The reduction helper came with
+  5.2: `MPI::allreduceIdentical`.) New members of `DivideAndConquer`:
+  - `mergeVectors` (`my_pdlaed0`): a merge's coupling block split by
+    `splitCoupling` (5.2) and arranged as the reference's V(2 HBW, HBW):
+    the vectors of the merge's two rank-one updates.
+  - `formZ` (`my_pdlaedz`): z = Q^T x over the merge's columns, x being v
+    at the rows around the merge's boundary b: in the first update the
+    rows b - 2, b - 1 (coefficients v[0], v[1]) for the first half's
+    columns and b, b + 1 (v[2], v[3]) for the second half's; in the second
+    update all four rows for all columns. Each process adds the terms of
+    its rows of Q for its columns, in the reference's order (the first
+    term assigned, the next ones added; a process without the first row
+    of a sum starts from 0 + term, as the reference, which matters for the
+    sign of zeros), then the sum over all processes
+    (`MPI::allreduceIdentical`, D26). An entry has at most two nonzero
+    terms (from the grid rows of b - 1 and b), so the sum is expected to
+    be the reference's binary tree's bit for bit (D26). The reference's
+    loop over its column blocks (with block positions computed from
+    NUMROC and INFOG2L) is a loop over the local columns of the range
+    with `BlockCyclic`; its OpenMP loop over the blocks is element-wise,
+    so the port's loop is serial (O(n / cols) per update).
+  - `normaliseZ` (`my_pdlaed0`): rho = `dnrm2`(z), z scaled by `dscal` with
+    1 / rho, returns rho^2, or 0 (the update skipped) if rho = 0.
+  Lockstep test, in every merge: V; and for each of its updates z (before
+  normalising) and rho with the normalised z, bit for bit. Smoke test: 1
+  process, 1 and 2 threads, 336 stages (only the local paths: on one
+  process every row is local and the sum trivial).
 - 5.4 Deflation (`my_pdlaed2`), including the column exchanges between
   grid columns.
 - 5.5 Secular equation and the rank-one eigenvectors (`my_pdlaed3`), with

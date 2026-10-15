@@ -16,7 +16,7 @@
  * added, they run before the reference's on copies of their inputs and are
  * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0 to 5.2):
+ * Checks so far (steps 5.0 to 5.3):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (FortranStages::divideAndConquer), bit for bit;
@@ -27,7 +27,9 @@
  *  - the subproblem tree (my_pdlaed0's IWORK after its prefix sums);
  *  - tear (my_pdlaed0's tearing): d and e;
  *  - solveLeaves (lapack_eigen2 on the owners, the sum of the leaves'
- *    eigenvalues): d and Q (the whole local array of Z).
+ *    eigenvalues): d and Q (the whole local array of Z);
+ *  - for every merge: mergeVectors (the vectors of its rank-one updates);
+ *    for each update formZ (my_pdlaedz): z; normaliseZ: rho and z.
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -601,25 +603,40 @@ private:
                         }
                     }
                     t = lap(t, m_times.tearing);
+                    double vPort[2 * kHbw * kHbw];
+                    mergeVectors(e, lde, id - 1 + n1, vPort);
+                    Checks::check(Checks::sameValues(vPort, v, 2 * kHbw * kHbw), at("mergeVectors"));
                     for (int k = 1; k <= kHbw; ++k)
                     {
                         const int istage = std::min(k, 2);
+                        std::vector<double> zPort(static_cast<std::size_t>(matsiz));
+                        formZ(istage, id - 1, matsiz, n1, q, v + (k - 1) * 2 * kHbw, zPort.data());
                         t = MPI_Wtime();
                         onAllThreads([&]
                         {
                             eigenexa_reference_pdlaedz(istage, kHbw, matsiz, n1, id, q, iq, jq, ldq, descq, w.data(),
                                                        WORK(1 + n), v + (k - 1) * 2 * kHbw);
                         });
+                        t = lap(t, m_times.vectorZ);
+                        const std::string merge = "merge at " + std::to_string(id - 1 + n1) + ", update " +
+                                                  std::to_string(k);
+                        Checks::check(Checks::sameValues(zPort.data(), w.data(), matsiz), at("formZ, " + merge));
+                        const double rhoPort = normaliseZ(matsiz, zPort.data());
+                        t = MPI_Wtime();
                         double rho = dnrm2_(&matsiz, w.data(), &ione);
                         if (rho == 0.0)
                         {
                             lap(t, m_times.vectorZ);
+                            Checks::check(rhoPort == 0.0, at("normaliseZ, " + merge + ": rho"));
                             continue;
                         }
                         const double scale = 1.0 / rho;
                         dscal_(&matsiz, &scale, w.data(), &ione);
                         rho = rho * rho;
                         lap(t, m_times.vectorZ);
+                        Checks::check(Checks::sameBits(rhoPort, rho) &&
+                                          Checks::sameValues(zPort.data(), w.data(), matsiz),
+                                      at("normaliseZ, " + merge + ": rho or z"));
                         pdlaed1(matsiz, n1, D(id), id, q, iq, jq, descq, rho, work, &IWORK(subpbs + 1), w.data(),
                                 istage, iinfo);
                     }
