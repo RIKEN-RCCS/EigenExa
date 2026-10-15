@@ -2137,9 +2137,12 @@ the suites (section 3, item 8).
   whose eigenvalues, Z (the whole local array) and info must equal
   `eigen_dcx`'s bit for bit. Cases: six kinds of T generated directly
   (random, tridiagonal, split at the leaf boundaries, deflating,
-  clustered, identity), n = 1 .. 10, 20, 63, 64, 65, 100, 127 .. 129,
-  191 .. 193, 256, 257, 300, both grid orders. With `--n N [--kind K]`
-  one case with the time of every part (the baseline). The routines the
+  clustered, identity) and T from the reference's reduction of the test
+  matrix with seed 1 ("reduced", added after the first baseline, below),
+  n = 1 .. 10, 20, 63, 64, 65, 100, 127 .. 129, 191 .. 193, 256, 257,
+  300, both grid orders. With `--n N [--kind K]` one case (reduced by
+  default) with the time of every part of the driver and of `eigen_dcx`
+  as a whole (the baseline). The routines the
   driver calls and the port will call (`infog1l`, `infog2l`, `pdlaset`,
   `dlanst`, `dlascl`, `dgesvd`, `dnrm2`, `dscal`, `dcopy`) are declared in
   `Lapack.hpp`. Smoke test (section 3, item 8): 1 process with 1 and 2
@@ -2156,10 +2159,25 @@ the suites (section 3, item 8).
     `my_pdlasrt`, which resets it: a failure of `dlaed4` in a merge never
     reaches `eigen_dcx`'s caller (so `PentaSolver`'s check of the D&C's
     info cannot fire). To be settled in step 5.7.
-  Baseline, to be run by Kon (n = 10000, 2 x 2, 2 threads):
-  `mpiexec -n 4 -env OMP_NUM_THREADS 2 test_divide_and_conquer --n 10000`
-  (the driver's part times; the run also does the reference's whole
-  `eigen_dcx` once for the comparison).
+  - Kon's run: all tests pass on macOS and Linux, except one segfault on
+    rank 0 in `pentadiagonal_reduction.np20.threads1` (Linux), which did
+    not reproduce in about 50 runs (the test and the code it runs are
+    unchanged since step 4.7, where it passed). Left alone until it
+    shows up again; probably another hidden problem of the reference
+    (compare the heap overflow found in step 4.4).
+  - Baseline (Kon, n = 10000, 2 x 2, 2 threads), first with a random T
+    generated directly: driver total 1.31 s (deflation 0.23, `pdlaset`
+    0.17, `pdgemm` 0.12, copies of deflated columns 0.21, sort 0.15,
+    redistribution 0.16 s), far below the 14.9 s of the D&C in the
+    solver. A random banded T has localised eigenvectors, so the
+    rank-one updates deflate most of their columns and the `pdgemm`
+    work nearly vanishes; the solver's T, reduced from a dense random
+    matrix, deflates far less (n = 1000 on one process in the sandbox:
+    `pdgemm` 0.110 s against 0.024 s, `dlaed4` 0.183 s against
+    0.045 s). Hence the "reduced" kind, now the default of `--n`; the
+    baseline is repeated with it:
+    `mpiexec -n 4 -env OMP_NUM_THREADS 2 test_divide_and_conquer --n 10000`
+    (the run also reduces A once with the reference, about 21 s).
 - 5.1 Skeleton: `DivideAndConquer` (workspace, Q's descriptor on the
   `ProcessGrid`'s BLACS context), the block-cyclic index class (D25),
   tested against ScaLAPACK's tools for many n, nb, grids.

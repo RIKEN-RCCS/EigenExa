@@ -26,14 +26,17 @@
  * split (the couplings between the leaves of 64 rows zero, so that the rank-one
  * updates of the merges vanish, rho = 0); deflating (a constant diagonal with
  * tiny off-diagonal entries); clustered (diagonal entries -1, 0 or 1, small
- * off-diagonal entries); identity. Sizes 1 .. 10 and around the leaf size 64
+ * off-diagonal entries); identity; and reduced: T from the reference's
+ * reduction of the test matrix with seed 1, the T the solver's D&C sees (a
+ * random banded T deflates far more: its eigenvectors are localised). Sizes 1 .. 10 and around the leaf size 64
  * up to 300; both grid orders. CTest runs it on 1, 2, 3, 4, 5, 6, 8, 10, 12 and
  * 20 processes, each with 1, 2 and 3 OpenMP threads (the reference's result
  * depends on the number of threads, D27).
  *
- * With "--n N [--kind K]", only that case runs (random by default, grid
- * order 'C'), and the summary line gives the time of each part (maximum over
- * the processes): the baseline of step 5.0.
+ * With "--n N [--kind K]", only that case runs (reduced by default, grid
+ * order 'C'), and the summary line gives the time of each part of the
+ * driver and of eigen_dcx as a whole (maximum over the processes): the
+ * baseline of step 5.0.
  *
  * Needs the Fortran stages (builds with the reference). Returns 0 on every
  * rank if all checks pass.
@@ -75,7 +78,8 @@ public:
         Split,
         Deflating,
         Clustered,
-        Identity
+        Identity,
+        Reduced
     };
 
     /// Times of the parts in the driver (seconds; this process).
@@ -95,14 +99,16 @@ public:
         double redistribution = 0.0;  ///< dc_redist1, dc_redist2 (or the copy on one process)
         double broadcast = 0.0;    ///< the broadcast of the eigenvalues
         double total = 0.0;        ///< the whole driver
+        double reference = 0.0;    ///< eigen_dcx as a whole (the reference's own time, for comparison)
 
-        static constexpr int kCount = 14;
+        static constexpr int kCount = 15;
 
         /// The times as an array (in the order of the members).
         void toArray(double (&values)[kCount]) const
         {
             const double all[kCount] = {scaling, tearing, leaves,    leafSum, vectorZ,        deflation, identity,
-                                        secular, update,  copies,    sort,    redistribution, broadcast, total};
+                                        secular, update,  copies,    sort,    redistribution, broadcast, total,
+                                        reference};
             std::copy(all, all + kCount, values);
         }
     };
@@ -149,9 +155,37 @@ private:
         return now;
     }
 
+    /**
+     * T from the reference's reduction (eigen_prd, block size 48) of the test
+     * matrix with seed @p seed, in the input format of eigen_dcx as
+     * PentaSolver::solve prepares it: the T that the solver's D&C sees (for
+     * seed 1 that of benchmark_solver).
+     */
+    void reduceTestMatrix(std::uint64_t seed)
+    {
+        std::vector<double> a = TestMatrix::local(m_n, seed, m_layout, m_layout.ld());
+        std::vector<double> e(static_cast<std::size_t>(2 * m_lde));
+        m_d.assign(static_cast<std::size_t>(m_n), 0.0);
+        eigenexa_reference_prd(m_n, a.data(), m_ldz, m_d.data(), e.data(), m_lde, 48);
+        m_e.assign(static_cast<std::size_t>(2 * m_lde), 0.0);
+        for (int i = 0; i + 1 < m_n; ++i)
+        {
+            m_e[static_cast<std::size_t>(i)] = e[static_cast<std::size_t>(i + 1)];
+        }
+        for (int i = 0; i + 2 < m_n; ++i)
+        {
+            m_e[static_cast<std::size_t>(m_lde + i)] = e[static_cast<std::size_t>(m_lde + i + 2)];
+        }
+    }
+
     /// T of kind @p kind and seed @p seed into m_d, m_e.
     void generate(Kind kind, std::uint64_t seed)
     {
+        if (kind == Kind::Reduced)
+        {
+            reduceTestMatrix(1);
+            return;
+        }
         const auto element = [seed](Index i, Index j) { return TestMatrix::element(seed, i, j); };
         m_d.assign(static_cast<std::size_t>(m_n), 0.0);
         m_e.assign(static_cast<std::size_t>(2 * m_lde), 0.0);
@@ -195,6 +229,8 @@ private:
                 d = 1.0;
                 first = 0.0;
                 second = 0.0;
+                break;
+            case Kind::Reduced:
                 break;
             }
             m_d[k] = d;
@@ -678,6 +714,8 @@ public:
             return "clustered";
         case Kind::Identity:
             return "identity";
+        case Kind::Reduced:
+            return "reduced";
         }
         return "?";
     }
@@ -706,8 +744,10 @@ public:
         constexpr double kMarker = -7.25;
 
         std::vector<double> wReference = m_d, eReference = m_e, zReference(zSize, kMarker);
+        const double start = MPI_Wtime();
         const int infoReference =
             FortranStages::divideAndConquer(m_n, wReference.data(), eReference.data(), m_lde, zReference.data(), m_ldz);
+        m_times.reference += MPI_Wtime() - start;
 
         std::vector<double> w = m_d, e = m_e, z(zSize, kMarker);
         const int info = dcx(w.data(), e.data(), z.data());
@@ -729,10 +769,10 @@ public:
     /// The cases (all, or with "--n N [--kind K]" one, grid order 'C' only).
     static std::vector<Case> casesFrom(int argc, char** argv, std::string& orders, bool& single)
     {
-        const Kind kinds[] = {Kind::Random,   Kind::Tridiagonal, Kind::Split,
-                              Kind::Deflating, Kind::Clustered,  Kind::Identity};
+        const Kind kinds[] = {Kind::Random,    Kind::Tridiagonal, Kind::Split,   Kind::Deflating,
+                              Kind::Clustered, Kind::Identity,    Kind::Reduced};
         int singleN = 0;
-        Kind singleKind = Kind::Random;
+        Kind singleKind = Kind::Reduced;
         for (int k = 1; k < argc; ++k)
         {
             const std::string arg = argv[k];
@@ -824,7 +864,7 @@ public:
         {
             const char* names[Times::kCount] = {"scaling", "tearing", "leaves", "leaf sum", "z", "deflation",
                                                 "pdlaset", "secular", "pdgemm", "copies", "sort", "redistribution",
-                                                "broadcast", "total"};
+                                                "broadcast", "total", "eigen_dcx"};
             summary << "; driver times [s] (maximum over the processes):" << std::fixed << std::setprecision(3);
             for (int k = 0; k < Times::kCount; ++k)
             {
