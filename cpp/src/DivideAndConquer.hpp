@@ -15,7 +15,9 @@
  * the workspace, with the reference's sizes (step 5.1); the scaling of T,
  * the subproblem tree, the tearing of T into leaves and the leaves'
  * eigensystems (step 5.2); the vectors of a merge's rank-one updates and
- * their z (step 5.3); the deflation of a rank-one update (step 5.4).
+ * their z (step 5.3); the deflation of a rank-one update (step 5.4); its
+ * secular equation (step 5.5); the whole update and the merges of the
+ * subproblem tree (step 5.6).
  *
  * OpenMP: as PentadiagonalReduction (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
@@ -180,8 +182,9 @@ protected:
      *        k) = E(im1 - j + k, j), 1-based, im1 = boundary), C = U S V^T
      *        (dgesvd), then u := U sqrt(S) and vt := sqrt(S) V^T.
      * @param boundary  Global row (0-based) where the lower block starts.
+     * @return dgesvd's info.
      */
-    void splitCoupling(const double* e, Index lde, Index boundary, double (&u)[4], double (&vt)[4]) const;
+    Lapack::Int splitCoupling(const double* e, Index lde, Index boundary, double (&u)[4], double (&vt)[4]) const;
 
     /**
      * @brief Tears T into its leaves (my_pdlaed0): at every leaf boundary
@@ -213,8 +216,9 @@ protected:
      *        V(HBW + HBW, HBW), with V(j, k) = U(j, k) and V(HBW + j, k) =
      *        VT(k, j)).
      * @param boundary  Global row (0-based) where the merge's second half starts.
+     * @return dgesvd's info (the merge's info starts from it, as the reference's IINFO).
      */
-    void mergeVectors(const double* e, Index lde, Index boundary, double (&v)[8]) const;
+    Lapack::Int mergeVectors(const double* e, Index lde, Index boundary, double (&v)[8]) const;
 
     /**
      * @brief The vector z of one rank-one update of a merge (my_pdlaedz):
@@ -378,6 +382,50 @@ protected:
     void rankOneVectors(Index k, const BlockCyclic& rowDistribution, const BlockCyclic& colDistribution,
                         const std::vector<Index>& columns, const std::vector<Index>& rows, double rho,
                         const double* dlamda, const double* w, const double* z, double* u, Index ldu) const;
+
+    /**
+     * @brief One rank-one update of a merge (my_pdlaed1), on the merged
+     *        subproblem of the global rows and columns first .. first +
+     *        size - 1, its first half the first @p firstHalf of them:
+     *        deflate; if k > 0, U := I (pdlaset), solveSecular, the
+     *        eigenvectors updated, Q := Q2 U (pdgemm; stage 1: the first
+     *        half's rows from the upper and dense columns of Q2, the second
+     *        half's rows from the dense and lower ones; stage 2: all rows
+     *        from all non-deflated columns), and the deflated columns
+     *        copied back from Q2 (an OpenMP loop). Q2 and U live in m_work
+     *        after the first 3 n entries (dlamda at n, w at 2 n); the
+     *        descriptors of Q2 and U are those of the subproblem
+     *        (ScaLAPACK, the grid's BLACS context).
+     * @param stage  1 or 2 (the reference's ISTAGE).
+     * @param d      The subproblem's d (size entries).
+     * @param q      Q's local array (the whole).
+     * @param rho    normaliseZ's rho (> 0).
+     * @param z      normaliseZ's z (size entries); destroyed.
+     * @return solveSecular's info (0 if k = 0).
+     */
+    Index rankOneUpdate(Index stage, Index first, Index size, Index firstHalf, double* d, double* q, double rho,
+                        double* z);
+
+    /**
+     * @brief The merges of my_pdlaed0, after tear and solveLeaves: the
+     *        subproblem tree (m_subproblemEnds) merged pairwise bottom-up,
+     *        as the reference (the first pair of a level from the counts
+     *        of its first two parts, the others halving the pair's leaves;
+     *        a pair whose first part is empty is skipped). For each merge
+     *        mergeVectors, then for its two updates formZ, normaliseZ (an
+     *        update with rho = 0 is skipped) and rankOneUpdate; z lives in
+     *        m_work[0 .. n).
+     * @param d  The leaves' eigenvalues (n); on return those of the torn T
+     *           after all merges (unsorted).
+     * @param e  The torn subdiagonals (tear's).
+     * @param q  Q's local array: the leaves' eigenvectors; on return the
+     *           eigenvectors.
+     * @return The reference's INFO: for the last merge (in the order of
+     *         the merges) whose last info was nonzero, info (n + 1) + its
+     *         first column (1-based), where a merge's info is dgesvd's,
+     *         overwritten by each update that is not skipped; 0 if none.
+     */
+    Index mergeSubproblems(double* d, const double* e, Index lde, double* q);
 
 public:
     /**

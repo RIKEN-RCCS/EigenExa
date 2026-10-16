@@ -16,7 +16,7 @@
  * added, they run before the reference's on copies of their inputs and are
  * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0 to 5.5):
+ * Checks so far (steps 5.0 to 5.6):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (FortranStages::divideAndConquer), bit for bit;
@@ -33,7 +33,9 @@
  *    deflate (my_pdlaed2): k, rho, z, d, Q (the whole local array), and if
  *    k > 0 dlamda, w, Q2 (the subproblem's local rows), the index tables
  *    and the update's column ranges; if k > 0 solveSecular (my_pdlaed3):
- *    info, d, dlamda, Loewner's z and U (the subproblem's local rows).
+ *    info, d, dlamda, Loewner's z and U (the subproblem's local rows);
+ *    rankOneUpdate (my_pdlaed1 as a whole): info, d and Q;
+ *  - mergeSubproblems (my_pdlaed0's merges as a whole): info, d and Q.
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -337,8 +339,20 @@ private:
         }
         const int ipq = iiq + (jjq - 1) * ldq;
 
-        // The port's deflation on copies of the inputs.
+        // The port's whole update on copies of the inputs, compared when
+        // the reference's is complete (on either return).
         const std::size_t qSize = static_cast<std::size_t>(m_layout.ld() * m_layout.colCapacity());
+        std::vector<double> dUpdate(d, d + n), qUpdate(q, q + qSize), zUpdate(z, z + n);
+        const Index infoUpdate = rankOneUpdate(istage, id - 1, n, n1, dUpdate.data(), qUpdate.data(), rho,
+                                               zUpdate.data());
+        const auto compareUpdate = [&](int referenceInfo, const std::string& update)
+        {
+            Checks::check(infoUpdate == referenceInfo && Checks::sameValues(dUpdate.data(), d, n) &&
+                              Checks::sameValues(qUpdate.data(), q, static_cast<Index>(qSize)),
+                          at("rankOneUpdate, " + update + ": info, d or Q"));
+        };
+
+        // The port's deflation on copies of the inputs.
         std::vector<double> dPort(d, d + n), qPort(q, q + qSize), zPort(WORK(iz), WORK(iz) + n);
         std::vector<double> dlamdaPort(static_cast<std::size_t>(n)), wPort(static_cast<std::size_t>(n));
         std::vector<double> q2Port(static_cast<std::size_t>(ldq2) * std::max(nq, 1));
@@ -394,6 +408,7 @@ private:
         }
         if (k == 0)
         {
+            compareUpdate(0, update);
             return;
         }
 
@@ -485,6 +500,7 @@ private:
             }
         }
         lap(t, m_times.copies);
+        compareUpdate(info, update);
     }
 
     /**
@@ -639,7 +655,12 @@ private:
         Checks::check(Checks::sameValues(qPort.data(), q, static_cast<Index>(qSize)), at("solveLeaves: Q"));
         t = MPI_Wtime();
 
-        // Merges, bottom-up.
+        // Merges, bottom-up; the port's merges on copies of the inputs,
+        // compared after the reference's.
+        std::copy(d, d + n, dPort.begin());
+        std::copy(q, q + qSize, qPort.begin());
+        const Index infoMerges = mergeSubproblems(dPort.data(), e, lde, qPort.data());
+        t = MPI_Wtime();
         while (subpbs > 1)
         {
             const int im2 = subpbs - 2;
@@ -723,6 +744,9 @@ private:
             }
             subpbs = subpbs / 2;
         }
+        Checks::check(infoMerges == info && Checks::sameValues(dPort.data(), d, n) &&
+                          Checks::sameValues(qPort.data(), q, static_cast<Index>(qSize)),
+                      at("mergeSubproblems: info, d or Q"));
     }
 
     /// my_pdsxedc (src/my_pdsxedc.F): scaling, my_pdlaed0, my_pdlasrt, unscaling.

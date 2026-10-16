@@ -101,8 +101,8 @@ double DivideAndConquer::scaleT(double* d, double* e, Index lde) const
     return norm;
 }
 
-void DivideAndConquer::splitCoupling(const double* e, Index lde, Index boundary, double (&u)[4],
-                                     double (&vt)[4]) const
+Lapack::Int DivideAndConquer::splitCoupling(const double* e, Index lde, Index boundary, double (&u)[4],
+                                            double (&vt)[4]) const
 {
     constexpr Lapack::Int hbw = kHalfBandwidth;
     // C(hbw + k - j, k) = E(im1 - j + k, j), 1-based j, k, im1 = boundary.
@@ -131,6 +131,7 @@ void DivideAndConquer::splitCoupling(const double* e, Index lde, Index boundary,
             vt[k + j * hbw] = vt[k + j * hbw] * s[k];
         }
     }
+    return info;
 }
 
 void DivideAndConquer::tear(double* d, double* e, Index lde) const
@@ -218,10 +219,10 @@ void DivideAndConquer::solveLeaves(double* d, const double* e, Index lde, double
     MPI::allreduceIdentical(d, m_n, MPI_SUM, comm);
 }
 
-void DivideAndConquer::mergeVectors(const double* e, Index lde, Index boundary, double (&v)[8]) const
+Lapack::Int DivideAndConquer::mergeVectors(const double* e, Index lde, Index boundary, double (&v)[8]) const
 {
     double u[4], vt[4];
-    splitCoupling(e, lde, boundary, u, vt);
+    const Lapack::Int info = splitCoupling(e, lde, boundary, u, vt);
     for (Index k = 0; k < kHalfBandwidth; ++k)
     {
         for (Index j = 0; j < kHalfBandwidth; ++j)
@@ -230,6 +231,7 @@ void DivideAndConquer::mergeVectors(const double* e, Index lde, Index boundary, 
             v[kHalfBandwidth + j + k * 2 * kHalfBandwidth] = vt[k + j * kHalfBandwidth];
         }
     }
+    return info;
 }
 
 void DivideAndConquer::formZ(Index stage, Index first, Index size, Index firstHalf, const double* q, const double* v,
@@ -759,6 +761,134 @@ void DivideAndConquer::rankOneVectors(Index k, const BlockCyclic& rowDistributio
             }
         }
     }
+}
+
+Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Index firstHalf, double* d, double* q,
+                                      double rho, double* z)
+{
+    const BlockCyclic rows(m_blockSize, m_grid.rows(), m_rowDistribution.owner(first));
+    const BlockCyclic cols(m_blockSize, m_grid.cols(), m_colDistribution.owner(first));
+    const int myCol = m_grid.myCol();
+    const Index np = rows.localCount(size, m_grid.myRow());
+    const Index nq = cols.localCount(size, myCol);
+    const Index ldq2 = std::max<Index>(np, 1);
+    double* dlamda = m_work.data() + m_n;
+    double* w = dlamda + m_n;
+    double* q2 = w + m_n;
+    double* u = q2 + ldq2 * nq;
+
+    deflate(first, size, firstHalf, d, q, rho, z, dlamda, w, q2, ldq2);
+    const Deflation& def = m_deflation;
+    if (def.k == 0)
+    {
+        return 0;
+    }
+
+    const MPI_Comm comm = m_grid.comm();
+    const Lapack::Int n = Lapack::toInt(size, "DivideAndConquer: subproblem size", comm);
+    const Lapack::Int nb = static_cast<Lapack::Int>(m_blockSize);
+    const Lapack::Int rsrc = rows.source(), csrc = cols.source();
+    const Lapack::Int context = m_grid.blacsContext();
+    const Lapack::Int ld = static_cast<Lapack::Int>(ldq2);
+    Lapack::Int descQ2[Lapack::kDescriptorLength], descU[Lapack::kDescriptorLength];
+    Lapack::Int info = 0;
+    descinit_(descQ2, &n, &n, &nb, &nb, &rsrc, &csrc, &context, &ld, &info);
+    descinit_(descU, &n, &n, &nb, &nb, &rsrc, &csrc, &context, &ld, &info);
+
+    const double zero = 0.0, one = 1.0;
+    const Lapack::Int ione = 1;
+    pdlaset_("A", &n, &n, &zero, &one, u, &ione, &ione, descU, 1);
+    const Index result = solveSecular(first, size, d, rho, dlamda, w, z, u, ldq2);
+
+    // Q := Q2 U on the columns of the update (1-based ScaLAPACK indices).
+    const Lapack::Int nn = static_cast<Lapack::Int>(def.nn);
+    const Lapack::Int nn1 = static_cast<Lapack::Int>(def.nn1);
+    const Lapack::Int nn2 = static_cast<Lapack::Int>(def.nn2);
+    const Lapack::Int iq1 = static_cast<Lapack::Int>(def.ib1 + 1);
+    const Lapack::Int iq2 = static_cast<Lapack::Int>(def.ib2 + 1);
+    const Lapack::Int iqq = std::min(iq1, iq2);
+    const Lapack::Int qFirst = static_cast<Lapack::Int>(first + 1);  // the reference's IQ - 1 + ID, JQ - 1 + ID
+    const Lapack::Int jnq = qFirst + iqq - 1;
+    if (stage == 1)
+    {
+        const Lapack::Int n1 = static_cast<Lapack::Int>(firstHalf);
+        if (nn1 > 0)
+        {
+            pdgemm_("N", "N", &n1, &nn, &nn1, &one, q2, &ione, &iq1, descQ2, u, &iq1, &iqq, descU, &zero, q, &qFirst,
+                    &jnq, m_descQ, 1, 1);
+        }
+        if (nn2 > 0)
+        {
+            const Lapack::Int n2 = n - n1;
+            const Lapack::Int secondRow = n1 + 1;
+            const Lapack::Int inq = qFirst + n1;
+            pdgemm_("N", "N", &n2, &nn, &nn2, &one, q2, &secondRow, &iq2, descQ2, u, &iq2, &iqq, descU, &zero, q,
+                    &inq, &jnq, m_descQ, 1, 1);
+        }
+    }
+    else if (nn > 0)
+    {
+        pdgemm_("N", "N", &n, &nn, &nn, &one, q2, &ione, &iqq, descQ2, u, &iqq, &iqq, descU, &zero, q, &qFirst, &jnq,
+                m_descQ, 1, 1);
+    }
+
+    // The deflated columns back from Q2.
+    double* qSub = q + m_rowDistribution.localCount(first, m_grid.myRow()) +
+                   m_colDistribution.localCount(first, myCol) * m_ldq;
+#pragma omp parallel for
+    for (Index j = def.k; j < size; ++j)
+    {
+        const Index column = def.placed[static_cast<std::size_t>(j)];
+        if (cols.owner(column) == myCol)
+        {
+            const double* from = q2 + cols.localIndex(column) * ldq2;
+            std::copy(from, from + np, qSub + cols.localIndex(column) * m_ldq);
+        }
+    }
+    return result;
+}
+
+Index DivideAndConquer::mergeSubproblems(double* d, const double* e, Index lde, double* q)
+{
+    std::vector<Index> ends = m_subproblemEnds;  // the reference's IWORK(1 .. SUBPBS)
+    auto parts = static_cast<Index>(ends.size());
+    double* z = m_work.data();
+    Index info = 0;
+    while (parts > 1)
+    {
+        for (Index i = 0; i <= parts - 2; i += 2)
+        {
+            const auto at = [&ends](Index j) { return ends[static_cast<std::size_t>(j)]; };
+            // The pair's leaves and those of its first part; its first column.
+            const Index leaves = i == 0 ? at(1) : at(i + 1) - at(i - 1);
+            const Index firstLeaves = i == 0 ? at(0) : leaves / 2;
+            if (firstLeaves != 0)
+            {
+                const Index first = i == 0 ? 0 : at(i - 1) * m_blockSize;
+                const Index size = std::min(leaves * m_blockSize, m_n - first);
+                const Index firstHalf = firstLeaves * m_blockSize;
+                double v[8];
+                Index last = mergeVectors(e, lde, first + firstHalf, v);
+                for (Index stage = 1; stage <= kHalfBandwidth; ++stage)
+                {
+                    formZ(stage, first, size, firstHalf, q, v + (stage - 1) * 2 * kHalfBandwidth, z);
+                    const double rho = normaliseZ(size, z);
+                    if (rho == 0.0)
+                    {
+                        continue;
+                    }
+                    last = rankOneUpdate(stage, first, size, firstHalf, d + first, q, rho, z);
+                }
+                if (last != 0)
+                {
+                    info = last * (m_n + 1) + first + 1;
+                }
+            }
+            ends[static_cast<std::size_t>(i / 2)] = at(i + 1);
+        }
+        parts /= 2;
+    }
+    return info;
 }
 
 }  // namespace EigenExa

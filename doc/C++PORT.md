@@ -2054,7 +2054,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.4 done, 5.5 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.5 done, 5.6 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2392,8 +2392,7 @@ the suites (section 3, item 8).
   d_p c^2 + d_j s^2 alike).
 - 5.5 Secular equation and the rank-one eigenvectors (`my_pdlaed3`), with
   the reference's thread partition (D27).
-  *(delivered; awaiting Kon's test run)* New members of
-  `DivideAndConquer`:
+  *(done)* New members of `DivideAndConquer`:
   - `solveSecular` (`my_pdlaed3`, after `deflate`, k > 0): dlamda :=
     (dlamda + dlamda) - dlamda (the reference's `dlamc3` guard; exact,
     kept); the k roots dealt as the reference: the non-deflated columns
@@ -2431,8 +2430,46 @@ the suites (section 3, item 8).
   `schedule(static)` makes z and U differ with 2 threads (checked once,
   reverted). Smoke test: 1 process with 2 threads (336 stages);
   `test_tree_reduction` on 1 process.
+  Kon's run: all tests pass on macOS and Linux. On 4 processes 728 of the
+  3024 tree products of `test_tree_reduction` differ from the rank-order
+  product (24 %: the tree multiplies (p0 p1)(p2 p3), rank order
+  ((p0 p1) p2) p3), against 101 sums (3.3 %): without the product tree
+  the port would have needed a tolerance (D26, revised).
 - 5.6 The merge (`my_pdlaed1`: `pdlaset`, `pdgemm`, deflated columns) and
   the merge loop of `my_pdlaed0`: the whole tree.
+  *(delivered; awaiting Kon's test run)* New members of
+  `DivideAndConquer`:
+  - `rankOneUpdate` (`my_pdlaed1`): `deflate`; if k > 0 the descriptors
+    of Q2 and U (the subproblem's: its first block's owners as sources,
+    leading dimension max(np, 1), the grid's BLACS context), U := I
+    (`pdlaset`), `solveSecular`, then Q := Q2 U with the reference's
+    `pdgemm` calls (stage 1: the first half's rows from columns IB1 ..
+    of Q2, the second half's from IB2 ..; stage 2: all rows; the
+    product's columns from min(IB1, IB2)), and the deflated columns
+    copied back from Q2 (an OpenMP loop, element-wise as the
+    reference's). dlamda, w, Q2 and U in `m_work` as the reference's
+    WORK (z is the caller's: the reference copies it into WORK(IZ) only
+    because it is destroyed). Returns `solveSecular`'s info.
+  - `mergeSubproblems` (`my_pdlaed0`'s merge loop): the tree merged
+    bottom-up with the reference's bookkeeping (a copy of
+    `m_subproblemEnds` as its IWORK, including its quirks: a level's
+    first pair takes the counts of its first two parts, a pair with an
+    empty first part is skipped but still moves up), per merge
+    `mergeVectors`, per update `formZ`, `normaliseZ` (rho = 0: skipped)
+    and `rankOneUpdate`, z in `m_work[0 .. n)`. INFO as the reference:
+    a merge's IINFO is dgesvd's (`splitCoupling` and `mergeVectors` now
+    return it), overwritten by every update that runs; if nonzero after
+    the merge, INFO = IINFO (n + 1) + first column (1-based), so the
+    last such merge wins. (`my_pdlasrt` overwrites INFO afterwards:
+    step 5.7.)
+  Lockstep test: in every update, the port's whole `rankOneUpdate` on
+  copies of the update's inputs against the reference's `my_pdlaed1`
+  (info, d and the whole local array of Q, on both of its returns); and
+  the port's whole `mergeSubproblems` on copies of the leaves' results
+  against the driver's merge loop (info, d, Q), bit for bit; the
+  per-part checks of 5.3 to 5.5 stay. Leaving one deflated column out of
+  the copy-back makes both fail (checked once, reverted). Smoke test: 1
+  process with 2 threads, 336 stages.
 - 5.7 Sort (`my_pdlasrt`) and unscaling: the whole `my_pdsxedc`.
 - 5.8 Redistribution to the element-cyclic Z and the broadcast of d (D28):
   `DivideAndConquer::solve`, compared with `eigen_dcx` as a whole.
