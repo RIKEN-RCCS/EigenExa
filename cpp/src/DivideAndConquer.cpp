@@ -7,6 +7,7 @@
 #include "MPI.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
+#include "TreeReduction.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -253,7 +254,7 @@ void DivideAndConquer::formZ(Index stage, Index first, Index size, Index firstHa
     {
         addRows(boundary - kHalfBandwidth, 2 * kHalfBandwidth, v, first, first + size);
     }
-    MPI::allreduceIdentical(z, size, MPI_SUM, m_grid.comm());
+    TreeReduction::sum(z, size, m_grid.comm());
 }
 
 double DivideAndConquer::normaliseZ(Index size, double* z)

@@ -237,4 +237,12 @@ void eigenexa_reference_dc_redist2(int n, int nvec, int nb, double* a, int lda, 
  */
 void comm_reduce_dbl(double* buf, double* work, int* n, int* colId, MPI_Fint* fcomm);
 
+/**
+ * @brief The reference's binary-tree sum (comm_allreduce_binary_sum_dbl,
+ *        C++ in src/comm/comm.hpp: ALLREDUCE_binary_sum, with Kahan
+ *        compensation): @p r0 := the sum of @p r over the processes of the
+ *        communicator with Fortran handle @p fcomm (@p r is overwritten).
+ */
+void comm_allreduce_binary_sum_dbl(MPI_Fint* fcomm, int* s, double* r, double* r0);
+
 }

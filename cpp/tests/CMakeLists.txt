@@ -306,3 +306,18 @@ if(EIGENEXA_WITH_REFERENCE)
     target_link_libraries(test_divide_and_conquer PRIVATE eigenexa_test_support eigenexa_reference_shim)
     eigenexa_add_lockstep_test(divide_and_conquer test_divide_and_conquer)
 endif()
+
+# --- The reference's binary-tree reductions (src/TreeReduction.hpp; roadmap
+# step 5.3), against the reference's own: every tree shape up to 8 processes,
+# plus 12 and 20 (three and two subtrees). Small and quick.
+if(EIGENEXA_WITH_REFERENCE)
+    add_executable(test_tree_reduction test_tree_reduction.cpp)
+    target_link_libraries(test_tree_reduction PRIVATE eigenexa_test_support eigenexa_reference_shim)
+    foreach(np IN ITEMS 1 2 3 4 5 6 7 8 12 20)
+        add_test(NAME tree_reduction.np${np}
+                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                         ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_tree_reduction> ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(tree_reduction.np${np} PROPERTIES
+            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
+    endforeach()
+endif()

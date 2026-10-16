@@ -832,7 +832,7 @@ ScaLAPACK's index tools (`numroc`, `indxg2p`, `indxg2l`, `indxl2g`,
 `infog1l`, `infog2l`) become a small C++ class without MPI, tested against
 ScaLAPACK. Another layout, or replacing `pdgemm`, is phase 8.
 
-### D26. Reductions in the D&C: D16, with the same bits on every process. **Agreed** (Phase 5 plan)
+### D26. Reductions in the D&C: the reference's trees, with the same bits on every process. **Agreed** (Phase 5 plan; revised in step 5.3)
 
 The reference's D&C calls its hand-written binary trees directly, not
 through `reduce` (`ALLREDUCE_MPI` is never defined): so in every build, also
@@ -867,6 +867,31 @@ quantities of the D&C `MPI_Reduce` + `MPI_Bcast` (guaranteed, two
 collectives on vectors of at most n doubles, a few per rank-one update).
 Recommendation: (b), behind one helper of `MPI`, since a divergence would
 be silent. Agreed: (b).
+
+*Revised in step 5.3* (Kon: exact match with the reference until phase 8).
+The expectation for the sums was wrong. The reference's Kahan compensation
+is kept per process and not passed on with the partial sum: it is applied
+in that process's next addition, also when that adds a zero received from
+a later subtree. When the two nonzero terms of an entry of z meet early in
+the tree (on a 2 x 2 grid in order C, ranks 0 and 1 hold the two grid rows
+of a grid column), the compensation is not exactly the rounding error of
+their sum (Fast2Sum needs the larger term first), and subtracting it later
+moves the result by one ulp: in about 3 % of the entries of the second
+update's z in Kon's failing runs (step 5.3), never with one grid row. No
+`MPI_Allreduce` or `MPI_Reduce` order gives that. So the D&C uses the
+reference's trees themselves, translated operation by operation:
+`TreeReduction` (src/TreeReduction.hpp; an exception to D16 limited to the
+D&C): `TreeReduction::sum` (`ALLREDUCE_binary_sum`, with its Kahan
+compensation) for z (step 5.3) and the gathers of the new eigenvalues
+(step 5.5); the product (`ALLREDUCE_binary_prod`, no compensation) on
+the same tree walk in step 5.5, so the product needs no tolerance either.
+Both end with the broadcast from rank 0, which gives the same bits on
+every process. The leaves' eigenvalues (`reduce_dbl_C`, one nonzero term
+per entry, exact in any order) keep `MPI::allreduceIdentical` (b).
+`test_tree_reduction` compares `TreeReduction::sum` with the reference's
+`comm_allreduce_binary_sum_dbl` bit for bit. Phase 8 may replace the
+trees (the compensation as the reference applies it buys no accuracy
+for two terms).
 
 ### D27. The D&C's thread partition is the reference's. **Agreed** (Phase 5 plan)
 
@@ -2095,7 +2120,9 @@ the port's own), the per-leaf workspace query and allocation of `dsyevd`
   correct (barring overflow, which the solver's scaling of A rules out);
   kept for equality, noted for phase 8.
 - The reduction of D&C quantities never takes the MPI path (D26), so even
-  GCC builds of the reference sum and multiply by hand here.
+  GCC builds of the reference sum and multiply by hand here; its Kahan
+  sum is not reproducible by any plain order (step 5.3), so the port uses
+  the same trees (D26, revised).
 - The result depends on the number of threads (D27).
 
 *Tests* (as in phase 4): a lockstep driver in the test, a C++ copy of
@@ -2103,7 +2130,7 @@ the port's own), the per-leaf workspace query and allocation of `dsyevd`
 reference's parts through new shim wrappers (`my_pdlaedz`, `my_pdlaed2`,
 `my_pdlaed3`, `lapack_eigen2`, `my_pdlasrt`, `dc_redist1/2`); the port's
 part runs before each reference part on copies of its inputs, and the
-outputs are compared bit for bit (with a tolerance where D26 says so).
+outputs are compared bit for bit (D26, revised: the same trees).
 The driver's result must equal `eigen_dcx` as a whole. Inputs: the
 pentadiagonal T is generated directly (no reduction needed): random d, e;
 and matrices that take the D&C's other paths: tridiagonal (e2 = 0), split
@@ -2273,8 +2300,8 @@ the suites (section 3, item 8).
   the reference after the fix of `u_t`.
 - 5.3 The vector z of a rank-one update (`my_pdlaedz`, both stages) and
   its normalisation; the reduction helper of D26.
-  *(delivered; awaiting Kon's test run)* (The reduction helper came with
-  5.2: `MPI::allreduceIdentical`.) New members of `DivideAndConquer`:
+  *(revised and delivered again; awaiting Kon's test run)* New members of
+  `DivideAndConquer`:
   - `mergeVectors` (`my_pdlaed0`): a merge's coupling block split by
     `splitCoupling` (5.2) and arranged as the reference's V(2 HBW, HBW):
     the vectors of the merge's two rank-one updates.
@@ -2286,10 +2313,9 @@ the suites (section 3, item 8).
     its rows of Q for its columns, in the reference's order (the first
     term assigned, the next ones added; a process without the first row
     of a sum starts from 0 + term, as the reference, which matters for the
-    sign of zeros), then the sum over all processes
-    (`MPI::allreduceIdentical`, D26). An entry has at most two nonzero
-    terms (from the grid rows of b - 1 and b), so the sum is expected to
-    be the reference's binary tree's bit for bit (D26). The reference's
+    sign of zeros), then the sum over all processes by the reference's
+    tree (`TreeReduction::sum`, D26 revised). An entry has at most two
+    nonzero terms (from the grid rows of b - 1 and b). The reference's
     loop over its column blocks (with block positions computed from
     NUMROC and INFOG2L) is a loop over the local columns of the range
     with `BlockCyclic`; its OpenMP loop over the blocks is element-wise,
@@ -2300,6 +2326,22 @@ the suites (section 3, item 8).
   normalising) and rho with the normalised z, bit for bit. Smoke test: 1
   process, 1 and 2 threads, 336 stages (only the local paths: on one
   process every row is local and the sum trivial).
+  Kon's run of the first delivery (sum by `MPI::allreduceIdentical`):
+  macOS passes; on Linux every run with two or more grid rows fails
+  (np4, 6, 8, 10, 12, 20, all thread counts), each in z of second
+  updates only, by one ulp in a few percent of the entries: the
+  reference's Kahan tree (D26, revised). Fix (Kon's choice: exact match
+  until phase 8): `TreeReduction` (src/TreeReduction.hpp), a translation
+  of `ALLREDUCE_binary_sum` (the tree walk a private template, to carry
+  the product of step 5.5 too), used by `formZ`; the leaves' sum stays
+  `MPI::allreduceIdentical`. New test `test_tree_reduction` (np 1 to 8,
+  12, 20): `TreeReduction::sum` against the reference's
+  `comm_allreduce_binary_sum_dbl`, bit for bit and the same bits on every
+  process, for lengths 0, 1, 7, 1000 and inputs where every process, two
+  processes or terms of magnitudes 2^-60 to 2^60 (and signed zeros)
+  contribute; it also prints how many sums differ from the rank-order sum
+  (informative). Smoke test: 1 process (`test_tree_reduction`,
+  `test_mpi_wrappers`, `test_divide_and_conquer`).
 - 5.4 Deflation (`my_pdlaed2`), including the column exchanges between
   grid columns.
 - 5.5 Secular equation and the rank-one eigenvectors (`my_pdlaed3`), with
@@ -2313,7 +2355,7 @@ the suites (section 3, item 8).
   `FortranStages::divideAndConquer` goes (then no Fortran stage is left;
   whether `FortranStages` with `init`/`free` goes now or in phase 7 is
   decided then). `test_penta_solver` bit for bit equal to `eigen_sx`
-  where D26 allows. Benchmark on Kon's workstation, interleaved: D&C
+  (D26, revised). Benchmark on Kon's workstation, interleaved: D&C
   within the noise of the Fortran stage's 14.9 s.
 
 **Phase 6: 64-bit end to end**: ILP64 MKL on Linux, remove the size guard,

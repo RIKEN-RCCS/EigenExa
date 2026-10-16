@@ -172,8 +172,10 @@ protected:
      * Each process adds the terms of its rows of Q, in this order, for its
      * columns (the first term assigned, the others added; a process without
      * the first row of a sum starts from 0, as the reference), then z is
-     * summed over all processes (MPI::allreduceIdentical; an entry has at
-     * most two nonzero terms, from the grid rows of b - 1 and b).
+     * summed over all processes with the reference's tree
+     * (TreeReduction::sum; an entry has at most two nonzero terms, from the
+     * grid rows of b - 1 and b, but the tree's Kahan compensation can still
+     * change their rounded sum, so MPI_Allreduce would not do: step 5.3).
      * @param q  Q's local array.
      * @param z  Output: size entries, on every process.
      */

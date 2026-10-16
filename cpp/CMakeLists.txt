@@ -219,6 +219,7 @@ add_library(EigenExaPenta
     src/PentadiagonalReduction.cpp
     src/ProcessGrid.cpp
     src/Scaling.cpp
+    src/TreeReduction.cpp
     src/VectorRedistribution.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
