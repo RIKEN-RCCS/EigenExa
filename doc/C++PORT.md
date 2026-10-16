@@ -2054,7 +2054,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.2 done, 5.3 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.3 done, 5.4 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2300,8 +2300,7 @@ the suites (section 3, item 8).
   the reference after the fix of `u_t`.
 - 5.3 The vector z of a rank-one update (`my_pdlaedz`, both stages) and
   its normalisation; the reduction helper of D26.
-  *(revised and delivered again; awaiting Kon's test run)* New members of
-  `DivideAndConquer`:
+  *(done)* New members of `DivideAndConquer`:
   - `mergeVectors` (`my_pdlaed0`): a merge's coupling block split by
     `splitCoupling` (5.2) and arranged as the reference's V(2 HBW, HBW):
     the vectors of the merge's two rank-one updates.
@@ -2342,8 +2341,54 @@ the suites (section 3, item 8).
   contribute; it also prints how many sums differ from the rank-order sum
   (informative). Smoke test: 1 process (`test_tree_reduction`,
   `test_mpi_wrappers`, `test_divide_and_conquer`).
+  Kon's run of the fix: all tests pass on macOS and Linux. On 4
+  processes 101 of the 3024 tree sums of `test_tree_reduction` differ
+  from the rank-order sum (3.3 %), so the test does exercise the
+  compensation, and the port reproduces it bit for bit.
 - 5.4 Deflation (`my_pdlaed2`), including the column exchanges between
   grid columns.
+  *(delivered; awaiting Kon's test run)* New members of
+  `DivideAndConquer`:
+  - `deflate` (`my_pdlaed2`), on a merged subproblem (its first row and
+    column a multiple of the block size, so its distribution is Q's
+    shifted to the owners of its first block, the reference's DROW,
+    DCOL: a `BlockCyclic` with that source): z's second half negated if
+    rho < 0 (never: rho = |z|^2 here, kept as the reference), z scaled by
+    1 / sqrt 2, rho := |2 rho|, the tolerance 8 eps max(|d|, |z|)
+    (`idamax`; eps from `dlamch('E')`: `pdlamch` adds only a maximum of
+    equal values over the grid); k = 0 if rho |z|_max is below it.
+    Otherwise the reference's loop over ascending d (`dlapst`): small z
+    entries deflated; of two successive kept columns with close
+    eigenvalues the first deflated after a Givens rotation (`dlapy2`,
+    `drot` on Q's columns, d rotated with the same expressions, the
+    deflated eigenvalue inserted into the ascending tail of the order);
+    then the columns grouped by type per grid column into Q2, z := d, the
+    deflated eigenvalues moved to their places in d, and the update's
+    column ranges. All with the reference's library calls and order of
+    operations. The tables (the reference's INDX, INDXC, INDXP, INDCOL,
+    COLTYP, CTOT, PSM) live in `m_deflation`, 0-based (indices and
+    types), sized in the constructor; the double arrays (dlamda, w, Q2)
+    are the caller's, as in the reference (the merge's workspace comes in
+    5.6).
+  - `rotateColumns`: within one grid column `drot` directly; across two,
+    the processes of a grid row swap their parts of the two columns
+    (`MPI::isend`/`irecv` on the grid row's communicator, as the
+    reference's on `y_COMM_WORLD`) and both rotate, each keeping its own.
+  - `groupColumns`, `typeStarts`, `updateRanges`: the counts and
+    positions per grid column and type, the placement of the columns in
+    Q2 and its copy (an OpenMP loop over the columns, element-wise as the
+    reference's), the first position of each type (PTT), the ranges
+    (IB1, IB2, NN1, NN2, NN; as the reference, a range's minimum and
+    maximum start from its first entry).
+  The reference runs the rotation and the update of d in a parallel
+  region (`MASTER` and `SINGLE`); both are serial work, so the port's
+  are serial.
+  Lockstep test, in every update: k, rho, z, d and the whole local array
+  of Q (also for k = 0, where z is scaled), and for k > 0 dlamda, w, Q2
+  (the subproblem's local rows), the seven index tables and the ranges,
+  bit for bit. A deliberate change of the tolerance makes the comparisons
+  fail (checked once, reverted). Smoke test: 1 process, 336 stages (only
+  the local rotations: the exchanges need two or more grid columns).
 - 5.5 Secular equation and the rank-one eigenvectors (`my_pdlaed3`), with
   the reference's thread partition (D27).
 - 5.6 The merge (`my_pdlaed1`: `pdlaset`, `pdgemm`, deflated columns) and

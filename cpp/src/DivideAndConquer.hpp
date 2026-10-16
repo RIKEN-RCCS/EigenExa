@@ -15,7 +15,7 @@
  * the workspace, with the reference's sizes (step 5.1); the scaling of T,
  * the subproblem tree, the tearing of T into leaves and the leaves'
  * eigensystems (step 5.2); the vectors of a merge's rank-one updates and
- * their z (step 5.3).
+ * their z (step 5.3); the deflation of a rank-one update (step 5.4).
  *
  * OpenMP: as PentadiagonalReduction (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
@@ -23,7 +23,11 @@
  *
  * Fortran / reference names: eigen_NB = kLeafSize, HBW = kHalfBandwidth,
  * nb = m_blockSize, np, nq = m_localRows, m_localCols, lddz = m_ldq,
- * lddw = m_qColumns, descz = m_descQ, work, iwork = m_work, m_iwork.
+ * lddw = m_qColumns, descz = m_descQ, work, iwork = m_work, m_iwork;
+ * my_pdlaed2's K, NN, NN1, NN2, IB1, IB2, INDX, INDXC, INDXP, INDCOL,
+ * COLTYP, CTOT, PSM = m_deflation.k, nn, nn1, nn2, ib1, ib2, placed,
+ * grouped, order, owners, types, counts, positions (0-based), QBUF =
+ * m_exchangeColumn.
  */
 #pragma once
 
@@ -98,6 +102,54 @@ protected:
     /// Workspace of dsyevd for the leaves (sized by a query per leaf, as the reference).
     std::vector<double> m_leafWork;
     std::vector<Lapack::Int> m_leafIwork;
+
+    /**
+     * The outputs of deflate() (my_pdlaed2) for one rank-one update of a
+     * merged subproblem of size n, indices 0-based within the subproblem
+     * (the reference's are 1-based): the tables that the secular equation
+     * and the merge's update of Q use. Sized for the largest subproblem
+     * (n) in the constructor and reused.
+     */
+    struct Deflation
+    {
+        /// Column types (the reference's COLTYP 1 .. 4).
+        static constexpr int kUpper = 0;     ///< nonzero in the first half's rows only
+        static constexpr int kDense = 1;     ///< nonzero in both halves (after a rotation)
+        static constexpr int kLower = 2;     ///< nonzero in the second half's rows only
+        static constexpr int kDeflated = 3;  ///< deflated
+        static constexpr int kTypes = 4;
+
+        Index k = 0;    ///< the number of non-deflated eigenvalues (K)
+        Index nn = 0;   ///< the order of the update's U (NN)
+        Index nn1 = 0;  ///< the columns of the first half's update (NN1)
+        Index nn2 = 0;  ///< the columns of the second half's update (NN2)
+        Index ib1 = 0;  ///< the first column of the first half's update (IB1)
+        Index ib2 = 0;  ///< the first column of the second half's update (IB2)
+
+        /// INDX: entry j the column of Q2 that column order[j] goes to (for the deflated ones also
+        /// the place of their eigenvalues in d).
+        std::vector<Index> placed;
+        /// INDXC: the columns of Q2 grouped by type (upper, dense, lower, deflated).
+        std::vector<Index> grouped;
+        /// INDXP: the non-deflated columns (ascending eigenvalue), then the deflated (ascending as well).
+        std::vector<Index> order;
+        /// INDCOL: the grid column that owns each column of the subproblem.
+        std::vector<int> owners;
+        /// COLTYP: the type of each column.
+        std::vector<int> types;
+        /// CTOT(col, type): the columns of each type on each grid column, at col + type * cols.
+        std::vector<Index> counts;
+        /// PSM(col, type): after deflate, the next free local column of each type on each grid column.
+        std::vector<Index> positions;
+    };
+
+    Deflation m_deflation;
+
+    /// dlapst's permutation (1-based, Lapack::Int) before it goes into m_deflation.placed.
+    std::vector<Lapack::Int> m_sortPermutation;
+
+    /// A column of Q received from another grid column in deflate (the reference's QBUF).
+    std::vector<double> m_exchangeColumn;
 
     /**
      * @brief Scales T by its largest magnitude (my_pdsxedc):
@@ -188,6 +240,78 @@ protected:
      *        update).
      */
     static double normaliseZ(Index size, double* z);
+
+    /**
+     * @brief Deflation of one rank-one update (my_pdlaed2), on the merged
+     *        subproblem of the global rows and columns first .. first +
+     *        size - 1 (first a multiple of the block size), its first half
+     *        the first @p firstHalf of them; fills m_deflation.
+     *  - z (normalised by normaliseZ) gets its second half negated if
+     *    rho < 0 and is scaled by 1 / sqrt(2); rho := |2 rho|;
+     *    tol = 8 eps max(|d|_max, |z|_max).
+     *  - If rho |z|_max <= tol: k = 0, nothing else changes (the update
+     *    is skipped).
+     *  - Otherwise, in the order of ascending d (dlapst): a column with
+     *    rho |z_j| <= tol is deflated; of two successive non-deflated
+     *    columns p, j with |t c s| <= tol (c, s the rotation that zeroes
+     *    z_p: tau = dlapy2(z_j, z_p), c = z_j / tau, s = -z_p / tau, t =
+     *    d_j - d_p), p is deflated after rotating columns p, j of Q
+     *    (drot; when they live on different grid columns, the two
+     *    processes of a grid row exchange their parts of the columns and
+     *    both rotate), d_p, d_j rotated likewise and p inserted into the
+     *    deflated ones in ascending order; the others give dlamda and w
+     *    (the first k entries).
+     *  - The columns of Q are copied into q2 (the subproblem's local
+     *    columns, leading dimension @p ldq2), grouped by type within each
+     *    grid column; z := d; the deflated eigenvalues are moved to their
+     *    places in d; the column ranges of the update (nn, nn1, nn2, ib1,
+     *    ib2).
+     * All in the reference's order of operations, so bit for bit equal.
+     * Every process does the same on its copy of d and z (identical on
+     * all processes); only the rotations and copies of Q are local.
+     * @param d      The subproblem's d (size entries).
+     * @param q      Q's local array (the whole; leading dimension m_ldq).
+     * @param rho    The update's rho (normaliseZ's), changed as above.
+     * @param z      The normalised z (size entries); on return a copy of d
+     *               before the deflated eigenvalues were moved (if k > 0).
+     * @param dlamda Output: the k non-deflated eigenvalues.
+     * @param w      Output: their z entries.
+     * @param q2     Output: the subproblem's local rows and columns of Q,
+     *               regrouped (if k > 0).
+     */
+    void deflate(Index first, Index size, Index firstHalf, double* d, double* q, double& rho, double* z,
+                 double* dlamda, double* w, double* q2, Index ldq2);
+
+    /// Tag of deflate's column exchanges along a grid row.
+    static constexpr int kExchangeTag = 1;
+
+    /**
+     * @brief deflate's rotation of the subproblem's columns @p p and @p j
+     *        of Q (drot with @p c, @p s; p takes c q_p + s q_j, j takes
+     *        c q_j - s q_p), on the processes that own either: within one
+     *        grid column directly, across two by exchanging the local parts
+     *        (m_exchangeColumn) along the grid row, each process rotating
+     *        both and keeping its own, as the reference.
+     * @param cols  The subproblem's column distribution.
+     * @param qSub  The subproblem's first local row and column of Q.
+     * @param np    The subproblem's local rows.
+     */
+    void rotateColumns(const BlockCyclic& cols, Index p, Index j, double c, double s, double* qSub, Index np);
+
+    /**
+     * @brief deflate's grouping of the columns (my_pdlaed2): counts and
+     *        positions per grid column and type, placed and grouped (for
+     *        each column, in the order of m_deflation.order, the next free
+     *        local column of its type on its grid column), and the copy of
+     *        the own columns of Q into q2 (OpenMP over the columns).
+     */
+    void groupColumns(const BlockCyclic& cols, Index n, const double* qSub, Index np, double* q2, Index ldq2);
+
+    /// The first position of each type in m_deflation.grouped (the reference's PTT, 0-based), from counts.
+    void typeStarts(Index (&starts)[Deflation::kTypes]) const;
+
+    /// deflate's column ranges of the two halves' updates: ib1, ib2, nn1, nn2, nn (from grouped and counts).
+    void updateRanges();
 
 public:
     /**

@@ -189,11 +189,28 @@ void dtrsm_(const char* side, const char* uplo, const char* transa, const char* 
             const Lapack::Int* ldb, std::size_t sideLength, std::size_t uploLength, std::size_t transaLength,
             std::size_t diagLength);
 
+/// IDAMAX: the (1-based) index of the first entry of largest magnitude of x.
+Lapack::Int idamax_(const Lapack::Int* n, const double* x, const Lapack::Int* incx);
+
+/// DROT: the plane rotation (x, y) := (c x + s y, c y - s x).
+void drot_(const Lapack::Int* n, double* x, const Lapack::Int* incx, double* y, const Lapack::Int* incy,
+           const double* c, const double* s);
+
 /// DGER: A := alpha x y^T + A.
 void dger_(const Lapack::Int* m, const Lapack::Int* n, const double* alpha, const double* x,
            const Lapack::Int* incx, const double* y, const Lapack::Int* incy, double* a, const Lapack::Int* lda);
 
 // ---- LAPACK ----------------------------------------------------------------
+
+/// DLAMCH: machine parameters ('E': the relative machine precision, eps).
+double dlamch_(const char* cmach, std::size_t cmachLength);
+
+/// DLAPY2: sqrt(x^2 + y^2) without unnecessary overflow.
+double dlapy2_(const double* x, const double* y);
+
+/// DLAPST (ScaLAPACK): the (1-based) permutation that sorts d ('I': increasing, 'D': decreasing).
+void dlapst_(const char* id, const Lapack::Int* n, const double* d, Lapack::Int* indx, Lapack::Int* info,
+             std::size_t idLength);
 
 /// DLANST: norm of a symmetric tridiagonal matrix (d, e): 'M', '1', 'I' or 'F'.
 double dlanst_(const char* norm, const Lapack::Int* n, const double* d, const double* e, std::size_t normLength);

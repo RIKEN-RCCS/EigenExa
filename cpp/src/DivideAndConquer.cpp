@@ -41,6 +41,18 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid& grid, Index n, Index ldz)
     m_work.resize(static_cast<std::size_t>(workSize));
     m_iwork.resize(static_cast<std::size_t>(2 + 7 * n + 8 * grid.cols()));
 
+    const auto entries = static_cast<std::size_t>(n);
+    const auto tableSize = static_cast<std::size_t>(Deflation::kTypes * grid.cols());
+    m_deflation.placed.resize(entries);
+    m_deflation.grouped.resize(entries);
+    m_deflation.order.resize(entries);
+    m_deflation.owners.resize(entries);
+    m_deflation.types.resize(entries);
+    m_deflation.counts.resize(tableSize);
+    m_deflation.positions.resize(tableSize);
+    m_sortPermutation.resize(entries);
+    m_exchangeColumn.resize(static_cast<std::size_t>(m_localRows));
+
     // The subproblem tree: halve until the last (largest) part has at most
     // one leaf, then the prefix sums.
     m_subproblemEnds.assign(1, Math::ceilDiv(n, m_blockSize));
@@ -269,6 +281,287 @@ double DivideAndConquer::normaliseZ(Index size, double* z)
     const double scale = 1.0 / norm;
     dscal_(&n, &scale, z, &one);
     return norm * norm;
+}
+
+void DivideAndConquer::deflate(Index first, Index size, Index firstHalf, double* d, double* q, double& rho,
+                               double* z, double* dlamda, double* w, double* q2, Index ldq2)
+{
+    Deflation& out = m_deflation;
+    out.k = 0;
+    if (size == 0)
+    {
+        return;
+    }
+    const Index n = size;
+    const Index n1 = firstHalf;
+    const int myCol = m_grid.myCol();
+    // The subproblem's distribution: its first block belongs to the
+    // owners of global row and column first (the reference's DROW, DCOL).
+    const BlockCyclic rows(m_blockSize, m_grid.rows(), m_rowDistribution.owner(first));
+    const BlockCyclic cols(m_blockSize, m_grid.cols(), m_colDistribution.owner(first));
+    const Index np = rows.localCount(n, m_grid.myRow());
+    double* qSub = q + m_rowDistribution.localCount(first, m_grid.myRow()) +
+                   m_colDistribution.localCount(first, myCol) * m_ldq;
+
+    const Lapack::Int n32 = Lapack::toInt(n, "DivideAndConquer: subproblem size", m_grid.comm());
+    const Lapack::Int one = 1;
+    if (rho < 0.0)
+    {
+        const Lapack::Int n2 = static_cast<Lapack::Int>(n - n1);
+        const double minusOne = -1.0;
+        dscal_(&n2, &minusOne, z + n1, &one);
+    }
+    // z is the concatenation of two unit vectors: normalise it, rho with it.
+    const double scale = 1.0 / std::sqrt(2.0);
+    dscal_(&n32, &scale, z, &one);
+    rho = std::abs(2.0 * rho);
+
+    const Index zMax = idamax_(&n32, z, &one) - 1;
+    const Index dMax = idamax_(&n32, d, &one) - 1;
+    const double eps = dlamch_("E", 1);  // pdlamch: the same on every process
+    const double tol = 8.0 * eps * std::max(std::abs(d[dMax]), std::abs(z[zMax]));
+    if (rho * std::abs(z[zMax]) <= tol)
+    {
+        return;  // k = 0: the update is skipped
+    }
+
+    Lapack::Int info = 0;
+    dlapst_("I", &n32, d, m_sortPermutation.data(), &info, 1);
+    for (Index i = 0; i < n; ++i)
+    {
+        out.types[static_cast<std::size_t>(i)] = i < n1 ? Deflation::kUpper : Deflation::kLower;
+        out.owners[static_cast<std::size_t>(i)] = cols.owner(i);
+    }
+
+    Index* order = out.order.data();
+    int* types = out.types.data();
+    const auto isSmall = [&](Index j) { return rho * std::abs(z[j]) <= tol; };
+    Index k = 0;
+    Index k2 = n;  // the deflated fill order[k2 ..] from the end
+    const auto sorted = [&](Index j) { return static_cast<Index>(m_sortPermutation[static_cast<std::size_t>(j)]) - 1; };
+
+    // The first column that is not deflated for a small z entry (there is
+    // one: rho |z|_max > tol).
+    Index j = 0;
+    Index previous = 0;  // the reference's PJ
+    for (; j < n; ++j)
+    {
+        const Index next = sorted(j);
+        if (!isSmall(next))
+        {
+            previous = next;
+            break;
+        }
+        --k2;
+        types[next] = Deflation::kDeflated;
+        order[k2] = next;
+    }
+    for (++j; j < n; ++j)
+    {
+        const Index next = sorted(j);  // the reference's NJ
+        if (isSmall(next))
+        {
+            --k2;
+            types[next] = Deflation::kDeflated;
+            order[k2] = next;
+            continue;
+        }
+        double s = z[previous];
+        double c = z[next];
+        const double tau = dlapy2_(&c, &s);
+        double t = d[next] - d[previous];
+        c = c / tau;
+        s = -s / tau;
+        if (std::abs(t * c * s) > tol)
+        {
+            dlamda[k] = d[previous];
+            w[k] = z[previous];
+            order[k] = previous;
+            ++k;
+            previous = next;
+            continue;
+        }
+
+        // Close eigenvalues: rotate so that z[previous] vanishes, deflate previous.
+        z[next] = tau;
+        z[previous] = 0.0;
+        if (types[next] != types[previous])
+        {
+            types[next] = Deflation::kDense;
+        }
+        types[previous] = Deflation::kDeflated;
+        rotateColumns(cols, previous, next, c, s, qSub, np);
+        t = d[previous] * (c * c) + d[next] * (s * s);
+        d[next] = d[previous] * (s * s) + d[next] * (c * c);
+        d[previous] = t;
+        // Insert previous into the deflated ones, ascending.
+        --k2;
+        Index i = 1;
+        while (k2 + i < n && d[previous] < d[order[k2 + i]])
+        {
+            order[k2 + i - 1] = order[k2 + i];
+            ++i;
+        }
+        order[k2 + i - 1] = previous;
+        previous = next;
+    }
+    dlamda[k] = d[previous];
+    w[k] = z[previous];
+    order[k] = previous;
+    ++k;
+    out.k = k;
+
+    groupColumns(cols, n, qSub, np, q2, ldq2);
+
+    // z := d; the deflated eigenvalues go to their places in d.
+    std::copy(d, d + n, z);
+    for (Index i = k; i < n; ++i)
+    {
+        d[out.placed[static_cast<std::size_t>(i)]] = z[order[i]];
+    }
+    updateRanges();
+}
+
+void DivideAndConquer::rotateColumns(const BlockCyclic& cols, Index p, Index j, double c, double s, double* qSub,
+                                     Index np)
+{
+    const Lapack::Int rows = static_cast<Lapack::Int>(np);
+    const Lapack::Int one = 1;
+    const int myCol = m_grid.myCol();
+    const int pCol = cols.owner(p);
+    const int jCol = cols.owner(j);
+    double* pColumn = qSub + cols.localIndex(p) * m_ldq;
+    double* jColumn = qSub + cols.localIndex(j) * m_ldq;
+    if (pCol == jCol)
+    {
+        if (myCol == jCol)
+        {
+            drot_(&rows, pColumn, &one, jColumn, &one, &c, &s);
+        }
+        return;
+    }
+    if (myCol != pCol && myCol != jCol)
+    {
+        return;
+    }
+    // The two grid columns of this grid row swap their parts of the
+    // columns; each rotates both and keeps its own (as the reference).
+    const bool ownsP = myCol == pCol;
+    double* own = ownsP ? pColumn : jColumn;
+    double* other = m_exchangeColumn.data();
+    {
+        MPI::Requests requests;
+        MPI::irecv(other, np, ownsP ? jCol : pCol, kExchangeTag, m_grid.rowComm(), requests);
+        MPI::isend(own, np, ownsP ? jCol : pCol, kExchangeTag, m_grid.rowComm(), requests);
+        requests.waitAll();
+    }
+    if (ownsP)
+    {
+        drot_(&rows, own, &one, other, &one, &c, &s);
+    }
+    else
+    {
+        drot_(&rows, other, &one, own, &one, &c, &s);
+    }
+}
+
+void DivideAndConquer::groupColumns(const BlockCyclic& cols, Index n, const double* qSub, Index np, double* q2,
+                                    Index ldq2)
+{
+    Deflation& out = m_deflation;
+    const int gridCols = cols.processes();
+    const auto at = [gridCols](int col, int type) { return static_cast<std::size_t>(col + type * gridCols); };
+
+    // The columns of each type on each grid column; the first local column
+    // of each type there (types in the order upper, dense, lower, deflated);
+    // the first position of each type in the grouped order over all.
+    std::fill(out.counts.begin(), out.counts.end(), 0);
+    for (Index j = 0; j < n; ++j)
+    {
+        ++out.counts[at(out.owners[static_cast<std::size_t>(j)], out.types[static_cast<std::size_t>(j)])];
+    }
+    for (int col = 0; col < gridCols; ++col)
+    {
+        out.positions[at(col, 0)] = 0;
+        for (int type = 1; type < Deflation::kTypes; ++type)
+        {
+            out.positions[at(col, type)] = out.positions[at(col, type - 1)] + out.counts[at(col, type - 1)];
+        }
+    }
+    Index starts[Deflation::kTypes];
+    typeStarts(starts);
+
+    // In the order of out.order, each column goes to the next free local
+    // column of its type on its grid column.
+    for (Index j = 0; j < n; ++j)
+    {
+        const Index source = out.order[static_cast<std::size_t>(j)];
+        const int col = out.owners[static_cast<std::size_t>(source)];
+        const int type = out.types[static_cast<std::size_t>(source)];
+        const Index target = cols.globalIndex(out.positions[at(col, type)], col);
+        out.placed[static_cast<std::size_t>(j)] = target;
+        out.grouped[static_cast<std::size_t>(starts[type])] = target;
+        ++out.positions[at(col, type)];
+        ++starts[type];
+    }
+
+    // The own columns into q2.
+    const int myCol = m_grid.myCol();
+#pragma omp parallel for
+    for (Index j = 0; j < n; ++j)
+    {
+        const Index source = out.order[static_cast<std::size_t>(j)];
+        if (out.owners[static_cast<std::size_t>(source)] == myCol)
+        {
+            const double* from = qSub + cols.localIndex(source) * m_ldq;
+            std::copy(from, from + np, q2 + cols.localIndex(out.placed[static_cast<std::size_t>(j)]) * ldq2);
+        }
+    }
+}
+
+void DivideAndConquer::typeStarts(Index (&starts)[Deflation::kTypes]) const
+{
+    const Deflation& out = m_deflation;
+    const auto gridCols = static_cast<std::size_t>(m_grid.cols());
+    starts[0] = 0;
+    for (int type = 1; type < Deflation::kTypes; ++type)
+    {
+        Index count = 0;
+        for (std::size_t col = 0; col < gridCols; ++col)
+        {
+            count += out.counts[col + static_cast<std::size_t>(type - 1) * gridCols];
+        }
+        starts[type] = starts[type - 1] + count;
+    }
+}
+
+void DivideAndConquer::updateRanges()
+{
+    Deflation& out = m_deflation;
+    Index starts[Deflation::kTypes];
+    typeStarts(starts);
+    const auto grouped = [&out](Index i) { return out.grouped[static_cast<std::size_t>(i)]; };
+
+    // The first half's update: the upper and dense columns; the second's:
+    // the dense and lower columns (as the reference, the first entry of
+    // each range starts its minimum and maximum even if the range is empty).
+    Index begin1 = grouped(0), end1 = begin1;
+    for (Index i = 1; i < starts[Deflation::kLower]; ++i)
+    {
+        begin1 = std::min(begin1, grouped(i));
+        end1 = std::max(end1, grouped(i));
+    }
+    Index begin2 = grouped(starts[Deflation::kDense]), end2 = begin2;
+    for (Index i = starts[Deflation::kDense]; i < starts[Deflation::kDeflated]; ++i)
+    {
+        begin2 = std::min(begin2, grouped(i));
+        end2 = std::max(end2, grouped(i));
+    }
+    out.ib1 = begin1;
+    out.ib2 = begin2;
+    out.nn1 = end1 - begin1 + 1;
+    out.nn2 = end2 - begin2 + 1;
+    out.nn = std::max(end1, end2) - std::min(begin1, begin2) + 1;
 }
 
 }  // namespace EigenExa

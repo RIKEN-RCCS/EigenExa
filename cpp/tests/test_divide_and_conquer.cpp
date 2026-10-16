@@ -16,7 +16,7 @@
  * added, they run before the reference's on copies of their inputs and are
  * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0 to 5.3):
+ * Checks so far (steps 5.0 to 5.4):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (FortranStages::divideAndConquer), bit for bit;
@@ -29,7 +29,10 @@
  *  - solveLeaves (lapack_eigen2 on the owners, the sum of the leaves'
  *    eigenvalues): d and Q (the whole local array of Z);
  *  - for every merge: mergeVectors (the vectors of its rank-one updates);
- *    for each update formZ (my_pdlaedz): z; normaliseZ: rho and z.
+ *    for each update formZ (my_pdlaedz): z; normaliseZ: rho and z;
+ *    deflate (my_pdlaed2): k, rho, z, d, Q (the whole local array), and if
+ *    k > 0 dlamda, w, Q2 (the subproblem's local rows), the index tables
+ *    and the update's column ranges.
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -333,6 +336,15 @@ private:
         }
         const int ipq = iiq + (jjq - 1) * ldq;
 
+        // The port's deflation on copies of the inputs.
+        const std::size_t qSize = static_cast<std::size_t>(m_layout.ld() * m_layout.colCapacity());
+        std::vector<double> dPort(d, d + n), qPort(q, q + qSize), zPort(WORK(iz), WORK(iz) + n);
+        std::vector<double> dlamdaPort(static_cast<std::size_t>(n)), wPort(static_cast<std::size_t>(n));
+        std::vector<double> q2Port(static_cast<std::size_t>(ldq2) * std::max(nq, 1));
+        double rhoPort = rho;
+        deflate(id - 1, n, n1, dPort.data(), qPort.data(), rhoPort, zPort.data(), dlamdaPort.data(), wPort.data(),
+                q2Port.data(), ldq2);
+
         double t = MPI_Wtime();
         int k = 0, nn = 0, nn1 = 0, nn2 = 0, iq1 = 0, iq2 = 0;
         eigenexa_reference_pdlaed2(ictxt, &k, n, n1, nb, d, iqrow, iqcol, q + (ipq - 1), ldq, &rho, WORK(iz),
@@ -340,6 +352,45 @@ private:
                                    m_npcol, IWORK(indx), IWORK(indxc), IWORK(indxp), IWORK(indcol), IWORK(coltyp),
                                    &nn, &nn1, &nn2, &iq1, &iq2);
         t = lap(t, m_times.deflation);
+
+        const std::string update = "merge of " + std::to_string(n) + " at " + std::to_string(id - 1) + ", stage " +
+                                   std::to_string(istage);
+        Checks::check(m_deflation.k == k, at("deflate, " + update + ": k " + std::to_string(m_deflation.k) +
+                                             ", reference " + std::to_string(k)));
+        Checks::check(Checks::sameBits(rhoPort, rho) && Checks::sameValues(zPort.data(), WORK(iz), n) &&
+                          Checks::sameValues(dPort.data(), d, n) &&
+                          Checks::sameValues(qPort.data(), q, static_cast<Index>(qSize)),
+                      at("deflate, " + update + ": rho, z, d or Q"));
+        if (k > 0 && m_deflation.k == k)
+        {
+            bool sameQ2 = true;
+            for (int c = 0; c < nq; ++c)
+            {
+                sameQ2 = sameQ2 && Checks::sameValues(q2Port.data() + static_cast<std::size_t>(c) * ldq2,
+                                                      WORK(ipq2 + c * ldq2), np);
+            }
+            Checks::check(Checks::sameValues(dlamdaPort.data(), WORK(idlmda), k) &&
+                              Checks::sameValues(wPort.data(), WORK(iw), k) && sameQ2,
+                          at("deflate, " + update + ": dlamda, w or Q2"));
+            const auto sameTable = [](const auto& port, const int* reference, int length, int offset)
+            {
+                bool same = true;
+                for (int i = 0; i < length; ++i)
+                {
+                    same = same && port[static_cast<std::size_t>(i)] + offset == reference[i];
+                }
+                return same;
+            };
+            const Deflation& out = m_deflation;
+            Checks::check(sameTable(out.placed, IWORK(indx), n, 1) && sameTable(out.grouped, IWORK(indxc), n, 1) &&
+                              sameTable(out.order, IWORK(indxp), n, 1) && sameTable(out.owners, IWORK(indcol), n, 0) &&
+                              sameTable(out.types, IWORK(coltyp), n, 1) &&
+                              sameTable(out.counts, IWORK(ictot), 4 * m_npcol, 0) &&
+                              sameTable(out.positions, IWORK(ipsm), 4 * m_npcol, 1),
+                          at("deflate, " + update + ": the index tables"));
+            Checks::check(out.nn == nn && out.nn1 == nn1 && out.nn2 == nn2 && out.ib1 + 1 == iq1 && out.ib2 + 1 == iq2,
+                          at("deflate, " + update + ": the update's ranges"));
+        }
         if (k == 0)
         {
             return;
