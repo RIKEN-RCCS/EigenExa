@@ -245,4 +245,12 @@ void comm_reduce_dbl(double* buf, double* work, int* n, int* colId, MPI_Fint* fc
  */
 void comm_allreduce_binary_sum_dbl(MPI_Fint* fcomm, int* s, double* r, double* r0);
 
+/**
+ * @brief The reference's binary-tree product (comm_allreduce_binary_prod_dbl,
+ *        C++ in src/comm/comm.hpp: ALLREDUCE_binary_prod): @p r0 := the
+ *        product of @p r over the processes of the communicator with Fortran
+ *        handle @p fcomm (@p r is overwritten).
+ */
+void comm_allreduce_binary_prod_dbl(MPI_Fint* fcomm, int* s, double* r, double* r0);
+
 }

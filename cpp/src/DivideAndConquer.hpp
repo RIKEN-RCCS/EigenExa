@@ -152,6 +152,12 @@ protected:
     std::vector<double> m_exchangeColumn;
 
     /**
+     * solveSecular's buffers (the reference's BUF, 3 n): this process's
+     * new eigenvalues, those of its grid column, those of all (n each).
+     */
+    std::vector<double> m_secularWork;
+
+    /**
      * @brief Scales T by its largest magnitude (my_pdsxedc):
      *        norm = dlanst('M') of d and the first subdiagonal e[0 .. n - 2]
      *        (as the reference: the second subdiagonal is not looked at), 0
@@ -312,6 +318,66 @@ protected:
 
     /// deflate's column ranges of the two halves' updates: ib1, ib2, nn1, nn2, nn (from grouped and counts).
     void updateRanges();
+
+    /**
+     * @brief The secular equation of one rank-one update and the
+     *        eigenvectors of its rank-one problem (my_pdlaed3), after
+     *        deflate (its m_deflation; k > 0, else nothing happens), on the
+     *        same subproblem.
+     *  - dlamda := (dlamda + dlamda) - dlamda (dlamc3, as the reference).
+     *  - The k roots are dealt to the processes: those of the non-deflated
+     *    columns of a grid column to its grid rows (the subproblem's first
+     *    grid row also gets the remainder), grid columns from the
+     *    subproblem's first, in the order of the roots. Each process
+     *    solves its roots (dlaed4) on the threads of a parallel region,
+     *    round-robin (schedule(static, 1)), each thread multiplying its
+     *    factors of Loewner's z (delta_j / (dlamda_j - dlamda_i), delta_i
+     *    for j = i) into its own vector; the threads' vectors are
+     *    multiplied in thread order (D27), the processes' with the
+     *    reference's tree (TreeReduction::product, D26); then
+     *    z_j := sign(w_j) sqrt(-z_j).
+     *  - The new eigenvalues gathered: along the grid column, then along
+     *    the grid row (TreeReduction::sum, every entry from one process);
+     *    the i-th goes to d[placed[i]].
+     *  - For each root whose column of U this process owns: delta again
+     *    (dlaed4), the eigenvector z / delta normalised (dnrm2; for k <= 2
+     *    delta itself) into its own rows of U (rows and columns placed[i]),
+     *    on the threads of a parallel region.
+     * All with the reference's operations and order, so bit for bit equal
+     * for the same number of threads.
+     * @param d       The subproblem's d (size entries).
+     * @param rho     deflate's rho.
+     * @param dlamda  deflate's dlamda (k entries), changed as above.
+     * @param w       deflate's w (k entries).
+     * @param z       Output: the k entries of Loewner's z.
+     * @param u       The update's U, the subproblem's local rows and columns
+     *                (leading dimension @p ldu), the identity on entry
+     *                (pdlaset); the non-deflated columns are written.
+     * @return The largest (1-based) index of a root whose dlaed4 failed
+     *         among this process's (as the reference's INFO), or 0.
+     */
+    Index solveSecular(Index first, Index size, double* d, double rho, double* dlamda, const double* w, double* z,
+                       double* u, Index ldu);
+
+    /**
+     * @brief solveSecular's roots firstRoot .. firstRoot + roots - 1
+     *        (0-based, roots >= 1) into @p eigenvalues and this process's
+     *        factors of Loewner's z into @p z (k entries), on the threads
+     *        of a parallel region as the reference (see solveSecular).
+     * @return The largest failing root (1-based), or 0.
+     */
+    Index loewnerFactors(Index k, Index firstRoot, Index roots, double rho, const double* dlamda, const double* w,
+                         double* eigenvalues, double* z) const;
+
+    /**
+     * @brief solveSecular's eigenvectors of the rank-one problem: for the
+     *        roots @p columns (0-based, those whose column of U is local),
+     *        the rows @p rows (those whose row of U is local), on the
+     *        threads of a parallel region.
+     */
+    void rankOneVectors(Index k, const BlockCyclic& rowDistribution, const BlockCyclic& colDistribution,
+                        const std::vector<Index>& columns, const std::vector<Index>& rows, double rho,
+                        const double* dlamda, const double* w, const double* z, double* u, Index ldu) const;
 
 public:
     /**

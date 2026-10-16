@@ -9,6 +9,8 @@
 #include "ProcessGrid.hpp"
 #include "TreeReduction.hpp"
 
+#include <omp.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -52,6 +54,7 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid& grid, Index n, Index ldz)
     m_deflation.positions.resize(tableSize);
     m_sortPermutation.resize(entries);
     m_exchangeColumn.resize(static_cast<std::size_t>(m_localRows));
+    m_secularWork.resize(3 * entries);
 
     // The subproblem tree: halve until the last (largest) part has at most
     // one leaf, then the prefix sums.
@@ -562,6 +565,200 @@ void DivideAndConquer::updateRanges()
     out.nn1 = end1 - begin1 + 1;
     out.nn2 = end2 - begin2 + 1;
     out.nn = std::max(end1, end2) - std::min(begin1, begin2) + 1;
+}
+
+Index DivideAndConquer::solveSecular(Index first, Index size, double* d, double rho, double* dlamda, const double* w,
+                                     double* z, double* u, Index ldu)
+{
+    const Deflation& in = m_deflation;
+    const Index k = in.k;
+    if (k == 0 || size == 0)
+    {
+        return 0;
+    }
+    const int gridRows = m_grid.rows();
+    const int gridCols = m_grid.cols();
+    const int myRow = m_grid.myRow();
+    const int myCol = m_grid.myCol();
+    const BlockCyclic rows(m_blockSize, gridRows, m_rowDistribution.owner(first));
+    const BlockCyclic cols(m_blockSize, gridCols, m_colDistribution.owner(first));
+    const int firstRow = rows.source();
+    const int firstCol = cols.source();
+    const auto kept = [&in, gridCols](int col)
+    {
+        Index count = 0;
+        for (int type = 0; type < Deflation::kDeflated; ++type)
+        {
+            count += in.counts[static_cast<std::size_t>(col + type * gridCols)];
+        }
+        return count;
+    };
+
+    // This process's roots (the reference's MYKL, KLR, MYKLR, PDC, PDR):
+    // its grid column's kept columns dealt to the grid rows, from the
+    // subproblem's first grid column and row.
+    const Index columnRoots = kept(myCol);
+    const Index share = columnRoots / gridRows;
+    const Index remainder = columnRoots % gridRows;
+    const Index myRoots = myRow == firstRow ? share + remainder : share;
+    Index columnFirst = 0;
+    for (int col = firstCol; col != myCol; col = (col + 1) % gridCols)
+    {
+        columnFirst += kept(col);
+    }
+    Index myFirst = columnFirst;
+    for (int row = firstRow; row != myRow; row = (row + 1) % gridRows)
+    {
+        myFirst += row == firstRow ? share + remainder : share;
+    }
+
+    for (Index i = 0; i < k; ++i)
+    {
+        dlamda[i] = (dlamda[i] + dlamda[i]) - dlamda[i];  // dlamc3(dlamda, dlamda) - dlamda
+    }
+
+    double* myValues = m_secularWork.data();
+    double* columnValues = myValues + m_n;
+    double* allValues = columnValues + m_n;
+    Index info = 0;
+    if (myRoots > 0)
+    {
+        info = loewnerFactors(k, myFirst, myRoots, rho, dlamda, w, myValues, z);
+    }
+    else
+    {
+        std::fill(z, z + k, 1.0);
+    }
+    TreeReduction::product(z, k, m_grid.comm());
+    for (Index i = 0; i < k; ++i)
+    {
+        z[i] = std::copysign(std::sqrt(-z[i]), w[i]);
+    }
+
+    // The new eigenvalues: along the grid column, then the grid row.
+    std::fill(columnValues, columnValues + columnRoots, 0.0);
+    const Index myOffset = myRow == firstRow ? 0 : remainder + ((myRow - firstRow + gridRows) % gridRows) * share;
+    std::copy(myValues, myValues + myRoots, columnValues + myOffset);
+    if (columnRoots > 0)
+    {
+        TreeReduction::sum(columnValues, columnRoots, m_grid.colComm());
+    }
+    std::fill(allValues, allValues + k, 0.0);
+    std::copy(columnValues, columnValues + columnRoots, allValues + columnFirst);
+    TreeReduction::sum(allValues, k, m_grid.rowComm());
+
+    std::vector<Index> myColumns, myRows;
+    myColumns.reserve(static_cast<std::size_t>(columnRoots));
+    for (Index i = 0; i < k; ++i)
+    {
+        const Index placed = in.placed[static_cast<std::size_t>(i)];
+        d[placed] = allValues[i];
+        if (cols.owner(placed) == myCol)
+        {
+            myColumns.push_back(i);
+        }
+        if (rows.owner(placed) == myRow)
+        {
+            myRows.push_back(i);
+        }
+    }
+    rankOneVectors(k, rows, cols, myColumns, myRows, rho, dlamda, w, z, u, ldu);
+    return info;
+}
+
+Index DivideAndConquer::loewnerFactors(Index k, Index firstRoot, Index roots, double rho, const double* dlamda,
+                                       const double* w, double* eigenvalues, double* z) const
+{
+    const Lapack::Int k32 = static_cast<Lapack::Int>(k);
+    const auto length = static_cast<std::size_t>(k);
+    std::vector<double> factors(static_cast<std::size_t>(omp_get_max_threads()) * length);
+    int team = 1;
+    Index failed = 0;
+#pragma omp parallel reduction(max : failed)
+    {
+        const auto thread = static_cast<std::size_t>(omp_get_thread_num());
+#pragma omp single
+        team = omp_get_num_threads();
+        double* mine = factors.data() + thread * length;
+        std::fill(mine, mine + length, 1.0);
+        std::vector<double> delta(length);
+#pragma omp for schedule(static, 1)
+        for (Index r = 0; r < roots; ++r)
+        {
+            const Index root = firstRoot + r;
+            const Lapack::Int index = static_cast<Lapack::Int>(root + 1);
+            double value = 0.0;
+            Lapack::Int iinfo = 0;
+            dlaed4_(&k32, &index, dlamda, w, delta.data(), &rho, &value, &iinfo);
+            eigenvalues[r] = value;
+            if (iinfo != 0)
+            {
+                failed = std::max(failed, root + 1);
+            }
+            for (Index j = 0; j < k; ++j)
+            {
+                const double difference = j == root ? 1.0 : dlamda[j] - dlamda[root];
+                mine[j] = mine[j] * (delta[static_cast<std::size_t>(j)] / difference);
+            }
+        }
+    }
+    // The threads' factors multiplied in thread order (D27).
+    std::copy(factors.data(), factors.data() + length, z);
+    for (int thread = 1; thread < team; ++thread)
+    {
+        const double* theirs = factors.data() + static_cast<std::size_t>(thread) * length;
+        for (Index j = 0; j < k; ++j)
+        {
+            z[j] = z[j] * theirs[j];
+        }
+    }
+    return failed;
+}
+
+void DivideAndConquer::rankOneVectors(Index k, const BlockCyclic& rowDistribution, const BlockCyclic& colDistribution,
+                                      const std::vector<Index>& columns, const std::vector<Index>& rows, double rho,
+                                      const double* dlamda, const double* w, const double* z, double* u,
+                                      Index ldu) const
+{
+    const Deflation& in = m_deflation;
+    const Lapack::Int k32 = static_cast<Lapack::Int>(k);
+    const Lapack::Int one = 1;
+    const auto count = static_cast<Index>(columns.size());
+#pragma omp parallel
+    {
+        std::vector<double> delta(static_cast<std::size_t>(k));
+#pragma omp for
+        for (Index c = 0; c < count; ++c)
+        {
+            const Index root = columns[static_cast<std::size_t>(c)];
+            double* column = u + colDistribution.localIndex(in.placed[static_cast<std::size_t>(root)]) * ldu;
+            const Lapack::Int index = static_cast<Lapack::Int>(root + 1);
+            double value = 0.0;
+            Lapack::Int iinfo = 0;
+            dlaed4_(&k32, &index, dlamda, w, delta.data(), &rho, &value, &iinfo);
+            const auto entry = [&](Index row) -> double&
+            {
+                return column[rowDistribution.localIndex(in.placed[static_cast<std::size_t>(row)])];
+            };
+            if (k <= 2)
+            {
+                for (const Index row : rows)
+                {
+                    entry(row) = delta[static_cast<std::size_t>(row)];
+                }
+                continue;
+            }
+            for (Index j = 0; j < k; ++j)
+            {
+                delta[static_cast<std::size_t>(j)] = z[j] / delta[static_cast<std::size_t>(j)];
+            }
+            const double norm = dnrm2_(&k32, delta.data(), &one);
+            for (const Index row : rows)
+            {
+                entry(row) = delta[static_cast<std::size_t>(row)] / norm;
+            }
+        }
+    }
 }
 
 }  // namespace EigenExa

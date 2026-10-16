@@ -17,8 +17,8 @@
  * MPI_Allreduce cannot reproduce that, so until phase 8 the port uses the
  * same tree in the divide-and-conquer, translated operation by operation,
  * to stay bit for bit equal to the reference (Kon, step 5.3; an exception
- * to D16, which otherwise holds). Everywhere else the library reduces with
- * MPI (D16).
+ * to D16, which otherwise holds; the product since step 5.5). Everywhere
+ * else the library reduces with MPI (D16).
  */
 #pragma once
 
@@ -56,6 +56,14 @@ public:
      *        compensation), the same bits on every process.
      */
     static void sum(double* data, Index count, MPI_Comm comm);
+
+    /**
+     * @brief data := the product of data over the processes of @p comm, as
+     *        the reference's ALLREDUCE_binary_prod (the same tree, each
+     *        received vector multiplied into the own, own * received; no
+     *        compensation), the same bits on every process.
+     */
+    static void product(double* data, Index count, MPI_Comm comm);
 };
 
 }  // namespace EigenExa

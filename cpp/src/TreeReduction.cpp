@@ -15,11 +15,12 @@ namespace EigenExa
 template <typename Combine>
 void TreeReduction::walk(double* data, Index count, MPI_Comm comm, double* received, double* sending, Combine combine)
 {
-    // A translation of ALLREDUCE_binary_sum (src/comm/comm.hpp), with its
-    // names: the processes beyond the largest power of two 2^i form smaller
-    // trees (irank0_master is the first rank of the current one, irank0 its
-    // offset from the previous one); messages are tagged with the receiver's
-    // rank, as there.
+    // A translation of ALLREDUCE_binary_sum and ALLREDUCE_binary_prod
+    // (src/comm/comm.hpp; their walks are the same), with their names: the
+    // processes beyond the largest power of two 2^i form smaller trees
+    // (irank0_master is the first rank of the current one, irank0 its offset
+    // from the previous one); messages are tagged with the receiver's rank,
+    // as there.
     int rankInt = 0, sizeInt = 1;
     MPI_Comm_rank(comm, &rankInt);
     MPI_Comm_size(comm, &sizeInt);
@@ -120,6 +121,21 @@ void TreeReduction::sum(double* data, Index count, MPI_Comm comm)
             const double t = data[k] + y;
             compensation[k] = (t - data[k]) - y;
             data[k] = t;
+            sending[k] = data[k];
+        }
+    });
+}
+
+void TreeReduction::product(double* data, Index count, MPI_Comm comm)
+{
+    const auto size = static_cast<std::size_t>(count);
+    std::vector<double> sending(data, data + size);
+    std::vector<double> received(size);
+    walk(data, count, comm, received.data(), sending.data(), [&](const double* values)
+    {
+        for (std::size_t k = 0; k < size; ++k)
+        {
+            data[k] = data[k] * values[k];
             sending[k] = data[k];
         }
     });

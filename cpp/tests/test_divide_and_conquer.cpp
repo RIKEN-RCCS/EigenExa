@@ -16,7 +16,7 @@
  * added, they run before the reference's on copies of their inputs and are
  * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0 to 5.4):
+ * Checks so far (steps 5.0 to 5.5):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (FortranStages::divideAndConquer), bit for bit;
@@ -32,7 +32,8 @@
  *    for each update formZ (my_pdlaedz): z; normaliseZ: rho and z;
  *    deflate (my_pdlaed2): k, rho, z, d, Q (the whole local array), and if
  *    k > 0 dlamda, w, Q2 (the subproblem's local rows), the index tables
- *    and the update's column ranges.
+ *    and the update's column ranges; if k > 0 solveSecular (my_pdlaed3):
+ *    info, d, dlamda, Loewner's z and U (the subproblem's local rows).
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -401,6 +402,15 @@ private:
         pdlaset_("A", &n, &n, &zero, &one, WORK(ipu), &ione, &ione, descu, 1);
         t = lap(t, m_times.identity);
 
+        // The port's secular equation on copies of the inputs.
+        std::copy(d, d + n, dPort.begin());
+        std::copy(WORK(idlmda), WORK(idlmda) + k, dlamdaPort.begin());
+        std::vector<double> zSecular(static_cast<std::size_t>(k));
+        std::vector<double> uPort(WORK(ipu), WORK(ipu) + static_cast<std::size_t>(ldu) * nq);
+        const Index infoPort = solveSecular(id - 1, n, dPort.data(), rho, dlamdaPort.data(), WORK(iw),
+                                            zSecular.data(), uPort.data(), ldu);
+        t = MPI_Wtime();
+
         // In a parallel region with REDUCTION(MAX: INFO).
         std::vector<int> threadInfo(static_cast<std::size_t>(omp_get_max_threads()), 0);
         onAllThreads([&]
@@ -416,6 +426,19 @@ private:
             info = std::max(info, threadInfo[static_cast<std::size_t>(j)]);
         }
         t = lap(t, m_times.secular);
+
+        Checks::check(infoPort == info, at("solveSecular, " + update + ": info"));
+        bool sameU = true;
+        for (int c = 0; c < nq; ++c)
+        {
+            sameU = sameU &&
+                    Checks::sameValues(uPort.data() + static_cast<std::size_t>(c) * ldu, WORK(ipu + c * ldu), np);
+        }
+        Checks::check(Checks::sameValues(dPort.data(), d, n) && Checks::sameValues(dlamdaPort.data(), WORK(idlmda), k),
+                      at("solveSecular, " + update + ": d or dlamda"));
+        Checks::check(Checks::sameValues(zSecular.data(), WORK(iz), k), at("solveSecular, " + update + ": z"));
+        Checks::check(sameU, at("solveSecular, " + update + ": U"));
+        t = MPI_Wtime();
 
         if (istage == 1)
         {

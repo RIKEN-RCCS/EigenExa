@@ -2054,7 +2054,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.3 done, 5.4 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.4 done, 5.5 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2347,8 +2347,7 @@ the suites (section 3, item 8).
   compensation, and the port reproduces it bit for bit.
 - 5.4 Deflation (`my_pdlaed2`), including the column exchanges between
   grid columns.
-  *(delivered; awaiting Kon's test run)* New members of
-  `DivideAndConquer`:
+  *(done)* New members of `DivideAndConquer`:
   - `deflate` (`my_pdlaed2`), on a merged subproblem (its first row and
     column a multiple of the block size, so its distribution is Q's
     shifted to the owners of its first block, the reference's DROW,
@@ -2389,8 +2388,49 @@ the suites (section 3, item 8).
   bit for bit. A deliberate change of the tolerance makes the comparisons
   fail (checked once, reverted). Smoke test: 1 process, 336 stages (only
   the local rotations: the exchanges need two or more grid columns).
+  Kon's run: all tests pass on macOS and Linux (so ifx and icpx contract
+  d_p c^2 + d_j s^2 alike).
 - 5.5 Secular equation and the rank-one eigenvectors (`my_pdlaed3`), with
   the reference's thread partition (D27).
+  *(delivered; awaiting Kon's test run)* New members of
+  `DivideAndConquer`:
+  - `solveSecular` (`my_pdlaed3`, after `deflate`, k > 0): dlamda :=
+    (dlamda + dlamda) - dlamda (the reference's `dlamc3` guard; exact,
+    kept); the k roots dealt as the reference: the non-deflated columns
+    of each grid column (CTOT) to its grid rows, the subproblem's first
+    grid row taking the remainder, numbered from the subproblem's first
+    grid column and row (MYKL, KLR, MYKLR, PDC, PDR); Loewner's z
+    multiplied over the processes by the reference's product tree
+    (`TreeReduction::product`, new; D26) and z := sign(w) sqrt(-z)
+    (`std::copysign`: w is never zero here, so Fortran's SIGN of -0 does
+    not arise); the new eigenvalues gathered along the grid column and
+    then the grid row with the sum tree (one nonzero term per entry) and
+    put at d[placed[i]]; the eigenvectors of the rank-one problem into U.
+    Returns the reference's INFO: the largest failing root (1-based) of
+    this process, 0 if none (the reference's per-thread INFO, reduced by
+    MAX in `my_pdlaed1`'s parallel region, is the same).
+  - `loewnerFactors`: the process's roots (`dlaed4`) in a parallel region
+    with `schedule(static, 1)`, each thread multiplying its factors
+    delta_j / (dlamda_j - dlamda_i) (delta_i for j = i) into its own
+    vector, then the threads' vectors multiplied in thread order (D27).
+  - `rankOneVectors`: for the roots whose column of U is local, `dlaed4`
+    again, delta := z / delta, normalised by `dnrm2` (for k <= 2 delta
+    itself), into the local rows; a parallel loop over the columns
+    (element-wise; `dnrm2` inside a parallel region as in the reference,
+    so MKL runs it on one thread in both).
+  The reference's index tables of this routine (INDROW, INDXR, and INDXC
+  reused) are local vectors here; its BUF is `m_secularWork` (3 n).
+  `TreeReduction::product` is a second instance of the tree walk;
+  `test_tree_reduction` now compares it with the reference's
+  `comm_allreduce_binary_prod_dbl` as well (inputs near 1, a product of
+  two contributors with the others 1, magnitudes spread so that the
+  product stays finite).
+  Lockstep test, in every update with k > 0: the port after the
+  reference's `pdlaset` of U, on copies; info, d, dlamda, z and U (the
+  subproblem's local rows) bit for bit. Changing the Loewner loop to
+  `schedule(static)` makes z and U differ with 2 threads (checked once,
+  reverted). Smoke test: 1 process with 2 threads (336 stages);
+  `test_tree_reduction` on 1 process.
 - 5.6 The merge (`my_pdlaed1`: `pdlaset`, `pdgemm`, deflated columns) and
   the merge loop of `my_pdlaed0`: the whole tree.
 - 5.7 Sort (`my_pdlasrt`) and unscaling: the whole `my_pdsxedc`.

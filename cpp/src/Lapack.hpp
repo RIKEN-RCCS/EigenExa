@@ -212,6 +212,14 @@ double dlapy2_(const double* x, const double* y);
 void dlapst_(const char* id, const Lapack::Int* n, const double* d, Lapack::Int* indx, Lapack::Int* info,
              std::size_t idLength);
 
+/**
+ * DLAED4: the i-th (1-based) root dlam of the secular equation
+ * 1 + rho sum_j z_j^2 / (d_j - dlam) = 0 (d ascending, n >= 1), and
+ * delta_j = d_j - dlam (for n <= 2: the eigenvector).
+ */
+void dlaed4_(const Lapack::Int* n, const Lapack::Int* i, const double* d, const double* z, double* delta,
+             const double* rho, double* dlam, Lapack::Int* info);
+
 /// DLANST: norm of a symmetric tridiagonal matrix (d, e): 'M', '1', 'I' or 'F'.
 double dlanst_(const char* norm, const Lapack::Int* n, const double* d, const double* e, std::size_t normLength);
 
