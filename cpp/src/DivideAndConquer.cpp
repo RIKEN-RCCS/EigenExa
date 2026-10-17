@@ -33,6 +33,13 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid& grid, Index n, Index ldz)
     const Lapack::Int size = Lapack::toInt(n, "DivideAndConquer: n", comm);
     const Lapack::Int block = Lapack::toInt(m_blockSize, "DivideAndConquer: block size", comm);
     const Lapack::Int ldq = Lapack::toInt(m_ldq, "DivideAndConquer: ldq", comm);
+    // PBLAS (pdgemm, pdlaset) addresses Q's local array, and Q2's and U's
+    // (smaller), as a + (i + j * lld) in Lapack::Int: with LP64 libraries
+    // the whole local array must have fewer than 2^31 elements (step 6.0).
+    Lapack::toInt(qSize(), "DivideAndConquer: Q's local array (addressed by PBLAS)", comm);
+    // Every other size passed to BLAS, LAPACK or ScaLAPACK below is at most
+    // n or m_ldq, checked here, so the plain casts to Lapack::Int do not
+    // narrow (step 6.0).
     const Lapack::Int zero = 0;
     const Lapack::Int context = grid.blacsContext();
     Lapack::Int info = 0;

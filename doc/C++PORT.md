@@ -308,6 +308,11 @@ class is complete).
   everywhere else, rather than wrapped. Exception: test code that mirrors a
   reference routine line by line (the lockstep driver's loop bounds in
   `test_pentadiagonal_reduction.cpp`) keeps the reference's expressions.
+- Arithmetic that could overflow `int` (Kon, step 6.0 review): the
+  variable is `Index`, the `int` operand is cast up where it is compared
+  or combined (`for (Index r = 1; r * r <= static_cast<Index>(nProcs);
+  ++r)`), and the value is cast down to `int` where an `int` is needed;
+  no inline widening of one operand (`Index{r} * r`).
 - `Version` has `string()`, `ilp64()` and `buildInfo()`; not `major()` /
   `minor()`, which are macros in glibc's `<sys/sysmacros.h>`.
 - Every function has a Doxygen comment (`/** ... */`, `@brief`, `@param`,
@@ -958,6 +963,16 @@ port's info with the driver's info after the merges, before
 `my_pdlasrt` overwrites it. Agreed by Kon (step 5.7: better to carry the
 result and fail clearly).
 
+
+### D30. The flag of the Fortran stages goes; the tests get their own. **Agreed** (Phase 6 plan)
+
+Since step 5.9 the library has no Fortran, and `EIGENEXA_HAVE_FORTRAN_STAGES`
+(public `Config.hpp`) only means "built with the reference", used by the
+gate of `PentaSolver::solve` (until step 6.1) and by tests. Step 6.1 removes
+the gate, so the flag leaves `Config.hpp`; tests that compare with the
+reference where it is available get a private compile definition
+`EIGENEXA_TEST_WITH_REFERENCE` (set by CMake on the test targets). Moved
+forward from phase 7 (Kon).
 ---
 
 ## 3. Testing strategy
@@ -2089,7 +2104,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.8 done, 5.9 delivered)*
+**Phase 5: divide-and-conquer** *(complete: the D&C is C++, bit for bit equal to the reference's `eigen_dcx`, and the whole solver is C++; section 6, "After phase 5")*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2601,7 +2616,7 @@ the suites (section 3, item 8).
   decided then). `test_penta_solver` bit for bit equal to `eigen_sx`
   (D26, revised). Benchmark on Kon's workstation, interleaved: D&C
   within the noise of the Fortran stage's 14.9 s.
-  *(delivered; awaiting Kon's test run and benchmark)*
+  *(done)*
   - `PentaSolver::solve` constructs a `DivideAndConquer` per solve (its
     workspace, as `eigen_dcx` allocates its own per call) and calls
     `solve`; info != 0 (a merge's `dlaed4` failed, D29) ends the job
@@ -2642,15 +2657,107 @@ the suites (section 3, item 8).
   (`std::unique_ptr<double[]>` with `new double[]`, size in
   `m_workSize`); every part writes its share before reading it. Smoke
   tests: `test_divide_and_conquer`, `test_penta_solver` (1 process).
-  Awaiting Kon's rerun of the tests and the benchmark.
+  Kon's rerun: all tests pass; peak memory back below the reference's,
+  the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
+  stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end**: ILP64 MKL on Linux, remove the size guard,
-the huge-`lda` test, then a real run beyond the `int32` limit.
+**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 delivered)*
+
+What is left of the roadmap's line after phase 5: the "size guard" was
+`FortranStages`' check of every size against 32-bit Fortran integers,
+gone with the bridge in step 5.9; what stays is `Lapack::toInt`, the
+checked conversion of every value passed to BLAS, LAPACK and ScaLAPACK,
+which in LP64 builds must keep failing loudly (D5). The limit of section 1
+(4 n^2 / p + 6 n + 2 <= 2^31) was the reference's: its D&C workspace was
+indexed with 32-bit integers. The port's is an `Index`-sized buffer never
+passed to LAPACK as a length, so even LP64 builds run beyond it, up to
+the limit that 6.0 found (Q's local block, which PBLAS addresses with
+32-bit offsets in LP64); ILP64 removes the last 32-bit argument (goal 1). `solve()` is still gated off in
+ILP64 builds (step 5.9). Kon runs both Linux series (LP64 and ILP64) all
+along.
+
+The target run (n = 575000 on 256 ranks) is out of the project's scope
+(Kon): it needs the solver in his production pipeline and machine time on
+the cluster. The phase is tested with synthetic runs on Kon's workstation
+(125 GiB) or the cluster's test queue.
+
+Steps:
+- 6.0 64-bit audit (LP64, no change of behaviour): every narrowing in
+  `src/` (unchecked `static_cast<Lapack::Int>`, `static_cast<int>`,
+  `int` loops) and every product or offset that could exceed 2^31,
+  including arithmetic done in `Lapack::Int` itself (which overflows in
+  LP64 builds); each either documented as bounded (why) or made
+  `Lapack::toInt`; real bugs fixed. Result: a list in this section.
+  *(delivered; awaiting Kon's test run)* Result:
+  - All offsets into local arrays are `Index` arithmetic (pointers are
+    formed in C++ before any BLAS call), all buffer sizes `Index` or
+    `std::size_t`, all MPI counts go through the wrappers (D6).
+  - `static_cast<Lapack::Int>` (29): in `DivideAndConquer` every value is
+    at most n or `m_ldq` (both checked in the constructor) or a constant
+    (HBW, dsyevd's workspace for a 64-row leaf); in `BackTransformation`
+    tile sizes (constants) or row counts at most the checked `rows`; in
+    `PentadiagonalReduction` the 96 x 32 blocks of the trailing update;
+    `ProcessGrid`'s BLACS context is an `MPI_Fint`. Arithmetic in
+    `Lapack::Int`: only the D&C's `pdgemm` indices (sums at most n).
+  - `static_cast<int>` and `int` variables: process, grid, thread, type
+    and exponent quantities only (bounded by MPI's own `int`); in `MPI.cpp`
+    the classic path is taken only when the count fits (D6).
+  - One theoretical overflow: `ProcessGrid::rowsFor`'s `r * r <= nProcs`
+    in `int` (for about 2^31 processes); now an `Index` loop variable
+    (style as in section 2, Kon's review).
+  - One unchecked limit, a finding: BLAS and LAPACK calls get pointers
+    into a local array and compute only small offsets from them (blocks,
+    tiles, 64-column leaves), but PBLAS (`pdgemm`, `pdlaset` in the D&C)
+    gets Q's whole local array (and Q2's, U's) and addresses it as
+    a + (i + j lld) in its own integer type: with LP64 libraries Q's local
+    array (lddz lddw elements) must stay below 2^31. Now checked in the
+    `DivideAndConquer` constructor (`Lapack::toInt` of `qSize()`), so an
+    LP64 build fails loudly there (D5) instead of overflowing inside
+    ScaLAPACK.
+  So LP64 builds are limited by Q's local block (about n^2 / p elements,
+  below 2^31 for n^2 / p < 2^31; the reference's limit was the workspace,
+  4 n^2 / p), plus each scalar argument; ILP64 builds by memory only.
+  Smoke tests: `test_process_grid`, `test_divide_and_conquer` (1
+  process).
+- 6.1 `solve()` in every build: the gate in `PentaSolver` goes;
+  `test_penta_solver` runs its cases in every build (residual and
+  orthogonality), the comparison with `eigen_sx` where the reference is
+  available; the NaN and log-timings tests everywhere, the "unavailable"
+  test goes; D30 (the flag). The ILP64 build runs the C++ stages for the
+  first time.
+- 6.2 LP64 against ILP64, bit for bit: `benchmark_solver --digest`
+  prints a hash of the eigenvalues and of all local Z arrays (combined in
+  rank order); Kon runs the same cases in both builds (e.g. n = 1000 and
+  10000 on 2 x 2, a 3 x 4 grid) and compares the lines. LP64 equals the
+  reference, so equal digests make ILP64 equal too (instead of D3 item
+  6's results saved to files). Expected (not known): MKL's ILP64 and LP64
+  libraries give the same bits; if not, the accuracy checks and an
+  eigenvalue tolerance, recorded.
+- 6.3 The huge-`lda` test (D3 item 7): small n (e.g. 1000) with lda =
+  ldz such that lda times the local columns exceeds 2^31, the arrays
+  allocated uninitialised (only touched pages cost memory); accuracy
+  only; both builds, both platforms (the offsets are `Index` arithmetic
+  even in LP64); in the normal suite if fast enough, otherwise under
+  `EIGENEXA_LARGE_TESTS`. It also catches code that touches whole
+  lda-sized arrays.
+- 6.4 A real run beyond the int32 limit (Kon's workstation), ILP64 build,
+  with `--check`: 4 n^2 / p > 2^31, i.e. n^2 > 2^29 p, and the memory of
+  a solve (about 4.3 local blocks, plus about 2 for the check) grows with
+  n^2, so the smallest grid is the cheapest. Proposed: p = 2 (1 x 2, the
+  alltoallv path), n = 33000 (4 n^2 / p = 2.18e9): about 37 GiB for the
+  solve plus about 16 GiB for the check; time and peak memory recorded.
+  (n = 50000 on 4 ranks would need about 120 GiB with the check; Kon also
+  has a workstation with 1.5 TiB, so memory is not the limit.)
+  Optionally the same in LP64 with `--digest`: Q's local block (about
+  5.4e8 elements) is within LP64's limit (6.0), so LP64 should run it too.
+  Beyond that limit (n^2 / p > 2^31, e.g. p = 1, n = 46500: about 74 GiB
+  for the solve, about 109 GiB with the check) only ILP64 runs, and LP64
+  must stop at the 6.0 check: optional, if the workstation can hold it.
 
 **Phase 7: cleanup**: ~~remove the Fortran from the library build~~ (done
 in step 5.9; the reference stays for the tests), port the benchmark, user
-documentation, and the build flag `EIGENEXA_HAVE_FORTRAN_STAGES` (by then
-only "built with the reference").
+documentation. (The build flag `EIGENEXA_HAVE_FORTRAN_STAGES` goes in
+step 6.1, D30.)
 
 **Phase 8: optimisation**: changes that only make the port faster (or
 leaner), each measured and agreed with Kon, once the whole solver is C++
@@ -2687,6 +2794,11 @@ they are found:
   blocks that are not zero, with the communication done once per merge;
   another layout for Q during the D&C; fewer, larger updates (both
   rank-one updates of a merge applied together).
+- D&C memory (Kon, after step 5.9): the port's peak is 10-30 MiB above
+  that with the Fortran D&C (section 6, "After phase 5"; the alltoallv's
+  MPI buffers are a candidate); and the D&C workspace itself (section 1:
+  about 4 local blocks allocated, about 2.3 touched), the largest array
+  of the solver.
 
 *Without the reference* (Kon, step 4.4 review). Once the whole solver is
 C++ and established against the reference, phase 8 drops the comparison
@@ -3022,6 +3134,33 @@ n = 10000, `--repeat 2`, interleaved:
 - Peak memory 43-51 MiB less per process than the reference, as after
   phase 3 (the reduction's workspace is freed before the
   divide-and-conquer, as the reference's).
+
+### After phase 5 (C++ divide-and-conquer: the whole solver is C++)
+
+Same configuration, Kon's workstation, n = 10000, `--repeat 3`,
+interleaved (step 5.9, after the fix of the D&C's workspace):
+
+| run | impl      | time [s] (best of 3) | mean [s] | reduction [s] | D&C [s] | back-transf. [s] | peak RSS / process |
+|-----|-----------|----------------------|----------|---------------|---------|------------------|--------------------|
+| 1   | penta     | 41.697               | 41.763   | 20.75         | 14.57   | 6.37             | 960 MiB            |
+| 2   | reference | 42.121               | 47.248   | -             | -       | -                | 1008 MiB           |
+| 3   | penta     | 41.760               | 41.795   | 20.68         | 14.64   | 6.43             | 980 MiB            |
+| 4   | reference | 42.174               | 42.199   | -             | -       | -                | 996 MiB            |
+
+- Totals: the port is 0.41-0.42 s (1.0 %) faster than the reference in
+  both pairs (after phase 4: 0.9 %). Run 2's mean is spoilt by two slow
+  solves (53.9 and 45.7 s), system noise; best-of-3 compares.
+- The C++ D&C takes 14.57-14.64 s, against 14.94-14.98 s for the Fortran
+  stage just before the integration (step 5.8's runs, 2 % more) and
+  14.88-14.94 s after phase 4; its parts are the reference's, with the
+  same library calls, so the gain is probably mostly the redistribution
+  (one `MPI_Alltoallv`, D28, instead of `dc_redist1`/`dc_redist2`'s
+  pairwise rounds; not timed separately here).
+- Peak memory 16-48 MiB less per process than the reference, about 10-30
+  MiB more than with the Fortran D&C (942-950 MiB in step 5.8; the two
+  penta runs here differ by 21 MiB themselves; the alltoallv's MPI
+  buffers are a candidate). Before the fix of step 5.9 the zero-filled
+  workspace cost about 390 MiB more.
 
 ### Tiny matrices break the reference (found in step 2.1)
 

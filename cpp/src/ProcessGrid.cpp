@@ -14,11 +14,11 @@ namespace EigenExa
 int ProcessGrid::rowsFor(int nProcs)
 {
     int rows = 1;
-    for (int r = 1; r * r <= nProcs; ++r)
+    for (Index r = 1; r * r <= static_cast<Index>(nProcs); ++r)
     {
         if (nProcs % r == 0)
         {
-            rows = r;
+            rows = static_cast<int>(r);
         }
     }
     return rows;
