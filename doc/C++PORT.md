@@ -923,6 +923,26 @@ the schedule; time and memory (send and receive buffers of about one
 local block each, against the reference's work array of the same order)
 are compared in the step.
 
+### D29. The D&C reports the merges' info. **Proposed** (step 5.7)
+
+In the reference the D&C's INFO never reports a failure: `my_pdsxedc`
+passes one INFO to `my_pdlaed0`, which may set it from a failing
+`dlaed4` (INFO = IINFO (n + 1) + first column of the merge), then to
+`my_pdlasrt`, which sets it to 0 (and `dlapst` again), and to the
+unscaling `dlascl`, which sets it to 0 once more (step 5.0's finding).
+`PentaSolver` checks the D&C's info (`Log::fail`, `MPI_Abort`), a check
+that can never fire with the reference.
+
+Proposal: the port keeps the merges' info: `solveBlockCyclic` returns
+`mergeSubproblems`' info as the reference computes it (per process; a
+nonzero value on any process aborts the job through `PentaSolver`'s
+check, `MPI_Abort` needs no agreement). It deviates from the reference
+only when `dlaed4` fails to converge, which has not been observed; the
+arithmetic is unchanged. The alternative, returning 0 as the reference,
+would leave a failed solve undetected. The lockstep test compares the
+port's info with the driver's info after the merges, before
+`my_pdlasrt` overwrites it.
+
 ---
 
 ## 3. Testing strategy
@@ -2054,7 +2074,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.5 done, 5.6 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.6 done, 5.7 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2187,7 +2207,7 @@ the suites (section 3, item 8).
   - `my_pdsxedc` passes the same `INFO` to `my_pdlaed0` and then to
     `my_pdlasrt`, which resets it: a failure of `dlaed4` in a merge never
     reaches `eigen_dcx`'s caller (so `PentaSolver`'s check of the D&C's
-    info cannot fire). To be settled in step 5.7.
+    info cannot fire). Settled in step 5.7: D29.
   - Kon's run: all tests pass on macOS and Linux, except one segfault on
     rank 0 in `pentadiagonal_reduction.np20.threads1` (Linux), which did
     not reproduce in about 50 runs (the test and the code it runs are
@@ -2437,8 +2457,7 @@ the suites (section 3, item 8).
   the port would have needed a tolerance (D26, revised).
 - 5.6 The merge (`my_pdlaed1`: `pdlaset`, `pdgemm`, deflated columns) and
   the merge loop of `my_pdlaed0`: the whole tree.
-  *(delivered; awaiting Kon's test run)* New members of
-  `DivideAndConquer`:
+  *(done)* New members of `DivideAndConquer`:
   - `rankOneUpdate` (`my_pdlaed1`): `deflate`; if k > 0 the descriptors
     of Q2 and U (the subproblem's: its first block's owners as sources,
     leading dimension max(np, 1), the grid's BLACS context), U := I
@@ -2461,7 +2480,7 @@ the suites (section 3, item 8).
     return it), overwritten by every update that runs; if nonzero after
     the merge, INFO = IINFO (n + 1) + first column (1-based), so the
     last such merge wins. (`my_pdlasrt` overwrites INFO afterwards:
-    step 5.7.)
+    step 5.7, D29.)
   Lockstep test: in every update, the port's whole `rankOneUpdate` on
   copies of the update's inputs against the reference's `my_pdlaed1`
   (info, d and the whole local array of Q, on both of its returns); and
@@ -2470,7 +2489,37 @@ the suites (section 3, item 8).
   per-part checks of 5.3 to 5.5 stay. Leaving one deflated column out of
   the copy-back makes both fail (checked once, reverted). Smoke test: 1
   process with 2 threads, 336 stages.
+  Kon's run: all tests pass on macOS and Linux; the whole Linux suite
+  takes about 645 s, 10 s more than after step 5.5.
 - 5.7 Sort (`my_pdlasrt`) and unscaling: the whole `my_pdsxedc`.
+  *(delivered; awaiting Kon's test run; D29 proposed)* New members of
+  `DivideAndConquer`:
+  - `sortEigenpairs` (`my_pdlasrt`): `dlapst('I')`, d sorted (through
+    `m_work`, as the reference) and the inverse permutation; then for
+    each block of nb columns of Q in turn: its grid column packs the
+    block's columns by destination grid column (in source order, one
+    contiguous run per destination), copies its own into a new local
+    array of Q in `m_work` and sends the others' runs along the grid row
+    (`MPI::isend` on the grid row's communicator, the reference's
+    `y_COMM_WORLD`, in the order mycol + 1, mycol + 2, ...); the other
+    grid columns receive theirs (one `MPI::recv`) and place them; at the
+    end Q := the new array (the reference's `dlacpy`). The copies are
+    OpenMP loops (element-wise, as the reference's). The reference's
+    argument checks (`CHK1MAT`, LWMIN, LIWMIN) are dropped (D17: the
+    port's sizes are its own, checked against the reference's in 5.1).
+  - `solveBlockCyclic` (`my_pdsxedc`): n = 1: Q(0, 0) := 1 on its owner;
+    otherwise `scaleT`, `tear`, `solveLeaves`, `mergeSubproblems`,
+    `sortEigenpairs`, and d scaled back by `dlascl` (if scaled). Returns
+    the merges' info (D29, proposed). Q must be zero on entry (as
+    `eigen_dcx` clears it; the caller's in step 5.8).
+  Lockstep test: the port's `sortEigenpairs` on copies of the merges'
+  results against `my_pdlasrt` (d and the whole local array of Q); the
+  port's whole `solveBlockCyclic` on copies of `my_pdsxedc`'s inputs
+  against the driver's `my_pdsxedc` (d, e, Q, on both returns), its info
+  against the driver's after the merges (D29); bit for bit. Leaving the
+  last local column out of the final copy makes both fail (checked once,
+  reverted). Smoke test: 1 process with 2 threads, 336 stages (the sort's
+  messages need two or more grid columns).
 - 5.8 Redistribution to the element-cyclic Z and the broadcast of d (D28):
   `DivideAndConquer::solve`, compared with `eigen_dcx` as a whole.
 - 5.9 Integration: `PentaSolver` calls `DivideAndConquer`;

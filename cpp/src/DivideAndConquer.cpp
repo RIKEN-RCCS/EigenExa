@@ -891,4 +891,148 @@ Index DivideAndConquer::mergeSubproblems(double* d, const double* e, Index lde, 
     return info;
 }
 
+void DivideAndConquer::sortEigenpairs(double* d, double* q)
+{
+    const Index n = m_n;
+    const Index np = m_localRows;
+    const Index nq = m_localCols;
+    const int myCol = m_grid.myCol();
+    const int gridCols = m_grid.cols();
+    const BlockCyclic& cols = m_colDistribution;
+    const MPI_Comm rowComm = m_grid.rowComm();
+
+    // The sorting permutation and its inverse: column j goes to newPlace[j].
+    const Lapack::Int n32 = Lapack::toInt(n, "DivideAndConquer: n", m_grid.comm());
+    Lapack::Int info = 0;
+    dlapst_("I", &n32, d, m_sortPermutation.data(), &info, 1);
+    std::vector<Index> newPlace(static_cast<std::size_t>(n));
+    double* sorted = m_work.data();
+    for (Index l = 0; l < n; ++l)
+    {
+        const Index source = static_cast<Index>(m_sortPermutation[static_cast<std::size_t>(l)]) - 1;
+        sorted[l] = d[source];
+        newPlace[static_cast<std::size_t>(source)] = l;
+    }
+    std::copy(sorted, sorted + n, d);
+
+    // The new local array of Q (np x nq, leading dimension np), and the
+    // packed columns of one block (np x blockSize).
+    double* target = m_work.data();
+    double* packed = target + np * nq;
+    std::vector<int> destination(static_cast<std::size_t>(m_blockSize));
+    std::vector<Index> mine;  // the reference's INDXG: the new places of this grid column, in source order
+    std::vector<Index> counts(static_cast<std::size_t>(gridCols)), starts(static_cast<std::size_t>(gridCols));
+    std::vector<Index> slot(static_cast<std::size_t>(m_blockSize));
+    const auto copyColumn = [np](const double* from, double* to) { std::copy(from, from + np, to); };
+    for (Index first = 0; first < n; first += m_blockSize)
+    {
+        const Index length = std::min(m_blockSize, n - first);
+        const int owner = cols.owner(first);
+        mine.clear();
+        for (Index l = 0; l < length; ++l)
+        {
+            const Index place = newPlace[static_cast<std::size_t>(first + l)];
+            destination[static_cast<std::size_t>(l)] = cols.owner(place);
+            if (destination[static_cast<std::size_t>(l)] == myCol)
+            {
+                mine.push_back(place);
+            }
+        }
+        const auto received = static_cast<Index>(mine.size());
+        if (myCol == owner)
+        {
+            // Pack the block's columns by destination (in source order).
+            std::fill(counts.begin(), counts.end(), 0);
+            for (Index l = 0; l < length; ++l)
+            {
+                ++counts[static_cast<std::size_t>(destination[static_cast<std::size_t>(l)])];
+            }
+            const auto prefix = [&]()
+            {
+                starts[0] = 0;
+                for (int col = 1; col < gridCols; ++col)
+                {
+                    starts[static_cast<std::size_t>(col)] =
+                        starts[static_cast<std::size_t>(col - 1)] + counts[static_cast<std::size_t>(col - 1)];
+                }
+            };
+            prefix();
+            for (Index l = 0; l < length; ++l)
+            {
+                const auto col = static_cast<std::size_t>(destination[static_cast<std::size_t>(l)]);
+                slot[static_cast<std::size_t>(l)] = starts[col]++;
+            }
+#pragma omp parallel for
+            for (Index l = 0; l < length; ++l)
+            {
+                copyColumn(q + cols.localIndex(first + l) * m_ldq, packed + slot[static_cast<std::size_t>(l)] * np);
+            }
+            prefix();
+            const Index own = starts[static_cast<std::size_t>(myCol)];
+#pragma omp parallel for
+            for (Index l = 0; l < received; ++l)
+            {
+                copyColumn(packed + (own + l) * np, target + cols.localIndex(mine[static_cast<std::size_t>(l)]) * np);
+            }
+            MPI::Requests requests;
+            for (int step = 1; step < gridCols; ++step)
+            {
+                const int col = (myCol + step) % gridCols;
+                const Index count = counts[static_cast<std::size_t>(col)];
+                if (count != 0)
+                {
+                    MPI::isend(packed + starts[static_cast<std::size_t>(col)] * np, np * count, col, kExchangeTag,
+                               rowComm, requests);
+                }
+            }
+            requests.waitAll();
+        }
+        else if (received != 0)
+        {
+            MPI::recv(packed, np * received, owner, kExchangeTag, rowComm);
+#pragma omp parallel for
+            for (Index l = 0; l < received; ++l)
+            {
+                copyColumn(packed + l * np, target + cols.localIndex(mine[static_cast<std::size_t>(l)]) * np);
+            }
+        }
+    }
+
+    // Q := the new local array (dlacpy).
+    for (Index c = 0; c < nq; ++c)
+    {
+        copyColumn(target + c * np, q + c * m_ldq);
+    }
+}
+
+Index DivideAndConquer::solveBlockCyclic(double* d, double* e, Index lde, double* q)
+{
+    if (m_n == 0)
+    {
+        return 0;
+    }
+    if (m_n == 1)
+    {
+        if (m_grid.myRow() == m_rowDistribution.owner(0) && m_grid.myCol() == m_colDistribution.owner(0))
+        {
+            q[0] = 1.0;
+        }
+        return 0;
+    }
+    const double norm = scaleT(d, e, lde);
+    tear(d, e, lde);
+    solveLeaves(d, e, lde, q);
+    const Index info = mergeSubproblems(d, e, lde, q);
+    sortEigenpairs(d, q);
+    if (norm != 0.0)
+    {
+        const double one = 1.0;
+        const Lapack::Int zero = 0, columns = 1;
+        const Lapack::Int n = static_cast<Lapack::Int>(m_n);
+        Lapack::Int scaleInfo = 0;
+        dlascl_("G", &zero, &zero, &one, &norm, &n, &columns, d, &n, &scaleInfo, 1);
+    }
+    return info;
+}
+
 }  // namespace EigenExa

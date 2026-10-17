@@ -16,7 +16,7 @@
  * added, they run before the reference's on copies of their inputs and are
  * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0 to 5.6):
+ * Checks so far (steps 5.0 to 5.7):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (FortranStages::divideAndConquer), bit for bit;
@@ -35,7 +35,10 @@
  *    and the update's column ranges; if k > 0 solveSecular (my_pdlaed3):
  *    info, d, dlamda, Loewner's z and U (the subproblem's local rows);
  *    rankOneUpdate (my_pdlaed1 as a whole): info, d and Q;
- *  - mergeSubproblems (my_pdlaed0's merges as a whole): info, d and Q.
+ *  - mergeSubproblems (my_pdlaed0's merges as a whole): info, d and Q;
+ *  - sortEigenpairs (my_pdlasrt): d and Q;
+ *  - solveBlockCyclic (my_pdsxedc as a whole): d, e, Q, and its info
+ *    against the merges' info (D29: the reference overwrites it).
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -758,6 +761,20 @@ private:
         {
             return;
         }
+        // The port's whole stage in Q on copies of the inputs, compared
+        // when the reference's is complete (on either return).
+        const std::size_t qSize = static_cast<std::size_t>(m_layout.ld() * m_layout.colCapacity());
+        std::vector<double> dWhole(d, d + n), eWhole(e, e + 2 * lde), qWhole(q, q + qSize);
+        const Index infoWhole = solveBlockCyclic(dWhole.data(), eWhole.data(), lde, qWhole.data());
+        int mergeInfo = 0;  // the merges' info, which my_pdlasrt overwrites (D29)
+        const auto compareWhole = [&]()
+        {
+            Checks::check(infoWhole == mergeInfo && Checks::sameValues(dWhole.data(), d, n) &&
+                              Checks::sameValues(eWhole.data(), e, 2 * lde) &&
+                              Checks::sameValues(qWhole.data(), q, static_cast<Index>(qSize)),
+                          at("solveBlockCyclic: info, d, e or Q"));
+        };
+
         int iiq = 0, jjq = 0, iqrow = 0, iqcol = 0;
         const int ione = 1;
         infog2l_(&ione, &ione, descq, &m_nprow, &m_npcol, &m_myrow, &m_mycol, &iiq, &jjq, &iqrow, &iqcol);
@@ -767,6 +784,7 @@ private:
             {
                 q[0] = 1.0;
             }
+            compareWhole();
             return;
         }
         std::vector<double> dPort(d, d + n), ePort(e, e + 2 * lde);
@@ -793,14 +811,22 @@ private:
                           Checks::sameValues(ePort.data(), e, 2 * lde),
                       at("scaleT: the norm, d or e"));
         pdlaed0(n, d, e, lde, q, 1, 1, descq, work, iwork, info);
+        mergeInfo = info;
+        std::copy(d, d + n, dPort.begin());
+        std::vector<double> qSort(q, q + qSize);
+        sortEigenpairs(dPort.data(), qSort.data());
         t = MPI_Wtime();
         eigenexa_reference_pdlasrt(n, d, q, 1, 1, descq, work, lwork, iwork, liwork, &info);
         t = lap(t, m_times.sort);
+        Checks::check(Checks::sameValues(dPort.data(), d, n) &&
+                          Checks::sameValues(qSort.data(), q, static_cast<Index>(qSize)),
+                      at("sortEigenpairs: d or Q"));
         if (orgnrm != 0.0)
         {
             dlascl_("G", &izero, &izero, &one, &orgnrm, &n, &ione, d, &n, &info, 1);
         }
         lap(t, m_times.scaling);
+        compareWhole();
     }
 
     /// eigen_dcx (src/dcx.F) with nvec = n: d := the eigenvalues, z := the eigenvectors of T.

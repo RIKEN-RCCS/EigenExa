@@ -17,7 +17,7 @@
  * eigensystems (step 5.2); the vectors of a merge's rank-one updates and
  * their z (step 5.3); the deflation of a rank-one update (step 5.4); its
  * secular equation (step 5.5); the whole update and the merges of the
- * subproblem tree (step 5.6).
+ * subproblem tree (step 5.6); the sort and the whole stage in Q (step 5.7).
  *
  * OpenMP: as PentadiagonalReduction (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
@@ -426,6 +426,35 @@ protected:
      *         overwritten by each update that is not skipped; 0 if none.
      */
     Index mergeSubproblems(double* d, const double* e, Index lde, double* q);
+
+    /**
+     * @brief The eigenpairs sorted by ascending eigenvalue (my_pdlasrt):
+     *        the permutation of dlapst('I'), d sorted; then, for each block
+     *        of blockSize columns of Q in turn, its grid column sends each
+     *        column to the grid column of its new place, along each grid
+     *        row (the columns for each destination packed in their order,
+     *        one message per destination; its own copied directly), and
+     *        all processes put what they receive at the new places in a
+     *        local copy of Q in m_work; finally Q := that copy.
+     * @param d  The eigenvalues (n), sorted on return.
+     * @param q  Q's local array; on return its columns permuted alike.
+     */
+    void sortEigenpairs(double* d, double* q);
+
+    /**
+     * @brief The eigenpairs of T in Q (my_pdsxedc): for n = 1 Q(0, 0) := 1
+     *        (on its owner); otherwise scaleT, tear, solveLeaves,
+     *        mergeSubproblems, sortEigenpairs, and d scaled back (dlascl,
+     *        if T was scaled).
+     * @param d  T's diagonal (n); on return the eigenvalues, ascending.
+     * @param e  T's subdiagonals (e[i] = T(i, i + 1), e[lde + i] = T(i, i +
+     *           2)); scaled and torn on return.
+     * @param q  Q's local array, zero on entry; on return the eigenvectors.
+     * @return mergeSubproblems' info on this process (D29: the reference's
+     *         INFO is overwritten by my_pdlasrt and the unscaling, so it
+     *         always returns 0 here; the port keeps the merges' info).
+     */
+    Index solveBlockCyclic(double* d, double* e, Index lde, double* q);
 
 public:
     /**
