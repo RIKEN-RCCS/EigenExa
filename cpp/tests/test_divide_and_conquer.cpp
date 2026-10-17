@@ -299,7 +299,7 @@ private:
             same = same && (k == 1 || m_descQ[k] == descz[k]);
         }
         Checks::check(same, at("Q's descriptor"));
-        Checks::check(static_cast<Index>(m_work.size()) == lwork && static_cast<Index>(m_iwork.size()) == liwork,
+        Checks::check(m_workSize == lwork && static_cast<Index>(m_iwork.size()) == liwork,
                       at("workspace sizes"));
     }
 

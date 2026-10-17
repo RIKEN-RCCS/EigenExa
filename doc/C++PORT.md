@@ -2621,6 +2621,28 @@ the suites (section 3, item 8).
   Smoke tests (1 process, 1 thread): `test_penta_solver`,
   `test_divide_and_conquer`, `test_back_transformation`,
   `test_pentadiagonal_reduction`.
+  Kon's run: all tests pass on macOS and Linux. Benchmark (n = 10000,
+  2 x 2, 2 threads, best of 3, two interleaved rounds):
+  | | best of 3 [s] | reduction | D&C | back-transformation | peak RSS [MiB] |
+  |---|---|---|---|---|---|
+  | penta, round 1 | 41.834 | 20.671 | 14.718 | 6.432 | 1339.9 |
+  | reference, round 1 | 42.159 | | | | 1005.9 |
+  | penta, round 2 | 41.906 | 20.712 | 14.742 | 6.438 | 1351.7 |
+  | reference, round 2 | 42.432 | | | | 1008.5 |
+  Time: the port 0.8 to 1.2 % faster than the reference, its D&C 14.72 to
+  14.74 s against the Fortran stage's 14.94 to 14.98 s (step 5.8's
+  baseline; the reduction, unchanged, also ran 1.3 % faster than then,
+  so part of it is run-to-run variation). Memory: about 390 MiB per
+  process more than with the Fortran D&C (942 to 950 MiB), 33 % above the
+  reference. Cause: `m_work` (the reference's lwork, about 10^8 doubles
+  here, whose largest term 2 np (nq + max(nq, nb)) is used only in part)
+  was a `std::vector`, zero-filled, so every page was touched; the
+  reference's ALLOCATE maps only the pages it writes (about 6 n + 2 np nq
+  doubles in the top merge). Fix: `m_work` uninitialised
+  (`std::unique_ptr<double[]>` with `new double[]`, size in
+  `m_workSize`); every part writes its share before reading it. Smoke
+  tests: `test_divide_and_conquer`, `test_penta_solver` (1 process).
+  Awaiting Kon's rerun of the tests and the benchmark.
 
 **Phase 6: 64-bit end to end**: ILP64 MKL on Linux, remove the size guard,
 the huge-`lda` test, then a real run beyond the `int32` limit.

@@ -38,6 +38,7 @@
 #include "EigenExa/Types.hpp"
 #include "Lapack.hpp"
 
+#include <memory>
 #include <vector>
 
 namespace EigenExa
@@ -87,9 +88,15 @@ protected:
     /**
      * Workspace, with the reference's sizes (eigen_dcx):
      * max(1 + 6 n + 2 np (nq + max(nq, nb)), lddz lddw, ldz ceil(n / cols))
-     * doubles and 2 + 7 n + 8 cols integers.
+     * doubles (m_workSize) and 2 + 7 n + 8 cols integers. The doubles are
+     * not initialised: every part writes its share before reading it, and
+     * untouched pages stay unmapped, as with the reference's ALLOCATE (the
+     * largest term, about 4 local blocks, is used only in part: zero-filling
+     * it cost about 390 MiB of peak memory per process at n = 10000 on
+     * 2 x 2, step 5.9).
      */
-    std::vector<double> m_work;
+    std::unique_ptr<double[]> m_work;
+    Index m_workSize = 0;
     std::vector<Index> m_iwork;
 
     /**

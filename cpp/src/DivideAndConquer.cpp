@@ -40,7 +40,8 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid& grid, Index n, Index ldz)
 
     const Index workSize = std::max({1 + 6 * n + 2 * m_localRows * (m_localCols + std::max(m_localCols, m_blockSize)),
                                      qSize(), ldz * Math::ceilDiv(n, grid.cols())});
-    m_work.resize(static_cast<std::size_t>(workSize));
+    m_workSize = workSize;
+    m_work.reset(new double[static_cast<std::size_t>(workSize)]);  // uninitialised (see m_work)
     m_iwork.resize(static_cast<std::size_t>(2 + 7 * n + 8 * grid.cols()));
 
     const auto entries = static_cast<std::size_t>(n);
@@ -772,7 +773,7 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
     const Index np = rows.localCount(size, m_grid.myRow());
     const Index nq = cols.localCount(size, myCol);
     const Index ldq2 = std::max<Index>(np, 1);
-    double* dlamda = m_work.data() + m_n;
+    double* dlamda = m_work.get() + m_n;
     double* w = dlamda + m_n;
     double* q2 = w + m_n;
     double* u = q2 + ldq2 * nq;
@@ -852,7 +853,7 @@ Index DivideAndConquer::mergeSubproblems(double* d, const double* e, Index lde, 
 {
     std::vector<Index> ends = m_subproblemEnds;  // the reference's IWORK(1 .. SUBPBS)
     auto parts = static_cast<Index>(ends.size());
-    double* z = m_work.data();
+    double* z = m_work.get();
     Index info = 0;
     while (parts > 1)
     {
@@ -906,7 +907,7 @@ void DivideAndConquer::sortEigenpairs(double* d, double* q)
     Lapack::Int info = 0;
     dlapst_("I", &n32, d, m_sortPermutation.data(), &info, 1);
     std::vector<Index> newPlace(static_cast<std::size_t>(n));
-    double* sorted = m_work.data();
+    double* sorted = m_work.get();
     for (Index l = 0; l < n; ++l)
     {
         const Index source = static_cast<Index>(m_sortPermutation[static_cast<std::size_t>(l)]) - 1;
@@ -917,7 +918,7 @@ void DivideAndConquer::sortEigenpairs(double* d, double* q)
 
     // The new local array of Q (np x nq, leading dimension np), and the
     // packed columns of one block (np x blockSize).
-    double* target = m_work.data();
+    double* target = m_work.get();
     double* packed = target + np * nq;
     std::vector<int> destination(static_cast<std::size_t>(m_blockSize));
     std::vector<Index> mine;  // the reference's INDXG: the new places of this grid column, in source order
@@ -1050,10 +1051,10 @@ void DivideAndConquer::redistribute(double* z)
         if (m_ldq != m_ldz)
         {
             const Index rows = std::min(m_ldq, m_ldz);
-            std::copy(z, z + qSize(), m_work.data());
+            std::copy(z, z + qSize(), m_work.get());
             for (Index c = 0; c < zCols; ++c)
             {
-                std::copy_n(m_work.data() + c * m_ldq, rows, z + c * m_ldz);
+                std::copy_n(m_work.get() + c * m_ldq, rows, z + c * m_ldz);
             }
             if (m_ldq < m_ldz)
             {
@@ -1123,10 +1124,10 @@ void DivideAndConquer::redistribute(double* z)
         sendTotal += sendCounts[rank];
         recvTotal += recvCounts[rank];
     }
-    double* sendBuffer = m_work.data();
+    double* sendBuffer = m_work.get();
     std::vector<double> spare;
     double* recvBuffer = sendBuffer + sendTotal;
-    if (sendTotal + recvTotal > static_cast<Index>(m_work.size()))
+    if (sendTotal + recvTotal > m_workSize)
     {
         spare.resize(static_cast<std::size_t>(recvTotal));
         recvBuffer = spare.data();
