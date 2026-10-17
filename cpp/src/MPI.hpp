@@ -11,8 +11,12 @@
  *     the large-count function;
  *  3. otherwise: the message is split into chunks of at most the chunk limit,
  *     sent one after another. For allgather, the fallback is one (chunked)
- *     broadcast per process: simple rather than fast, since the large-count
- *     functions are expected wherever such sizes occur in practice.
+ *     broadcast per process, for alltoallv one (chunked) message to and from
+ *     each process: simple rather than fast, since the large-count functions
+ *     are expected wherever such sizes occur in practice. For the
+ *     collectives with per-process counts the largest buffer extent decides
+ *     (allgatherv: the same on every process; alltoallv: agreed by a
+ *     maximum over the processes).
  *
  * The chunk limit is 2^28 elements (2 GiB of doubles), a size every MPI
  * implementation handles in one message.
@@ -182,6 +186,20 @@ public:
     static void allgatherv(const T* send, T* recv, const Index* counts, const Index* displacements,
                            MPI_Comm comm);
 
+    /**
+     * @brief Personalised all-to-all: to every process q this process sends
+     *        sendCounts[q] elements from send + sendDisplacements[q], and from
+     *        every process q it receives recvCounts[q] elements into recv +
+     *        recvDisplacements[q] (one entry per process in each array; the
+     *        counts must match pairwise; counts may be 0). The path (one
+     *        classic or large-count MPI_Alltoallv, or messages to and from
+     *        each process, chunked) is agreed over the processes by a maximum
+     *        of their buffers' extents, so that all take the same.
+     */
+    template <typename T>
+    static void alltoallv(const T* send, const Index* sendCounts, const Index* sendDisplacements, T* recv,
+                          const Index* recvCounts, const Index* recvDisplacements, MPI_Comm comm);
+
     /// True if the MPI library provides the MPI-4 large-count functions.
     static bool largeCountAvailable();
 
@@ -213,6 +231,9 @@ public:
                       int tag, MPI_Comm comm, Requests& requests);
     static void irecv(void* data, Index count, MPI_Datatype type, std::size_t elementSize, int source,
                       int tag, MPI_Comm comm, Requests& requests);
+    static void alltoallv(const void* send, const Index* sendCounts, const Index* sendDisplacements, void* recv,
+                          const Index* recvCounts, const Index* recvDisplacements, MPI_Datatype type,
+                          std::size_t elementSize, MPI_Comm comm);
     static void allgather(const void* send, Index countPerProcess, void* recv, MPI_Datatype type,
                           std::size_t elementSize, MPI_Comm comm);
     static void allgatherv(const void* send, void* recv, const Index* counts, const Index* displacements,
@@ -295,6 +316,14 @@ template <typename T>
 void MPI::allgatherv(const T* send, T* recv, const Index* counts, const Index* displacements, MPI_Comm comm)
 {
     Typeless::allgatherv(send, recv, counts, displacements, datatypeOf<T>(), sizeof(T), comm);
+}
+
+template <typename T>
+void MPI::alltoallv(const T* send, const Index* sendCounts, const Index* sendDisplacements, T* recv,
+                    const Index* recvCounts, const Index* recvDisplacements, MPI_Comm comm)
+{
+    Typeless::alltoallv(send, sendCounts, sendDisplacements, recv, recvCounts, recvDisplacements, datatypeOf<T>(),
+                        sizeof(T), comm);
 }
 
 }  // namespace EigenExa

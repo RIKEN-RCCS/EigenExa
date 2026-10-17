@@ -1035,4 +1035,170 @@ Index DivideAndConquer::solveBlockCyclic(double* d, double* e, Index lde, double
     return info;
 }
 
+void DivideAndConquer::redistribute(double* z)
+{
+    const Index n = m_n;
+    const int gridRows = m_grid.rows();
+    const int gridCols = m_grid.cols();
+    const int myRow = m_grid.myRow();
+    const int myCol = m_grid.myCol();
+    const Index zCols = Math::ceilDiv(n, gridCols);  // the reference's nxv: Z's local columns written
+
+    if (m_blockSize == 1 || m_grid.size() == 1)
+    {
+        // Q's layout is the element-cyclic one; only the leading dimension may differ.
+        if (m_ldq != m_ldz)
+        {
+            const Index rows = std::min(m_ldq, m_ldz);
+            std::copy(z, z + qSize(), m_work.data());
+            for (Index c = 0; c < zCols; ++c)
+            {
+                std::copy_n(m_work.data() + c * m_ldq, rows, z + c * m_ldz);
+            }
+            if (m_ldq < m_ldz)
+            {
+                for (Index c = 0; c < zCols; ++c)
+                {
+                    std::fill(z + c * m_ldz + m_ldq, z + (c + 1) * m_ldz, 0.0);
+                }
+            }
+        }
+        return;
+    }
+
+    // Lists of local indices, in increasing order, by the grid row (column)
+    // that owns them in the element-cyclic layout: mine by destination, and
+    // each source's destined for me (as my local indices in Z).
+    const auto split = [n](const BlockCyclic& distribution, int process, int processes, int target, bool mine)
+    {
+        std::vector<std::vector<Index>> lists(static_cast<std::size_t>(mine ? processes : 1));
+        const Index count = distribution.localCount(n, process);
+        for (Index local = 0; local < count; ++local)
+        {
+            const Index global = distribution.globalIndex(local, process);
+            const int owner = static_cast<int>(global % processes);
+            if (mine)
+            {
+                lists[static_cast<std::size_t>(owner)].push_back(local);
+            }
+            else if (owner == target)
+            {
+                lists[0].push_back(global / processes);
+            }
+        }
+        return lists;
+    };
+    const std::vector<std::vector<Index>> rowsTo = split(m_rowDistribution, myRow, gridRows, 0, true);
+    const std::vector<std::vector<Index>> colsTo = split(m_colDistribution, myCol, gridCols, 0, true);
+    std::vector<std::vector<Index>> rowsFrom(static_cast<std::size_t>(gridRows));
+    std::vector<std::vector<Index>> colsFrom(static_cast<std::size_t>(gridCols));
+    for (int row = 0; row < gridRows; ++row)
+    {
+        rowsFrom[static_cast<std::size_t>(row)] = split(m_rowDistribution, row, gridRows, myRow, false)[0];
+    }
+    for (int col = 0; col < gridCols; ++col)
+    {
+        colsFrom[static_cast<std::size_t>(col)] = split(m_colDistribution, col, gridCols, myCol, false)[0];
+    }
+
+    // Counts and displacements by rank.
+    const auto processes = static_cast<std::size_t>(m_grid.size());
+    std::vector<Index> sendCounts(processes), sendDisplacements(processes);
+    std::vector<Index> recvCounts(processes), recvDisplacements(processes);
+    for (int row = 0; row < gridRows; ++row)
+    {
+        for (int col = 0; col < gridCols; ++col)
+        {
+            const auto rank = static_cast<std::size_t>(m_grid.rankOf(row, col));
+            const auto r = static_cast<std::size_t>(row), c = static_cast<std::size_t>(col);
+            sendCounts[rank] = static_cast<Index>(rowsTo[r].size() * colsTo[c].size());
+            recvCounts[rank] = static_cast<Index>(rowsFrom[r].size() * colsFrom[c].size());
+        }
+    }
+    Index sendTotal = 0, recvTotal = 0;
+    for (std::size_t rank = 0; rank < processes; ++rank)
+    {
+        sendDisplacements[rank] = sendTotal;
+        recvDisplacements[rank] = recvTotal;
+        sendTotal += sendCounts[rank];
+        recvTotal += recvCounts[rank];
+    }
+    double* sendBuffer = m_work.data();
+    std::vector<double> spare;
+    double* recvBuffer = sendBuffer + sendTotal;
+    if (sendTotal + recvTotal > static_cast<Index>(m_work.size()))
+    {
+        spare.resize(static_cast<std::size_t>(recvTotal));
+        recvBuffer = spare.data();
+    }
+
+    // Pack (by destination: its columns, then its rows, in local order).
+    for (int row = 0; row < gridRows; ++row)
+    {
+        for (int col = 0; col < gridCols; ++col)
+        {
+            const std::vector<Index>& rows = rowsTo[static_cast<std::size_t>(row)];
+            const std::vector<Index>& cols = colsTo[static_cast<std::size_t>(col)];
+            double* out = sendBuffer + sendDisplacements[static_cast<std::size_t>(m_grid.rankOf(row, col))];
+            const auto height = static_cast<Index>(rows.size());
+            const auto width = static_cast<Index>(cols.size());
+#pragma omp parallel for
+            for (Index c = 0; c < width; ++c)
+            {
+                const double* column = z + cols[static_cast<std::size_t>(c)] * m_ldq;
+                double* to = out + c * height;
+                for (Index r = 0; r < height; ++r)
+                {
+                    to[r] = column[rows[static_cast<std::size_t>(r)]];
+                }
+            }
+        }
+    }
+
+    MPI::alltoallv(sendBuffer, sendCounts.data(), sendDisplacements.data(), recvBuffer, recvCounts.data(),
+                   recvDisplacements.data(), m_grid.comm());
+
+    // Unpack (by source, in its order).
+    for (int row = 0; row < gridRows; ++row)
+    {
+        for (int col = 0; col < gridCols; ++col)
+        {
+            const std::vector<Index>& rows = rowsFrom[static_cast<std::size_t>(row)];
+            const std::vector<Index>& cols = colsFrom[static_cast<std::size_t>(col)];
+            const double* in = recvBuffer + recvDisplacements[static_cast<std::size_t>(m_grid.rankOf(row, col))];
+            const auto height = static_cast<Index>(rows.size());
+            const auto width = static_cast<Index>(cols.size());
+#pragma omp parallel for
+            for (Index c = 0; c < width; ++c)
+            {
+                double* column = z + cols[static_cast<std::size_t>(c)] * m_ldz;
+                const double* from = in + c * height;
+                for (Index r = 0; r < height; ++r)
+                {
+                    column[rows[static_cast<std::size_t>(r)]] = from[r];
+                }
+            }
+        }
+    }
+
+    // A last local column beyond n (Q's zero padding in the reference).
+    const Index zRows = n > myRow ? Math::ceilDiv(n - myRow, gridRows) : 0;  // Z's local rows below n
+    for (Index c = 0; c < zCols; ++c)
+    {
+        if (c * gridCols + myCol >= n)
+        {
+            std::fill(z + c * m_ldz, z + c * m_ldz + zRows, 0.0);
+        }
+    }
+}
+
+Index DivideAndConquer::solve(double* d, double* e, Index lde, double* z)
+{
+    std::fill(z, z + qSize(), 0.0);
+    const Index info = solveBlockCyclic(d, e, lde, z);
+    redistribute(z);
+    MPI::bcast(d, m_n, 0, m_grid.comm());
+    return info;
+}
+
 }  // namespace EigenExa

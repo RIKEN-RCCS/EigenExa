@@ -16,7 +16,7 @@
  * added, they run before the reference's on copies of their inputs and are
  * compared bit for bit (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0 to 5.7):
+ * Checks so far (steps 5.0 to 5.8):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (FortranStages::divideAndConquer), bit for bit;
@@ -38,7 +38,10 @@
  *  - mergeSubproblems (my_pdlaed0's merges as a whole): info, d and Q;
  *  - sortEigenpairs (my_pdlasrt): d and Q;
  *  - solveBlockCyclic (my_pdsxedc as a whole): d, e, Q, and its info
- *    against the merges' info (D29: the reference overwrites it).
+ *    against the merges' info (D29: the reference overwrites it);
+ *  - redistribute (eigen_dcx's redistribution): the whole local array of Z;
+ *  - solve (the port as a whole) against eigen_dcx: the eigenvalues, e, Z
+ *    (the whole local array) and its info against the merges' (D29).
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -58,8 +61,9 @@
  *
  * With "--n N [--kind K]", only that case runs (reduced by default, grid
  * order 'C'), and the summary line gives the time of each part of the
- * driver and of eigen_dcx as a whole (maximum over the processes): the
- * baseline of step 5.0.
+ * driver, of eigen_dcx as a whole, of the port's redistribution and of the
+ * port's solve as a whole (maximum over the processes): the baseline of
+ * step 5.0 and the port's times.
  *
  * Needs the Fortran stages (builds with the reference). Returns 0 on every
  * rank if all checks pass.
@@ -124,15 +128,17 @@ public:
         double broadcast = 0.0;    ///< the broadcast of the eigenvalues
         double total = 0.0;        ///< the whole driver
         double reference = 0.0;    ///< eigen_dcx as a whole (the reference's own time, for comparison)
+        double portRedistribution = 0.0;  ///< DivideAndConquer::redistribute (the port's, step 5.8)
+        double port = 0.0;                ///< DivideAndConquer::solve as a whole (the port's)
 
-        static constexpr int kCount = 15;
+        static constexpr int kCount = 17;
 
         /// The times as an array (in the order of the members).
         void toArray(double (&values)[kCount]) const
         {
-            const double all[kCount] = {scaling, tearing, leaves,    leafSum, vectorZ,        deflation, identity,
-                                        secular, update,  copies,    sort,    redistribution, broadcast, total,
-                                        reference};
+            const double all[kCount] = {scaling,  tearing, leaves, leafSum,        vectorZ,   deflation,
+                                        identity, secular, update, copies,         sort,      redistribution,
+                                        broadcast, total,  reference, portRedistribution, port};
             std::copy(all, all + kCount, values);
         }
     };
@@ -158,6 +164,9 @@ private:
     std::vector<double> m_e;  ///< subdiagonals of T (2 lde), the input format of eigen_dcx
 
     Times m_times;
+
+    /// The driver's info after the merges, before my_pdlasrt overwrites it (D29).
+    int m_mergeInfo = 0;
 
     std::string at(const std::string& what) const { return m_where + ": " + what; }
 
@@ -812,6 +821,7 @@ private:
                       at("scaleT: the norm, d or e"));
         pdlaed0(n, d, e, lde, q, 1, 1, descq, work, iwork, info);
         mergeInfo = info;
+        m_mergeInfo = info;
         std::copy(d, d + n, dPort.begin());
         std::vector<double> qSort(q, q + qSize);
         sortEigenpairs(dPort.data(), qSort.data());
@@ -858,7 +868,12 @@ private:
 
         pdsxedc(n, d, e, m_lde, z, descz, work.data(), lwork, iwork.data(), liwork, info);
 
+        // The port's redistribution on a copy of Q (in Z's memory).
+        const std::size_t zSize = static_cast<std::size_t>(m_layout.ld() * m_layout.colCapacity());
+        std::vector<double> zRedistributed(z, z + zSize);
         double t = MPI_Wtime();
+        redistribute(zRedistributed.data());
+        t = lap(t, m_times.portRedistribution);
         if (nb == 1 || m_processes == 1)
         {
             if (lddz != ldz)
@@ -894,6 +909,8 @@ private:
         MPI_Bcast(d, n, MPI_DOUBLE, 0, MPI_COMM_WORLD);
         lap(t, m_times.broadcast);
         m_times.total += MPI_Wtime() - start;
+        Checks::check(Checks::sameValues(zRedistributed.data(), z, static_cast<Index>(zSize)),
+                      at("redistribute: Z (the whole local array)"));
         return info;
     }
 
@@ -952,6 +969,17 @@ public:
 
         std::vector<double> w = m_d, e = m_e, z(zSize, kMarker);
         const int info = dcx(w.data(), e.data(), z.data());
+
+        // The port as a whole (DivideAndConquer::solve) against eigen_dcx.
+        std::vector<double> wPort = m_d, ePort = m_e, zPort(zSize, kMarker);
+        const double portStart = MPI_Wtime();
+        const Index infoPort = solve(wPort.data(), ePort.data(), m_lde, zPort.data());
+        m_times.port += MPI_Wtime() - portStart;
+        Checks::check(infoPort == m_mergeInfo, at("solve: info " + std::to_string(infoPort) + ", the merges' " +
+                                                  std::to_string(m_mergeInfo)));
+        Checks::check(Checks::sameValues(wPort, wReference) && Checks::sameValues(ePort, eReference),
+                      at("solve: eigenvalues or e differ from eigen_dcx's"));
+        Checks::check(Checks::sameValues(zPort, zReference), at("solve: Z differs from eigen_dcx's"));
 
         Checks::check(info == infoReference, at("info " + std::to_string(info) + ", eigen_dcx " +
                                                 std::to_string(infoReference)));
@@ -1065,7 +1093,8 @@ public:
         {
             const char* names[Times::kCount] = {"scaling", "tearing", "leaves", "leaf sum", "z", "deflation",
                                                 "pdlaset", "secular", "pdgemm", "copies", "sort", "redistribution",
-                                                "broadcast", "total", "eigen_dcx"};
+                                                "broadcast", "total", "eigen_dcx", "port redistribution",
+                                                "port solve"};
             summary << "; driver times [s] (maximum over the processes):" << std::fixed << std::setprecision(3);
             for (int k = 0; k < Times::kCount; ++k)
             {

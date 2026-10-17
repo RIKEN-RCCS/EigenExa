@@ -7,6 +7,7 @@
 #include "EigenExa/Config.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <vector>
 
 namespace EigenExa
@@ -339,6 +340,94 @@ void MPI::Typeless::allgatherv(const void* send, void* recv, const Index* counts
             bcast(at(recv, displacements[root], elementSize), counts[root], type, elementSize, root, comm);
         }
         break;
+    }
+}
+
+void MPI::Typeless::alltoallv(const void* send, const Index* sendCounts, const Index* sendDisplacements, void* recv,
+                              const Index* recvCounts, const Index* recvDisplacements, MPI_Datatype type,
+                              std::size_t elementSize, MPI_Comm comm)
+{
+    int size = 0, rank = 0;
+    MPI_Comm_size(comm, &size);
+    MPI_Comm_rank(comm, &rank);
+    // The buffers' extents decide the path; every process must take the
+    // same, so the largest extent over all processes decides.
+    std::int64_t extent = 0;
+    for (int p = 0; p < size; ++p)
+    {
+        extent = std::max<std::int64_t>({extent, sendDisplacements[p] + sendCounts[p],
+                                         recvDisplacements[p] + recvCounts[p]});
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &extent, 1, MPI_INT64_T, MPI_MAX, comm);
+
+    switch (pathFor(extent))
+    {
+    case Path::Classic:
+    {
+        std::vector<int> classic(4 * static_cast<std::size_t>(size));
+        int* classicSendCounts = classic.data();
+        int* classicSendDisplacements = classicSendCounts + size;
+        int* classicRecvCounts = classicSendDisplacements + size;
+        int* classicRecvDisplacements = classicRecvCounts + size;
+        for (int p = 0; p < size; ++p)
+        {
+            classicSendCounts[p] = static_cast<int>(sendCounts[p]);
+            classicSendDisplacements[p] = static_cast<int>(sendDisplacements[p]);
+            classicRecvCounts[p] = static_cast<int>(recvCounts[p]);
+            classicRecvDisplacements[p] = static_cast<int>(recvDisplacements[p]);
+        }
+        MPI_Alltoallv(send, classicSendCounts, classicSendDisplacements, type, recv, classicRecvCounts,
+                      classicRecvDisplacements, type, comm);
+        break;
+    }
+    case Path::LargeCount:
+    {
+#if EIGENEXA_HAVE_MPI_LARGE_COUNT
+        std::vector<MPI_Count> largeSendCounts(static_cast<std::size_t>(size));
+        std::vector<MPI_Count> largeRecvCounts(static_cast<std::size_t>(size));
+        std::vector<MPI_Aint> largeSendDisplacements(static_cast<std::size_t>(size));
+        std::vector<MPI_Aint> largeRecvDisplacements(static_cast<std::size_t>(size));
+        for (int p = 0; p < size; ++p)
+        {
+            const auto k = static_cast<std::size_t>(p);
+            largeSendCounts[k] = static_cast<MPI_Count>(sendCounts[p]);
+            largeSendDisplacements[k] = static_cast<MPI_Aint>(sendDisplacements[p]);
+            largeRecvCounts[k] = static_cast<MPI_Count>(recvCounts[p]);
+            largeRecvDisplacements[k] = static_cast<MPI_Aint>(recvDisplacements[p]);
+        }
+        MPI_Alltoallv_c(send, largeSendCounts.data(), largeSendDisplacements.data(), type, recv,
+                        largeRecvCounts.data(), largeRecvDisplacements.data(), type, comm);
+#endif
+        break;
+    }
+    case Path::Chunks:
+    {
+        // The own part copied; a (chunked) message to and from every other
+        // process that has elements for it.
+        std::copy_n(static_cast<const char*>(at(send, sendDisplacements[rank], elementSize)),
+                    static_cast<std::size_t>(sendCounts[rank]) * elementSize,
+                    static_cast<char*>(at(recv, recvDisplacements[rank], elementSize)));
+        constexpr int tag = 0;
+        Requests requests;
+        for (int p = 0; p < size; ++p)
+        {
+            if (p != rank && recvCounts[p] > 0)
+            {
+                irecv(at(recv, recvDisplacements[p], elementSize), recvCounts[p], type, elementSize, p, tag, comm,
+                      requests);
+            }
+        }
+        for (int p = 0; p < size; ++p)
+        {
+            if (p != rank && sendCounts[p] > 0)
+            {
+                isend(at(send, sendDisplacements[p], elementSize), sendCounts[p], type, elementSize, p, tag, comm,
+                      requests);
+            }
+        }
+        requests.waitAll();
+        break;
+    }
     }
 }
 

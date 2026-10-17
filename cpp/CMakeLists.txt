@@ -119,6 +119,7 @@ int main()
     MPI_Allgather_c(&x, n, MPI_DOUBLE, &x, n, MPI_DOUBLE, MPI_COMM_WORLD);
     MPI_Aint d = 0;
     MPI_Allgatherv_c(&x, n, MPI_DOUBLE, &x, &n, &d, MPI_DOUBLE, MPI_COMM_WORLD);
+    MPI_Alltoallv_c(&x, &n, &d, MPI_DOUBLE, &x, &n, &d, MPI_DOUBLE, MPI_COMM_WORLD);
     return 0;
 }" EIGENEXA_HAVE_MPI_LARGE_COUNT)
 unset(CMAKE_REQUIRED_LIBRARIES)

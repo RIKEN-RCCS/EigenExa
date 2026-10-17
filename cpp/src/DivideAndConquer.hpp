@@ -17,7 +17,8 @@
  * eigensystems (step 5.2); the vectors of a merge's rank-one updates and
  * their z (step 5.3); the deflation of a rank-one update (step 5.4); its
  * secular equation (step 5.5); the whole update and the merges of the
- * subproblem tree (step 5.6); the sort and the whole stage in Q (step 5.7).
+ * subproblem tree (step 5.6); the sort and the whole stage in Q (step 5.7);
+ * the redistribution to Z and the whole stage, solve (step 5.8).
  *
  * OpenMP: as PentadiagonalReduction (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
@@ -456,6 +457,28 @@ protected:
      */
     Index solveBlockCyclic(double* d, double* e, Index lde, double* q);
 
+    /**
+     * @brief Q, in the memory of Z, to the element-cyclic Z (eigen_dcx's
+     *        redistribution; D28). Writes the same entries of Z's local array
+     *        as the reference, the others keep what Q left there:
+     *  - block size 1 or one process: Q's layout already is the element-
+     *    cyclic one; if m_ldq != m_ldz, the first ceil(n / cols) local
+     *    columns are re-laid with leading dimension m_ldz (their first
+     *    min(m_ldq, m_ldz) rows copied through m_work, rows m_ldq ..
+     *    m_ldz - 1 zeroed);
+     *  - otherwise one MPI::alltoallv over the grid: every process packs
+     *    each entry (i, j) of Q (i, j < n) for its owner in Z, (i mod rows,
+     *    j mod cols), in the order of its local columns and rows; each
+     *    receiver unpacks them in the same order to local position (i /
+     *    rows, j / cols). The entries of the first ceil(n / cols) local
+     *    columns whose global column is n or more get 0 (rows below n), as
+     *    the reference, which moves Q's zero padding there. Send and
+     *    receive buffers in m_work, the receive buffer in a temporary
+     *    vector if both do not fit.
+     * @param z  Z's local array (leading dimension m_ldz), holding Q.
+     */
+    void redistribute(double* z);
+
 public:
     /**
      * @brief Prepares the divide-and-conquer for n x n matrices on @p grid.
@@ -470,6 +493,22 @@ public:
 
     /// Doubles of Z's memory that Q occupies during the stage: m_ldq m_qColumns (at most ld() colCapacity()).
     Index qSize() const { return m_ldq * m_qColumns; }
+
+    /**
+     * @brief T = Z_T diag(d) Z_T^T for the pentadiagonal T (eigen_dcx with
+     *        nvec = n): Q := 0 in Z's memory (qSize() doubles),
+     *        solveBlockCyclic, redistribute to the element-cyclic Z, and d
+     *        broadcast from rank 0. Collective over the grid.
+     * @param d  T's diagonal (n, the same on every process); on return the
+     *           eigenvalues in ascending order, rank 0's on every process.
+     * @param e  T's subdiagonals, e[i] = T(i, i + 1) and e[lde + i] = T(i,
+     *           i + 2); overwritten (scaled and torn).
+     * @param z  Z's local array (leading dimension ldz, at least
+     *           ld() colCapacity() of its LocalLayout); on return the
+     *           eigenvectors, element-cyclic.
+     * @return The merges' info on this process (D29), 0 on success.
+     */
+    Index solve(double* d, double* e, Index lde, double* z);
 };
 
 }  // namespace EigenExa

@@ -3,7 +3,8 @@
  * @brief Tests of the MPI wrappers with 64-bit counts (src/MPI.hpp).
  *
  * Every wrapper (bcast, allreduce, allreduceInPlace, allreduceIdentical,
- * send/recv, isend/irecv, allgather, allgatherv) is run on small, exactly checked data in three modes:
+ * send/recv, isend/irecv, allgather, allgatherv, alltoallv) is run on small, exactly checked data in
+ * three modes:
  *  - default: classic MPI calls (counts below the chunk limit);
  *  - chunk limit 7, large-count functions allowed: the MPI-4 `_c` functions
  *    (only if the MPI library has them, otherwise this mode is skipped);
@@ -237,6 +238,52 @@ private:
                      gathered[static_cast<std::size_t>(first + count + 1)] == T(-1);
             }
             Checks::check(ok, where + ": allgatherv");
+        }
+
+        // alltoallv: process p sends max(n - |p - q|, 0) elements to process
+        // q (value<T>(p, q * 1000 + i)); both sides store their parts in
+        // reverse rank order with a gap of 1 (send) or 2 (receive) elements.
+        {
+            const auto count = [n](int p, int q) { return std::max<Index>(n - (p > q ? p - q : q - p), 0); };
+            const auto size = static_cast<std::size_t>(m_size);
+            std::vector<Index> sendCounts(size), sendDisplacements(size), recvCounts(size), recvDisplacements(size);
+            Index sendOffset = 0, recvOffset = 0;
+            for (int q = m_size - 1; q >= 0; --q)
+            {
+                const auto k = static_cast<std::size_t>(q);
+                sendCounts[k] = count(m_rank, q);
+                sendDisplacements[k] = sendOffset;
+                sendOffset += sendCounts[k] + 1;
+                recvCounts[k] = count(q, m_rank);
+                recvDisplacements[k] = recvOffset;
+                recvOffset += recvCounts[k] + 2;
+            }
+            std::vector<T> outgoing(static_cast<std::size_t>(sendOffset) + 1, T(-2));
+            for (int q = 0; q < m_size; ++q)
+            {
+                const auto k = static_cast<std::size_t>(q);
+                for (Index i = 0; i < sendCounts[k]; ++i)
+                {
+                    outgoing[static_cast<std::size_t>(sendDisplacements[k] + i)] = value<T>(m_rank, q * 1000 + i);
+                }
+            }
+            std::vector<T> incoming(static_cast<std::size_t>(recvOffset) + 1, T(-1));
+            MPI::alltoallv(outgoing.data(), sendCounts.data(), sendDisplacements.data(), incoming.data(),
+                           recvCounts.data(), recvDisplacements.data(), MPI_COMM_WORLD);
+            bool ok = true;
+            for (int q = 0; q < m_size; ++q)
+            {
+                const auto k = static_cast<std::size_t>(q);
+                const Index first = recvDisplacements[k];
+                for (Index i = 0; i < recvCounts[k]; ++i)
+                {
+                    ok = ok && incoming[static_cast<std::size_t>(first + i)] == value<T>(q, m_rank * 1000 + i);
+                }
+                // The gap stays untouched.
+                ok = ok && incoming[static_cast<std::size_t>(first + recvCounts[k])] == T(-1) &&
+                     incoming[static_cast<std::size_t>(first + recvCounts[k] + 1)] == T(-1);
+            }
+            Checks::check(ok, where + ": alltoallv");
         }
     }
 

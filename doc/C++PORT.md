@@ -923,7 +923,7 @@ the schedule; time and memory (send and receive buffers of about one
 local block each, against the reference's work array of the same order)
 are compared in the step.
 
-### D29. The D&C reports the merges' info. **Proposed** (step 5.7)
+### D29. The D&C reports the merges' info. **Agreed** (step 5.7)
 
 In the reference the D&C's INFO never reports a failure: `my_pdsxedc`
 passes one INFO to `my_pdlaed0`, which may set it from a failing
@@ -941,7 +941,8 @@ only when `dlaed4` fails to converge, which has not been observed; the
 arithmetic is unchanged. The alternative, returning 0 as the reference,
 would leave a failed solve undetected. The lockstep test compares the
 port's info with the driver's info after the merges, before
-`my_pdlasrt` overwrites it.
+`my_pdlasrt` overwrites it. Agreed by Kon (step 5.7: better to carry the
+result and fail clearly).
 
 ---
 
@@ -2074,7 +2075,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.6 done, 5.7 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.7 done, 5.8 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2492,8 +2493,7 @@ the suites (section 3, item 8).
   Kon's run: all tests pass on macOS and Linux; the whole Linux suite
   takes about 645 s, 10 s more than after step 5.5.
 - 5.7 Sort (`my_pdlasrt`) and unscaling: the whole `my_pdsxedc`.
-  *(delivered; awaiting Kon's test run; D29 proposed)* New members of
-  `DivideAndConquer`:
+  *(done)* New members of `DivideAndConquer`:
   - `sortEigenpairs` (`my_pdlasrt`): `dlapst('I')`, d sorted (through
     `m_work`, as the reference) and the inverse permutation; then for
     each block of nb columns of Q in turn: its grid column packs the
@@ -2510,7 +2510,7 @@ the suites (section 3, item 8).
   - `solveBlockCyclic` (`my_pdsxedc`): n = 1: Q(0, 0) := 1 on its owner;
     otherwise `scaleT`, `tear`, `solveLeaves`, `mergeSubproblems`,
     `sortEigenpairs`, and d scaled back by `dlascl` (if scaled). Returns
-    the merges' info (D29, proposed). Q must be zero on entry (as
+    the merges' info (D29). Q must be zero on entry (as
     `eigen_dcx` clears it; the caller's in step 5.8).
   Lockstep test: the port's `sortEigenpairs` on copies of the merges'
   results against `my_pdlasrt` (d and the whole local array of Q); the
@@ -2520,8 +2520,54 @@ the suites (section 3, item 8).
   last local column out of the final copy makes both fail (checked once,
   reverted). Smoke test: 1 process with 2 threads, 336 stages (the sort's
   messages need two or more grid columns).
+  Kon's run: all tests pass on macOS and Linux; D29 agreed.
 - 5.8 Redistribution to the element-cyclic Z and the broadcast of d (D28):
   `DivideAndConquer::solve`, compared with `eigen_dcx` as a whole.
+  *(delivered; awaiting Kon's test run)* New members:
+  - `DivideAndConquer::redistribute` (`eigen_dcx`'s redistribution,
+    `dc_redist1` and `dc_redist2`): Q, in Z's memory, to the
+    element-cyclic Z. Bit for bit includes Z's padding, so it writes
+    exactly the entries the reference writes and leaves the others with
+    what Q left there (the test compares the whole local array):
+    - block size 1 (n = 1) or one process: the reference's copy path;
+      Q's layout is already element-cyclic, so if lddz != ldz the first
+      nxv = ceil(n / cols) local columns are re-laid with leading
+      dimension ldz through `m_work` (min(lddz, ldz) rows each), and rows
+      lddz .. ldz - 1 zeroed if lddz < ldz;
+    - otherwise (D28): one `MPI::alltoallv` over the grid. Each process
+      packs its entries of Q (rows and columns below n) by destination
+      process (i mod rows, j mod cols), each destination's in the order
+      of the local columns and rows; each receiver enumerates the same
+      order for each source from index lists (its local rows and columns
+      in Z that the source's local rows and columns map to) and unpacks.
+      The reference also writes the rows below n of its local columns
+      j < nxv whose global column is n or more, from Q's zero padding: 0
+      here. `dc_redist2` writes only rows below n, so the other padding
+      rows keep Q's data, as here. Send and receive buffers in `m_work`
+      (lwork >= 2 np nq + ...: the receive buffer, about one local block,
+      fits but for small odd cases, where a temporary vector takes it).
+      Packing and unpacking are OpenMP loops over the columns.
+  - `DivideAndConquer::solve` (`eigen_dcx`, public): Q := 0 in Z's
+    memory (lddz lddw entries), `solveBlockCyclic`, `redistribute`, d
+    broadcast from rank 0. Returns the merges' info (D29).
+  - `MPI::alltoallv` (src/MPI.hpp) with the three paths of the other
+    wrappers (D6): a classic `MPI_Alltoallv`, the MPI-4
+    `MPI_Alltoallv_c`, or one chunked message to and from each process.
+    Each process's buffer extents differ, so the path is agreed by a
+    maximum over the processes (one `MPI_Allreduce` of an integer).
+    CMake's large-count check now also requires `MPI_Alltoallv_c`.
+    Tested in `test_mpi_wrappers` (pairwise counts max(n - |p - q|, 0),
+    gaps in both buffers left untouched) in all three modes.
+  Lockstep test: the port's `redistribute` on a copy of Q (in Z's memory)
+  against the reference's redistribution (the whole local array of Z);
+  the port's `solve` as a whole against `eigen_dcx` (eigenvalues, e, the
+  whole local array of Z, padding and the marker beyond Q included; info
+  against the merges' info, D29); bit for bit. Filling the copy path's
+  zeroed rows with 1 makes both fail (checked once, reverted). The timing
+  mode (`--n N`) now also reports the port's redistribution and the
+  port's whole solve. Smoke tests: `test_divide_and_conquer` (1 process,
+  2 threads, 336 stages: only the copy path; the `MPI::alltoallv` path
+  needs two or more processes) and `test_mpi_wrappers` (1 process).
 - 5.9 Integration: `PentaSolver` calls `DivideAndConquer`;
   `FortranStages::divideAndConquer` goes (then no Fortran stage is left;
   whether `FortranStages` with `init`/`free` goes now or in phase 7 is
