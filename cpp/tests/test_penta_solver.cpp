@@ -1,9 +1,9 @@
 /**
  * @file test_penta_solver.cpp
- * @brief Tests of EigenExa::PentaSolver (step 1.5: the C++ driver around the
- *        Fortran stages).
+ * @brief Tests of EigenExa::PentaSolver (step 1.5: the C++ driver; all its
+ *        stages C++ since step 5.9).
  *
- * Default mode, in builds with the Fortran stages: for both grid orders,
+ * Default mode, in builds with the reference: for both grid orders,
  * several block sizes and matrix sizes n = 1 .. 400 (test matrices), with
  * leading dimensions larger than layout(n).ld(), and with small and large
  * matrices (magnitudes 1e-150 .. 1e100):
@@ -16,16 +16,18 @@
  *    eigenvalues within kEigenvalueTolerance relative to the largest
  *    |eigenvalue|, and the eigenvectors only through the residual and the
  *    orthogonality;
- *  - the residual and the orthogonality error are below 1e-12;
+ *  - the residual and the orthogonality error are below 1e-12, also with
+ *    an odd padding of the leading dimensions (no alignment assumed);
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
  *  - the stage times (lastTimings()) are non-negative and add up to at most
  *    the total.
- * Without the Fortran stages (ILP64 builds): only the layout check.
+ * Without the reference (ILP64 builds; no solve() until phase 6): only the
+ * layout check.
  *
  * --log-timings: one solve with Options::logTimings (CTest checks the INFO line).
  *
  * Other modes end the job through Log::fail; CTest checks the message:
- *   --solve-unavailable  solve() in a build without the Fortran stages;
+ *   --solve-unavailable  solve() in a build without the reference (until phase 6);
  *   --nan                a NaN in the matrix;
  *   --small-lda          lda below layout(n).ld();
  *   --odd-block-size     an odd reduction block size (D22);
@@ -162,6 +164,10 @@ private:
             // Extra padding by a multiple of 8: the reference's Intel-compiled
             // code assumes 64-byte aligned columns (doc/C++PORT.md, D14).
             {GridOrder::ColumnMajor, 48, 128, 32, 1.0, true},
+            // An odd padding: the port (all C++ since step 5.9) assumes no
+            // alignment; the reference would crash with Intel compilers, so
+            // only the accuracy is checked.
+            {GridOrder::ColumnMajor, 48, 128, 5, 1.0, false},
             // Small and large matrices inside the scaling bounds [2^-200, 8.2e76]:
             // neither the port nor the reference scales them.
             {GridOrder::ColumnMajor, 48, 128, 0, 1e-50, true},

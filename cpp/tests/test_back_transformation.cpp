@@ -40,7 +40,6 @@
 #include "BackTransformation.hpp"
 #include "Checks.hpp"
 #include "EigenExa/LocalLayout.hpp"
-#include "FortranStages.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
 #include "Reference.hpp"
@@ -229,7 +228,7 @@ public:
         for (const char order : {'C', 'R'})
         {
             const GridOrder gridOrder = ProcessGrid::orderFromLetter(order);
-            FortranStages::init(MPI_COMM_WORLD, gridOrder);
+            eigenexa_reference_init(static_cast<int>(MPI_Comm_c2f(MPI_COMM_WORLD)), order);
             {
                 const ProcessGrid grid(MPI_COMM_WORLD, gridOrder);
                 for (const auto& [blockSize, sizes] : cases)
@@ -245,7 +244,7 @@ public:
                     blocks += BackTransformationTest(grid, order, 3 * blockSize + 5, blockSize).checkGather();
                 }
             }
-            FortranStages::free();
+            eigenexa_reference_free();
         }
 
         char summary[160];

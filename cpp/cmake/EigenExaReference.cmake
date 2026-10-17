@@ -1,10 +1,10 @@
 # Imports the Fortran reference EigenExa (built and installed by autotools
 # from ../src, see cpp/README.md) as the target EigenExa::FortranReference.
 #
-# Two uses while the port proceeds:
-#  - the library calls the stages that are not ported yet through
-#    src/fortran/FortranStages.f90 (doc/C++PORT.md, D14);
-#  - tests and benchmarks compare results and performance with it (section 3).
+# Tests and benchmarks compare results and performance with it
+# (doc/C++PORT.md, section 3). Until step 5.9 the library also called the
+# stages not ported yet through a Fortran bridge (D14); since then it has no
+# Fortran.
 
 enable_language(Fortran)
 find_package(MPI REQUIRED COMPONENTS Fortran)
@@ -14,8 +14,8 @@ set(_ref_mod_dir "${EIGENEXA_REFERENCE_PREFIX}/include")
 
 # `make install` installs only the module files of the public interface
 # (eigen_libs_mod, ...). The stage modules (eigen_scaling_mod, eigen_prd_mod,
-# dcx_mod), used by the library's bridge to the Fortran stages and by the
-# tests' wrappers around the reference, stay in its build directory.
+# dcx_mod, ...), used by the tests' wrappers around the reference, stay in
+# its build directory.
 set(EIGENEXA_REFERENCE_BUILD_DIR "${PROJECT_SOURCE_DIR}/../src" CACHE PATH
     "Build directory of the Fortran reference (contains the stage modules eigen_prd_mod.mod etc.)")
 

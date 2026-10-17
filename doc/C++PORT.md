@@ -438,6 +438,20 @@ disappear with the bridge.
    further are affected. Whether the C++ port keeps such a requirement
    is decided when the reduction is ported (phase 4).
 
+*Step 5.9:* the last stage is C++, so the bridge went then instead of in
+phase 7 (Kon left the timing to me): `FortranStages` (C++ and
+`src/fortran/FortranStages.f90`) is removed, the library compiles and
+links no Fortran, and `PentaSolver` no longer calls `eigen_init` /
+`eigen_free`. The tests take the reference's `eigen_init`, `eigen_free`
+and `eigen_dcx` from the test shim (`eigenexa_reference_init`, `_free`,
+`_dcx`). Limitations 1 and 2 are gone; 3 is checked where sizes reach
+BLAS, LAPACK and ScaLAPACK (`Lapack::toInt`) until phase 6; 4 is gone
+(the C++ stages assume no alignment; `test_penta_solver` now also solves
+with an odd padding of the leading dimensions, accuracy only, since the
+reference cannot). `EIGENEXA_HAVE_FORTRAN_STAGES` now only means that the
+build has the reference; `solve()` stays unavailable without it (ILP64)
+until phase 6 compiles and tests it there.
+
 Behaviour compared with `eigen_sx` (mode `'A'`):
 
 - Results are bit-for-bit identical (tested, also with several OpenMP
@@ -2075,7 +2089,7 @@ state the stage passes through):
     20.7 s of the phase 3 session, probably about 0.5 %; peak memory
     43-51 MiB less per process.
 
-**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.7 done, 5.8 delivered)*
+**Phase 5: divide-and-conquer** *(in progress: plan agreed, steps 5.0 to 5.8 done, 5.9 delivered)*
 
 T = Z_T diag(w) Z_T^T for the pentadiagonal T from phase 4; Z_T is then
 transformed back by phase 3. About 14.9 s of 42.3 s at n = 10000
@@ -2523,7 +2537,7 @@ the suites (section 3, item 8).
   Kon's run: all tests pass on macOS and Linux; D29 agreed.
 - 5.8 Redistribution to the element-cyclic Z and the broadcast of d (D28):
   `DivideAndConquer::solve`, compared with `eigen_dcx` as a whole.
-  *(delivered; awaiting Kon's test run)* New members:
+  *(done)* New members:
   - `DivideAndConquer::redistribute` (`eigen_dcx`'s redistribution,
     `dc_redist1` and `dc_redist2`): Q, in Z's memory, to the
     element-cyclic Z. Bit for bit includes Z's padding, so it writes
@@ -2568,18 +2582,53 @@ the suites (section 3, item 8).
   port's whole solve. Smoke tests: `test_divide_and_conquer` (1 process,
   2 threads, 336 stages: only the copy path; the `MPI::alltoallv` path
   needs two or more processes) and `test_mpi_wrappers` (1 process).
+  Kon's run: all tests pass on macOS and Linux (the Linux suite a few
+  seconds longer than after 5.7). Solver benchmark before the
+  integration (Kon; n = 10000, 2 x 2, 2 threads, 3 solves, two
+  interleaved rounds; `PentaSolver` still on the Fortran D&C):
+  | | best of 3 [s] | reduction | D&C | back-transformation | peak RSS [MiB] |
+  |---|---|---|---|---|---|
+  | penta, round 1 | 42.386 | 20.993 | 14.936 | 6.446 | 942.4 |
+  | reference, round 1 | 42.699 | | | | 998.6 |
+  | penta, round 2 | 42.399 | 20.941 | 14.978 | 6.469 | 949.6 |
+  | reference, round 2 | 42.762 | | | | 989.7 |
+  The first solve of penta's round 2 took 50.55 s with every stage about
+  20 % slower: system noise (best-of-3 is the figure to compare). This
+  is the baseline of step 5.9's integration.
 - 5.9 Integration: `PentaSolver` calls `DivideAndConquer`;
   `FortranStages::divideAndConquer` goes (then no Fortran stage is left;
   whether `FortranStages` with `init`/`free` goes now or in phase 7 is
   decided then). `test_penta_solver` bit for bit equal to `eigen_sx`
   (D26, revised). Benchmark on Kon's workstation, interleaved: D&C
   within the noise of the Fortran stage's 14.9 s.
+  *(delivered; awaiting Kon's test run and benchmark)*
+  - `PentaSolver::solve` constructs a `DivideAndConquer` per solve (its
+    workspace, as `eigen_dcx` allocates its own per call) and calls
+    `solve`; info != 0 (a merge's `dlaed4` failed, D29) ends the job
+    through `Log::fail`, as before.
+  - `FortranStages` goes now (D14, step 5.9 note): the library has no
+    Fortran sources and no link to the reference; `PentaSolver`'s
+    constructor and destructor no longer call `eigen_init` / `eigen_free`.
+    The test shim gets `eigenexa_reference_dcx`; `test_divide_and_conquer`,
+    `test_pentadiagonal_reduction` and `test_back_transformation` call the
+    shim's `eigenexa_reference_init` / `_free` (as the other tests did
+    already); the note on `eigen_free`'s leaks moved to the shim.
+  - `test_penta_solver` (unchanged otherwise) now runs the port's D&C:
+    bit for bit equal to `eigen_sx` where it was before (all but the hand-
+    sum grids, D16, and the scaled magnitudes, D15); new case: an odd
+    padding (ld + 5), accuracy only. The message of the unavailable
+    `solve()` (builds without the reference) is reworded.
+  Smoke tests (1 process, 1 thread): `test_penta_solver`,
+  `test_divide_and_conquer`, `test_back_transformation`,
+  `test_pentadiagonal_reduction`.
 
 **Phase 6: 64-bit end to end**: ILP64 MKL on Linux, remove the size guard,
 the huge-`lda` test, then a real run beyond the `int32` limit.
 
-**Phase 7: cleanup**: remove the Fortran from the library build (it stays as
-the test reference), port the benchmark, user documentation.
+**Phase 7: cleanup**: ~~remove the Fortran from the library build~~ (done
+in step 5.9; the reference stays for the tests), port the benchmark, user
+documentation, and the build flag `EIGENEXA_HAVE_FORTRAN_STAGES` (by then
+only "built with the reference").
 
 **Phase 8: optimisation**: changes that only make the port faster (or
 leaner), each measured and agreed with Kon, once the whole solver is C++

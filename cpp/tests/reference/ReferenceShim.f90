@@ -29,6 +29,7 @@ module eigenexa_reference_shim
     use my_pdlaed3_mod, only : my_pdlaed3
     use my_pdlasrt_mod, only : my_pdlasrt
     use lapack_eigen_mod, only : lapack_eigen2
+    use dcx_mod, only : eigen_dcx
     implicit none
     private
 
@@ -130,8 +131,13 @@ contains
     end subroutine reference_scaling
 
     !> Calls eigen_free(), then releases what it leaves behind (reference
-    !> bugs, see src/fortran/FortranStages.f90): the BLACS grid and the
-    !> Fortran state.
+    !> bugs): eigen_free() releases only the part of the C++ initialisation
+    !> (FS_free); the Fortran state is checked against a separate C++ copy
+    !> of the "initialised" flag and stays, so the next eigen_init prints a
+    !> CAUTION and frees it itself; and the BLACS grid of eigen_init is
+    !> never released (call Eigen_BLACS_Exit commented out in eigen_free0),
+    !> one leaked grid with its communicators per eigen_init. (This note was
+    !> in the library's Fortran bridge, removed in step 5.9.)
     subroutine reference_free() bind(C, name="eigenexa_reference_free")
         call eigen_free()
         call eigen_blacs_exit()
@@ -365,5 +371,21 @@ contains
         external :: dc_redist2
         call dc_redist2(int(n), int(nvec), int(nb), a, int(lda), b, int(ldb), wk, int(lwk))
     end subroutine reference_dc_redist2
+
+    !> eigen_dcx(n, nvec, d, e, lde, z, ldz, info, flops) (src/dcx.F): the
+    !> divide-and-conquer for the pentadiagonal T as a whole; d := the
+    !> eigenvalues (ascending), z := the eigenvectors (element-cyclic). Moved
+    !> here from the library's former Fortran bridge (step 5.9).
+    subroutine reference_dcx(n, nvec, d, e, lde, z, ldz, info) bind(C, name="eigenexa_reference_dcx")
+        integer(c_int), value, intent(in) :: n, nvec, lde, ldz
+        real(c_double), intent(inout) :: d(n)
+        real(c_double), intent(inout) :: e(2 * lde)
+        real(c_double), intent(out) :: z(ldz, *)
+        integer(c_int), intent(out) :: info
+        integer :: info_
+        real(c_double) :: flops
+        call eigen_dcx(int(n), int(nvec), d, e, int(lde), z, int(ldz), info_, flops)
+        info = int(info_, c_int)
+    end subroutine reference_dcx
 
 end module eigenexa_reference_shim

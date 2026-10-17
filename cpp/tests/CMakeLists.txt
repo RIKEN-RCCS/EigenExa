@@ -160,7 +160,7 @@ if(EIGENEXA_WITH_REFERENCE)
 endif()
 
 # --- PentaSolver (include/EigenExa/PentaSolver.hpp): identical to the
-# reference's eigen_sx while it calls the Fortran stages (step 1.5).
+# reference's eigen_sx (step 1.5; all stages C++ since step 5.9).
 add_executable(test_penta_solver test_penta_solver.cpp)
 target_link_libraries(test_penta_solver PRIVATE eigenexa_test_support)
 if(EIGENEXA_WITH_REFERENCE)
@@ -204,7 +204,7 @@ if(EIGENEXA_WITH_REFERENCE)
         "Scaling: the matrix contains NaN or infinite elements")
 else()
     eigenexa_add_failure_test(penta_solver_unavailable test_penta_solver 1 1 --solve-unavailable
-        "PentaSolver::solve: this build has no solver stages yet")
+        "PentaSolver::solve: not available in builds without the reference yet")
 endif()
 
 # --- Back-transformation (src/BackTransformation.hpp; roadmap phase 3):

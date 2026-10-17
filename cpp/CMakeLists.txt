@@ -127,7 +127,10 @@ if(NOT EIGENEXA_HAVE_MPI_LARGE_COUNT)
     set(EIGENEXA_HAVE_MPI_LARGE_COUNT OFF)
 endif()
 
-# The Fortran reference: stages not ported yet (library), comparison (tests).
+# The Fortran reference, for the tests' comparisons. The library itself has
+# no Fortran since step 5.9; EIGENEXA_HAVE_FORTRAN_STAGES now only says that
+# the build has the reference, where PentaSolver::solve is available until
+# phase 6 (ILP64 builds have no reference).
 if(EIGENEXA_WITH_REFERENCE)
     include(EigenExaReference)   # defines EigenExa::FortranReference
     set(EIGENEXA_HAVE_FORTRAN_STAGES ON)
@@ -224,19 +227,6 @@ add_library(EigenExaPenta
     src/VectorRedistribution.cpp
     src/Version.cpp)
 add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
-
-# Stages of the Fortran reference that are not ported yet (D14): C-callable
-# wrappers (they need the reference's stage modules) and the reference itself.
-if(EIGENEXA_HAVE_FORTRAN_STAGES)
-    target_sources(EigenExaPenta PRIVATE
-        src/FortranStages.cpp
-        src/fortran/FortranStages.f90)
-    set_target_properties(EigenExaPenta PROPERTIES
-        Fortran_MODULE_DIRECTORY "${PROJECT_BINARY_DIR}/fortran-modules/stages")
-    target_include_directories(EigenExaPenta PRIVATE
-        "$<$<COMPILE_LANGUAGE:Fortran>:${EIGENEXA_REFERENCE_MODULE_DIR};${EIGENEXA_REFERENCE_BUILD_DIR}>")
-    target_link_libraries(EigenExaPenta PRIVATE EigenExa::FortranReference)
-endif()
 
 target_include_directories(EigenExaPenta PUBLIC
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"

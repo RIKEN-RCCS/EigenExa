@@ -95,7 +95,7 @@ void eigenexa_reference_free();
 
 // ---- Parts of the reference's back-transformation (C++, src/trbakwy4/) ----
 // Called directly; they need the reference's state from eigen_init
-// (eigenexa_reference_init or FortranStages::init). 1-based indices.
+// (eigenexa_reference_init). 1-based indices.
 
 /**
  * @brief The reference's back-transformation eigen_common_trbakwy: Z := Q Z
@@ -151,7 +151,7 @@ void comm_datacast_dbl2(double* urY, double* uiY, double* urX, double* uiX, doub
 /**
  * @brief The reference's reduction to pentadiagonal form as a whole,
  *        eigen_prd (src/eigen_prd.F), after eigen_init
- *        (eigenexa_reference_init or FortranStages::init).
+ *        (eigenexa_reference_init).
  * @param n          Matrix size.
  * @param a          In: local part of A. Out: the Householder reflectors.
  * @param lda        Leading dimension of @p a.
@@ -221,6 +221,16 @@ void eigenexa_reference_lapack_eigen2(int nGlobal, int n, int hbw, int id, doubl
 /// @brief my_pdlasrt('I', ...): eigenvalues sorted ascending, the columns of Q with them.
 void eigenexa_reference_pdlasrt(int n, double* d, double* q, int iq, int jq, const int* descq, double* work, int lwork,
                                 int* iwork, int liwork, int* info);
+
+/**
+ * @brief The reference's divide-and-conquer as a whole, eigen_dcx(n, nvec, d,
+ *        e, lde, z, ldz, info) (src/dcx.F; after eigenexa_reference_init):
+ *        d := the eigenvalues of the pentadiagonal T (ascending), z := its
+ *        eigenvectors (element-cyclic, leading dimension ldz).
+ * @param e     T's subdiagonals as eigen_sx prepares them (2 lde); destroyed.
+ * @param info  Output: eigen_dcx's info (always 0, see doc/C++PORT.md, D29).
+ */
+void eigenexa_reference_dcx(int n, int nvec, double* d, double* e, int lde, double* z, int ldz, int* info);
 
 /// @brief dc_redist1: the first pass of the redistribution of Q (along the grid rows).
 void eigenexa_reference_dc_redist1(int n, int nvec, int nb, double* a, double* b, int ldm, double* wk, int lwk);

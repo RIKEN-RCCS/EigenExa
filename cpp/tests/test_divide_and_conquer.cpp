@@ -19,7 +19,7 @@
  * Checks so far (steps 5.0 to 5.8):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
- *    (FortranStages::divideAndConquer), bit for bit;
+ *    (eigenexa_reference_dcx), bit for bit;
  *  - the port's layout of Q (block size, local rows and columns, leading
  *    dimension, storage columns), its descriptor (but its BLACS context)
  *    and its workspace sizes equal the reference's;
@@ -72,7 +72,6 @@
 #include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/Log.hpp"
 #include "DivideAndConquer.hpp"
-#include "FortranStages.hpp"
 #include "Lapack.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
@@ -963,8 +962,9 @@ public:
 
         std::vector<double> wReference = m_d, eReference = m_e, zReference(zSize, kMarker);
         const double start = MPI_Wtime();
-        const int infoReference = FortranStages::divideAndConquer(m_n32, wReference.data(), eReference.data(), m_lde,
-                                                                  zReference.data(), m_ldz32);
+        int infoReference = 0;
+        eigenexa_reference_dcx(m_n32, m_n32, wReference.data(), eReference.data(), m_lde, zReference.data(), m_ldz32,
+                               &infoReference);
         m_times.reference += MPI_Wtime() - start;
 
         std::vector<double> w = m_d, e = m_e, z(zSize, kMarker);
@@ -1067,7 +1067,7 @@ public:
         for (const char order : orders)
         {
             const GridOrder gridOrder = ProcessGrid::orderFromLetter(order);
-            FortranStages::init(MPI_COMM_WORLD, gridOrder);
+            eigenexa_reference_init(static_cast<int>(MPI_Comm_c2f(MPI_COMM_WORLD)), order);
             {
                 const ProcessGrid grid(MPI_COMM_WORLD, gridOrder);
                 rows = grid.rows();
@@ -1082,7 +1082,7 @@ public:
                     }
                 }
             }
-            FortranStages::free();
+            eigenexa_reference_free();
         }
 
         MPI_Allreduce(MPI_IN_PLACE, times, Times::kCount, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);

@@ -97,7 +97,6 @@
 #include "EigenExa/Config.hpp"
 #include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/Log.hpp"
-#include "FortranStages.hpp"
 #include "Math.hpp"
 #include "PentadiagonalReduction.hpp"
 #include "ProcessGrid.hpp"
@@ -1073,7 +1072,7 @@ public:
         for (const char order : orders)
         {
             const GridOrder gridOrder = ProcessGrid::orderFromLetter(order);
-            FortranStages::init(MPI_COMM_WORLD, gridOrder);
+            eigenexa_reference_init(static_cast<int>(MPI_Comm_c2f(MPI_COMM_WORLD)), order);
             {
                 const ProcessGrid grid(MPI_COMM_WORLD, gridOrder);
                 rows = grid.rows();
@@ -1083,7 +1082,7 @@ public:
                     summary.add(PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check(c.lockstep));
                 }
             }
-            FortranStages::free();
+            eigenexa_reference_free();
         }
 
         double seconds[2] = {summary.portSeconds, summary.referenceSeconds};

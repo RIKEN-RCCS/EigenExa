@@ -5,6 +5,7 @@
 #include "EigenExa/PentaSolver.hpp"
 
 #include "BackTransformation.hpp"
+#include "DivideAndConquer.hpp"
 #include "EigenExa/Config.hpp"
 #include "EigenExa/Log.hpp"
 #include "MPI.hpp"
@@ -12,10 +13,6 @@
 #include "PentadiagonalReduction.hpp"
 #include "ProcessGrid.hpp"
 #include "Scaling.hpp"
-
-#if EIGENEXA_HAVE_FORTRAN_STAGES
-#include "FortranStages.hpp"
-#endif
 
 #include <omp.h>
 
@@ -50,20 +47,9 @@ PentaSolver::PentaSolver(MPI_Comm comm, const Options& options)
                       std::to_string(m_options.reductionBlockSize) + " given)",
                   solverComm, 1);
     }
-
-#if EIGENEXA_HAVE_FORTRAN_STAGES
-    // The reference's global state for the Fortran stages (its grid equals
-    // ProcessGrid on MPI_COMM_WORLD, tested in test_reference_grid).
-    FortranStages::init(solverComm, m_options.gridOrder);
-#endif
 }
 
-PentaSolver::~PentaSolver()
-{
-#if EIGENEXA_HAVE_FORTRAN_STAGES
-    FortranStages::free();
-#endif
-}
+PentaSolver::~PentaSolver() = default;
 
 LocalLayout PentaSolver::layout(Index n) const
 {
@@ -170,7 +156,8 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     {
         w[i] = d[static_cast<std::size_t>(i)];
     }
-    const int info = FortranStages::divideAndConquer(n, w, shifted.data(), lde, z, ldz);
+    DivideAndConquer divideAndConquer(*m_grid, n, ldz);
+    const Index info = divideAndConquer.solve(w, shifted.data(), lde, z);
     if (info != 0)
     {
         Log::fail("PentaSolver::solve: the divide-and-conquer failed (info = " + std::to_string(info) + ")", comm,
@@ -200,8 +187,8 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     (void)a;
     (void)w;
     (void)z;
-    Log::fail("PentaSolver::solve: this build has no solver stages yet (they come from the Fortran reference "
-              "until they are ported; configure with EIGENEXA_WITH_REFERENCE=ON)",
+    Log::fail("PentaSolver::solve: not available in builds without the reference yet (roadmap phase 6; "
+              "configure with EIGENEXA_WITH_REFERENCE=ON)",
               comm, 1);
 #endif
 }
