@@ -30,11 +30,13 @@ endfunction()
 # (support/Checks.hpp), deterministic test matrices (support/TestMatrix.hpp),
 # accuracy measures (support/Verification.hpp), command lines and raw files
 # (support/CommandLine.hpp, support/RawFile.hpp), where the reference sums by
-# hand (support/ReferenceSums.hpp). Tests may use library-internal headers
-# from ../src (e.g. Lapack.hpp, ProcessGrid.hpp).
+# hand (support/ReferenceSums.hpp), digests of results (support/Digest.hpp).
+# Tests may use library-internal headers from ../src (e.g. Lapack.hpp,
+# ProcessGrid.hpp).
 add_library(eigenexa_test_support STATIC
     support/Checks.cpp
     support/CommandLine.cpp
+    support/Digest.cpp
     support/RawFile.cpp
     support/ReferenceSums.cpp
     support/TestMatrix.cpp
@@ -127,6 +129,11 @@ add_test(NAME matrix_generator COMMAND test_matrix_generator)
 add_executable(test_verification test_verification.cpp)
 target_link_libraries(test_verification PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(verification test_verification)
+
+# --- Digests of results, to compare builds bit for bit (support/Digest.hpp; step 6.2).
+add_executable(test_digest test_digest.cpp)
+target_link_libraries(test_digest PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(digest test_digest)
 
 # --- Tests that compare with Python/numpy (Python found in cmake/EigenExaPython.cmake).
 if(EIGENEXA_PYTHON_TESTS)

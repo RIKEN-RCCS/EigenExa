@@ -6,9 +6,10 @@
  * Usage (under mpiexec):
  *   benchmark_solver [--impl penta|reference] [--n N] [--seed S] [--magnitude M] [--order C|R]
  *                    [--mf M] [--mb M] [--repeat R] [--check] [--eigenvalues FILE]
- *                    [--tol-residual T] [--tol-orthogonality T]
+ *                    [--tol-residual T] [--tol-orthogonality T] [--digest]
  *
  *   --impl           solver: PentaSolver (penta, default) or the reference's eigen_sx
+ *                    (reference: only in builds with the reference, n < 2^31)
  *   --n, --seed      test matrix (support/TestMatrix.hpp); default 1000, 1
  *   --magnitude      the matrix is the test matrix times M (default 1), e.g. to
  *                    exercise the scaling stage
@@ -19,6 +20,15 @@
  *                    and fail if they exceed the tolerances
  *   --eigenvalues    write the eigenvalues (raw little-endian doubles) to FILE,
  *                    for tests/python/eigenexa_check.py
+ *   --digest         add digest_w and digest_z to the summary: 64-bit digests
+ *                    (support/Digest.hpp) of the eigenvalues and of all local
+ *                    eigenvectors (each process's local rows and columns, no
+ *                    padding, combined in rank order) of the last solve, to
+ *                    compare builds bit for bit (LP64 against ILP64, step 6.2);
+ *                    with the build settings that decide the bits (integers,
+ *                    FMA contraction, kernel variant): digests are comparable
+ *                    only between runs with the same three and the same
+ *                    numbers of processes and threads
  *
  * The last line of the output is a machine-readable summary, e.g.
  *   RESULT impl=penta n=1000 p=4 grid=2x2 threads=1 time=0.84 ... reduction=0.31 ...
@@ -33,19 +43,25 @@
  * resident memory of the largest process, measured right after the solves
  * (before the accuracy check).
  */
+#include "Digest.hpp"
+#include "EigenExa/Config.hpp"
 #include "EigenExa/Log.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "ProcessGrid.hpp"
 #include "RawFile.hpp"
-#include "Reference.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
+
+#if EIGENEXA_TEST_WITH_REFERENCE
+#include "Reference.hpp"
+#endif
 
 #include <mpi.h>
 #include <omp.h>
 #include <sys/resource.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -56,6 +72,7 @@
 namespace EigenExa::Benchmarks
 {
 
+using Testing::Digest;
 using Testing::RawFile;
 using Testing::TestMatrix;
 using Testing::Verification;
@@ -81,6 +98,7 @@ private:
         std::string eigenvaluesFile;
         double tolResidual = 1e-12;
         double tolOrthogonality = 1e-12;
+        bool digest = false;
     };
 
     /// The options from the command line; ends the job (Log::fail, error code 2) on a wrong one.
@@ -139,6 +157,10 @@ private:
             {
                 o.tolOrthogonality = std::strtod(argv[++i], nullptr);
             }
+            else if (arg == "--digest")
+            {
+                o.digest = true;
+            }
             else
             {
                 Log::fail(kProgram + ": unknown or incomplete option: " + arg, MPI_COMM_WORLD, 2);
@@ -148,9 +170,18 @@ private:
         {
             Log::fail(kProgram + ": --impl must be penta or reference", MPI_COMM_WORLD, 2);
         }
-        if (o.n <= 0 || o.n > std::numeric_limits<int>::max())
+        if (o.impl == "reference" && !EIGENEXA_TEST_WITH_REFERENCE)
         {
-            Log::fail(kProgram + ": --n must be in [1, 2^31) (32-bit Fortran stages)", MPI_COMM_WORLD, 2);
+            Log::fail(kProgram + ": --impl reference: this build has no reference (EIGENEXA_WITH_REFERENCE=OFF)",
+                      MPI_COMM_WORLD, 2);
+        }
+        if (o.n <= 0)
+        {
+            Log::fail(kProgram + ": --n must be positive", MPI_COMM_WORLD, 2);
+        }
+        if (o.impl == "reference" && o.n > std::numeric_limits<int>::max())
+        {
+            Log::fail(kProgram + ": --impl reference: --n must be below 2^31 (32-bit Fortran)", MPI_COMM_WORLD, 2);
         }
         return o;
     }
@@ -204,6 +235,7 @@ private:
             }
             else
             {
+#if EIGENEXA_TEST_WITH_REFERENCE
                 eigenexa_reference_init(MPI_Comm_c2f(MPI_COMM_WORLD), o.order);
                 eigenexa_reference_get_grid(&m_gridRows, &m_gridCols, &m_myRow, &m_myCol);
                 int nx = 0, ny = 0;
@@ -216,15 +248,18 @@ private:
                 }
                 m_ld = nx;
                 m_colCapacity = ny;
+#endif
             }
         }
 
         ~Solver()
         {
+#if EIGENEXA_TEST_WITH_REFERENCE
             if (!m_penta)
             {
                 eigenexa_reference_free();
             }
+#endif
         }
 
         Solver(const Solver&) = delete;
@@ -245,8 +280,10 @@ private:
                 m_penta->solve(m_options.n, a, m_ld, w, z, m_ld);
                 return m_penta->lastTimings();
             }
+#if EIGENEXA_TEST_WITH_REFERENCE
             eigenexa_reference_sx(static_cast<int>(m_options.n), a, static_cast<int>(m_ld), w, z,
                                   static_cast<int>(m_ld), m_options.mForward, m_options.mBackward);
+#endif
             return PentaSolver::Timings{-1.0, -1.0, -1.0, -1.0, -1.0};
         }
     };
@@ -271,6 +308,7 @@ public:
         double bestStages[4] = {-1.0, -1.0, -1.0, -1.0};
         double peakRss = 0.0;
         double residual = -1.0, orthogonality = -1.0;
+        std::uint64_t digestW = 0, digestZ = 0;
         int gridRows = 0, gridCols = 0;
 
         {
@@ -336,6 +374,17 @@ public:
             peakRss = peakRssMiB();
             MPI_Allreduce(MPI_IN_PLACE, &peakRss, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
 
+            if (o.digest)
+            {
+                // The eigenvalues are the same on every process (rank 0's are printed);
+                // the eigenvectors without the padding of the local arrays.
+                const LocalLayout local(o.n, gridRows, gridCols, solver.myRow(), solver.myCol(), o.mBackward);
+                digestW = Digest::ofDoubles(w.data(), o.n);
+                digestZ = Digest::overProcesses(Digest::ofLocalMatrix(z.data(), local.localRows(),
+                                                                      local.localCols(), ld),
+                                                MPI_COMM_WORLD);
+            }
+
             if (o.check)
             {
                 const ProcessGrid grid(MPI_COMM_WORLD, ProcessGrid::orderFromLetter(o.order));
@@ -371,11 +420,21 @@ public:
             std::printf("RESULT impl=%s n=%lld seed=%llu p=%d grid=%dx%d order=%c threads=%d "
                         "time=%.6f mean_time=%.6f nominal_gflops=%.3f "
                         "scaling=%.6f reduction=%.6f dc=%.6f backtransform=%.6f "
-                        "peak_rss_mib=%.1f residual=%.3e orthogonality=%.3e\n",
+                        "peak_rss_mib=%.1f residual=%.3e orthogonality=%.3e",
                         o.impl.c_str(), static_cast<long long>(o.n), static_cast<unsigned long long>(o.seed), size,
                         gridRows, gridCols, o.order, omp_get_max_threads(), bestTime, sumTime / o.repeat,
                         1e-9 * nominalFlops / bestTime, bestStages[0], bestStages[1], bestStages[2], bestStages[3],
                         peakRss, residual, orthogonality);
+            if (o.digest)
+            {
+                // With the build settings that decide the bits (D5, D18, D20):
+                // digests compare only between runs with the same three.
+                std::printf(" integers=%s contract=%s kernel=%s digest_w=%016llx digest_z=%016llx",
+                            EIGENEXA_ILP64 ? "ilp64" : "lp64", EIGENEXA_FP_CONTRACT_ENABLED ? "on" : "off",
+                            EIGENEXA_REDUCTION_KERNEL_INTEL ? "intel" : "generic",
+                            static_cast<unsigned long long>(digestW), static_cast<unsigned long long>(digestZ));
+            }
+            std::printf("\n");
         }
 
         int ok = passed ? 1 : 0;

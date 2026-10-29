@@ -124,10 +124,20 @@ Options: `--impl penta|reference`, `--n` (default 1000), `--seed` (1),
 `--magnitude M` (the test matrix times M, default 1; e.g. to exercise the
 scaling),
 `--order C|R`, `--mf` / `--mb` (block sizes, 48 / 128), `--repeat`, `--check`,
-`--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`. `--check`
-costs about twice the solve; leave it off for large runs. Compare the two
-solvers on the same machine, in the same session, with the same processes
-and threads.
+`--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`, `--digest`.
+`--check` costs about twice the solve; leave it off for large runs. Compare
+the two solvers on the same machine, in the same session, with the same
+processes and threads. `--impl reference` exists only in builds with the
+reference.
+
+`--digest` adds 64-bit digests of the eigenvalues and of all local
+eigenvectors to the summary (`digest_w=... digest_z=...`), with the build
+settings that decide the bits (`integers=lp64|ilp64 contract=on|off
+kernel=intel|generic`). Equal digests mean bit-for-bit equal results; they
+compare only between runs with the same three settings and the same
+processes and threads. To compare an ILP64 build with an LP64 build that has
+the reference, configure the ILP64 build with `-DEIGENEXA_FP_CONTRACT=OFF`
+(the default without the reference is `ON`).
 
 `benchmarks/benchmark_reduction` (built with the tests) compares
 `MPI_Allreduce` with the reference's hand-written sum reductions (doc

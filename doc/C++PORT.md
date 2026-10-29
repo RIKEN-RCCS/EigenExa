@@ -2662,7 +2662,7 @@ the suites (section 3, item 8).
   the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
   stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 done, 6.1 delivered)*
+**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 and 6.1 done, 6.2 delivered)*
 
 What is left of the roadmap's line after phase 5: the "size guard" was
 `FortranStages`' check of every size against 32-bit Fortran integers,
@@ -2754,6 +2754,7 @@ Steps:
   `test_scaling`, `test_vector_redistribution` and the `--nan` mode.
   The solver benchmark is still built with the reference only; making its
   reference part optional comes with 6.2 (`--digest` in ILP64 builds).
+  Kon's run: review fine, all three series pass. *(done)*
 - 6.2 LP64 against ILP64, bit for bit: `benchmark_solver --digest`
   prints a hash of the eigenvalues and of all local Z arrays (combined in
   rank order); Kon runs the same cases in both builds (e.g. n = 1000 and
@@ -2762,6 +2763,41 @@ Steps:
   6's results saved to files). Expected (not known): MKL's ILP64 and LP64
   libraries give the same bits; if not, the accuracy checks and an
   eigenvalue tolerance, recorded.
+  *(delivered; awaiting Kon's runs)*
+  - `Testing::Digest` (`tests/support/Digest.hpp`, new): FNV-1a with 64
+    bits over the bytes of doubles (`ofBytes`, `ofDoubles`), a local
+    column-major matrix without its padding (`ofLocalMatrix`), and the
+    processes' digests in rank order (`overProcesses`, one
+    `MPI_Allgather`). Not cryptographic: it detects any changed bit. Test
+    `test_digest`: FNV-1a's published values ("", "a", "foobar"), digests
+    in parts, the padding ignored, one flipped bit seen, the combination
+    the same on every process and changed by any one.
+  - `benchmark_solver` is built in every build (its `--impl reference`
+    only with the reference; n below 2^31 only there), and so are its
+    `penta_accuracy.*` tests. `--digest` adds `digest_w` (the eigenvalues)
+    and `digest_z` (every process's local rows and columns of Z, combined
+    in rank order) to the RESULT line, with the three build settings that
+    decide the bits: `integers` (D5), `contract` (D18), `kernel` (D20).
+  - Finding: a build without the reference differs from one with it not
+    only in the integers. `EIGENEXA_FP_CONTRACT=AUTO` contracts without
+    the reference (D18) and `EIGENEXA_REDUCTION_KERNEL=AUTO` takes the
+    Intel variant without it but the reference's (gfortran: generic) with
+    it (D20). In the sandbox (LP64 OpenBLAS, gfortran) a build without the
+    reference gave other digests at n = 257; with `-DEIGENEXA_FP_CONTRACT=OFF
+    -DEIGENEXA_REDUCTION_KERNEL=GENERIC` the same as the build with it (and
+    `--impl penta` and `--impl reference` give equal digests there: the
+    port equals `eigen_sx`). On Kon's Linux (ifx) the kernel is Intel in
+    both, so an ILP64 build for the comparison needs only
+    `-DEIGENEXA_FP_CONTRACT=OFF` (the normal ILP64 build keeps the default).
+    README, section 3, says so.
+  Procedure (Kon): in the LP64 build with the reference and in an ILP64
+  build configured with `-DEIGENEXA_FP_CONTRACT=OFF`, the same runs, e.g.
+  `OMP_NUM_THREADS=1 mpiexec -n 4 benchmark_solver --n 1000 --digest`,
+  `OMP_NUM_THREADS=2 mpiexec -n 4 benchmark_solver --n 10000 --digest`,
+  `OMP_NUM_THREADS=1 mpiexec -n 12 benchmark_solver --n 1000 --digest`
+  (3 x 4), and with `--impl reference` in the LP64 build; then compare
+  the `digest_w` / `digest_z` fields. Smoke tests: `test_digest` and
+  `benchmark_solver --n 257 --digest` (1 process) in three sandbox builds.
 - 6.3 The huge-`lda` test (D3 item 7): small n (e.g. 1000) with lda =
   ldz such that lda times the local columns exceeds 2^31, the arrays
   allocated uninitialised (only touched pages cost memory); accuracy
