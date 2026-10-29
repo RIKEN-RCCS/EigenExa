@@ -2662,7 +2662,7 @@ the suites (section 3, item 8).
   the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
   stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 and 6.1 done, 6.2 delivered)*
+**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.2 done)*
 
 What is left of the roadmap's line after phase 5: the "size guard" was
 `FortranStages`' check of every size against 32-bit Fortran integers,
@@ -2763,7 +2763,7 @@ Steps:
   6's results saved to files). Expected (not known): MKL's ILP64 and LP64
   libraries give the same bits; if not, the accuracy checks and an
   eigenvalue tolerance, recorded.
-  *(delivered; awaiting Kon's runs)*
+  *(done)*
   - `Testing::Digest` (`tests/support/Digest.hpp`, new): FNV-1a with 64
     bits over the bytes of doubles (`ofBytes`, `ofDoubles`), a local
     column-major matrix without its padding (`ofLocalMatrix`), and the
@@ -2798,6 +2798,19 @@ Steps:
   (3 x 4), and with `--impl reference` in the LP64 build; then compare
   the `digest_w` / `digest_z` fields. Smoke tests: `test_digest` and
   `benchmark_solver --n 257 --digest` (1 process) in three sandbox builds.
+  Kon's runs (all three test series pass; LP64 build with the reference,
+  ILP64 build with `-DEIGENEXA_FP_CONTRACT=OFF`, both `kernel=intel`):
+  | case | penta LP64 | penta ILP64 | reference LP64 |
+  |---|---|---|---|
+  | 2 x 2, n = 1000, 1 thread | afd7e5e3d81ac4fb / 933c03fe3724a5cb | the same | the same |
+  | 2 x 2, n = 10000, 2 threads | cb57554fab737dcf / 1f25e41468774818 | the same | the same |
+  | 3 x 4, n = 1000, 1 thread | c5aa52ff6761ac7f / 1c1e938c37772347 | the same | 3e9676c972757526 / bfde8b292cf56b77 |
+  (`digest_w` / `digest_z`.) ILP64 equals LP64 bit for bit in every case
+  (MKL's ILP64 and LP64 libraries give the same bits), so ILP64 equals
+  the reference wherever LP64 does; the reference differs on 3 x 4, where
+  its reduction sums by hand (icpx, D16). The reference's local leading
+  dimension on 3 x 4 is 500 (the public `eigen_get_matdims` pads more than
+  `eigen_sx` needs), the port's 352: no matter, the digests skip padding.
 - 6.3 The huge-`lda` test (D3 item 7): small n (e.g. 1000) with lda =
   ldz such that lda times the local columns exceeds 2^31, the arrays
   allocated uninitialised (only touched pages cost memory); accuracy
@@ -2863,7 +2876,11 @@ they are found:
   that with the Fortran D&C (section 6, "After phase 5"; the alltoallv's
   MPI buffers are a candidate); and the D&C workspace itself (section 1:
   about 4 local blocks allocated, about 2.3 touched), the largest array
-  of the solver.
+  of the solver. Data point (step 6.2's runs, n = 10000, 2 x 2, 2
+  threads, one solve each): the port 946.8 MiB, the reference 918.1 MiB,
+  so in a single solve the port is about 29 MiB above the reference; with
+  three solves per run the reference grows to 996-1008 MiB (its per-call
+  allocations), the port to 960-980 MiB (section 6, "After phase 5").
 
 *Without the reference* (Kon, step 4.4 review). Once the whole solver is
 C++ and established against the reference, phase 8 drops the comparison
