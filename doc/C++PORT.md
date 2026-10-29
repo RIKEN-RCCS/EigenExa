@@ -455,7 +455,8 @@ BLAS, LAPACK and ScaLAPACK (`Lapack::toInt`) until phase 6; 4 is gone
 with an odd padding of the leading dimensions, accuracy only, since the
 reference cannot). `EIGENEXA_HAVE_FORTRAN_STAGES` now only means that the
 build has the reference; `solve()` stays unavailable without it (ILP64)
-until phase 6 compiles and tests it there.
+until phase 6 compiles and tests it there (lifted in step 6.1, where the
+flag went as well, D30).
 
 Behaviour compared with `eigen_sx` (mode `'A'`):
 
@@ -2661,7 +2662,7 @@ the suites (section 3, item 8).
   the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
   stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 delivered)*
+**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 done, 6.1 delivered)*
 
 What is left of the roadmap's line after phase 5: the "size guard" was
 `FortranStages`' check of every size against 32-bit Fortran integers,
@@ -2718,13 +2719,41 @@ Steps:
   below 2^31 for n^2 / p < 2^31; the reference's limit was the workspace,
   4 n^2 / p), plus each scalar argument; ILP64 builds by memory only.
   Smoke tests: `test_process_grid`, `test_divide_and_conquer` (1
-  process).
+  process). Kon's review: the widening in `rowsFor` rewritten in his style
+  (section 2). All three series pass (macOS, Linux LP64 and ILP64).
+  *(done)*
 - 6.1 `solve()` in every build: the gate in `PentaSolver` goes;
   `test_penta_solver` runs its cases in every build (residual and
   orthogonality), the comparison with `eigen_sx` where the reference is
   available; the NaN and log-timings tests everywhere, the "unavailable"
   test goes; D30 (the flag). The ILP64 build runs the C++ stages for the
   first time.
+  *(delivered; awaiting Kon's test run)*
+  - `PentaSolver::solve` has no gate any more; `EIGENEXA_HAVE_FORTRAN_STAGES`
+    is gone from CMake and the public `Config.hpp` (D30), and so is
+    `Config.hpp`'s include from `PentaSolver.cpp` and from the three tests
+    that used it only for the flag. The tests that compare with the
+    reference where it is available (`test_penta_solver`, `test_scaling`,
+    `test_vector_redistribution`) test `EIGENEXA_TEST_WITH_REFERENCE`, a
+    compile definition (1 or 0) that `eigenexa_test_support` passes on.
+  - `test_penta_solver`: its case list (110 solves) runs in every build
+    with the residual and orthogonality checks (`solveCases`); the
+    comparison with `eigen_sx` moved into `compareWithReference`, compiled
+    with the reference; the summary line counts the solves and the
+    comparisons. `penta_solver_log_timings` and `penta_solver_nan` are
+    registered in every build; the `--solve-unavailable` mode and its test
+    are gone.
+  - `PentaSolver.hpp` states the remaining limits (LP64: every size passed
+    to the libraries, and the D&C's local block, step 6.0); README's
+    description of `EIGENEXA_WITH_REFERENCE` updated.
+  Built in the sandbox both with the reference and without it (LP64
+  OpenBLAS, `-DEIGENEXA_WITH_REFERENCE=OFF`; the ILP64 build has the same
+  shape). Smoke tests (1 process): `test_penta_solver` in both (110
+  solves accurate; with the reference 66 of them bit for bit equal to
+  `eigen_sx`, as before), and in the build without the reference
+  `test_scaling`, `test_vector_redistribution` and the `--nan` mode.
+  The solver benchmark is still built with the reference only; making its
+  reference part optional comes with 6.2 (`--digest` in ILP64 builds).
 - 6.2 LP64 against ILP64, bit for bit: `benchmark_solver --digest`
   prints a hash of the eigenvalues and of all local Z arrays (combined in
   rank order); Kon runs the same cases in both builds (e.g. n = 1000 and

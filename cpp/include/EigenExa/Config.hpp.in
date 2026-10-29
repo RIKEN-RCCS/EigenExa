@@ -30,14 +30,6 @@
 #cmakedefine01 EIGENEXA_HAVE_MPI_LARGE_COUNT
 
 /**
- * @brief 1 if built with the Fortran reference (EIGENEXA_WITH_REFERENCE=ON),
- *        0 otherwise. The library calls no Fortran since step 5.9; until
- *        phase 6 (ILP64 builds, which have no reference) PentaSolver::solve
- *        is available only where this is 1. See doc/C++PORT.md, D14.
- */
-#cmakedefine01 EIGENEXA_HAVE_FORTRAN_STAGES
-
-/**
  * @brief 1 if the compiler may fuse a * b + c into a fused multiply-add within
  *        an expression (EIGENEXA_FP_CONTRACT), 0 if it may not. With 1,
  *        results can differ from the Fortran reference at rounding level, so

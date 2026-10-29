@@ -1,13 +1,16 @@
 /**
  * @file test_penta_solver.cpp
  * @brief Tests of EigenExa::PentaSolver (step 1.5: the C++ driver; all its
- *        stages C++ since step 5.9).
+ *        stages C++ since step 5.9, in every build since step 6.1).
  *
- * Default mode, in builds with the reference: for both grid orders,
- * several block sizes and matrix sizes n = 1 .. 400 (test matrices), with
- * leading dimensions larger than layout(n).ld(), and with small and large
- * matrices (magnitudes 1e-150 .. 1e100):
- *  - PentaSolver::solve gives bit-for-bit the eigenvalues and eigenvectors
+ * Default mode: for both grid orders, several block sizes and matrix sizes
+ * n = 1 .. 400 (test matrices), with leading dimensions larger than
+ * layout(n).ld(), and with small and large matrices (magnitudes 1e-150 ..
+ * 1e100):
+ *  - the residual and the orthogonality error are below 1e-12, also with
+ *    an odd padding of the leading dimensions (no alignment assumed);
+ *  - in builds with the reference (EIGENEXA_TEST_WITH_REFERENCE; not ILP64):
+ *    PentaSolver::solve gives bit-for-bit the eigenvalues and eigenvectors
  *    of the reference's eigen_sx on the same input, except for matrices that
  *    the port's scaling scales (outside [2^-200, 8.2e76], D15), and on grids
  *    where the reference's reduction sums by hand
@@ -16,18 +19,13 @@
  *    eigenvalues within kEigenvalueTolerance relative to the largest
  *    |eigenvalue|, and the eigenvectors only through the residual and the
  *    orthogonality;
- *  - the residual and the orthogonality error are below 1e-12, also with
- *    an odd padding of the leading dimensions (no alignment assumed);
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
  *  - the stage times (lastTimings()) are non-negative and add up to at most
  *    the total.
- * Without the reference (ILP64 builds; no solve() until phase 6): only the
- * layout check.
  *
  * --log-timings: one solve with Options::logTimings (CTest checks the INFO line).
  *
  * Other modes end the job through Log::fail; CTest checks the message:
- *   --solve-unavailable  solve() in a build without the reference (until phase 6);
  *   --nan                a NaN in the matrix;
  *   --small-lda          lda below layout(n).ld();
  *   --odd-block-size     an odd reduction block size (D22);
@@ -37,14 +35,13 @@
  * Returns 0 on every rank if all checks pass.
  */
 #include "Checks.hpp"
-#include "EigenExa/Config.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "ProcessGrid.hpp"
 #include "ReferenceSums.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
 #include "Reference.hpp"
 #endif
 
@@ -84,22 +81,23 @@ private:
         }
     }
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
-
-    /**
-     * Tolerance of the eigenvalues where the reference's reduction sums by
-     * hand, relative to the largest |eigenvalue|: both pentadiagonal T are
-     * orthogonally similar to A up to the backward error of the reduction
-     * (about n eps ||A||_2; the eigenvalues of T differed by at most 1.5e-14
-     * relative for n <= 1000 in step 4.6).
-     */
-    static constexpr double kEigenvalueTolerance = 1e-12;
-
     /// Result of one solve: eigenvalues and the local part of the eigenvectors.
     struct Solution
     {
         std::vector<double> w;
         std::vector<double> z;
+    };
+
+    /// A case of solveCases: the solver's options, the padding of the leading dimensions, the matrix.
+    struct Case
+    {
+        GridOrder order;
+        Index reductionBlockSize;
+        Index backTransformBlockSize;
+        Index extraLd;
+        double magnitude;      // the matrix is the test matrix times this (scaling stage)
+        bool sameAsReference;  // compared with eigen_sx where available (false where the scaling differs, D15,
+                               // or the reference cannot run the case)
     };
 
     /// Solves with PentaSolver (a solver alive only during this call).
@@ -128,6 +126,17 @@ private:
         return s;
     }
 
+#if EIGENEXA_TEST_WITH_REFERENCE
+
+    /**
+     * Tolerance of the eigenvalues where the reference's reduction sums by
+     * hand, relative to the largest |eigenvalue|: both pentadiagonal T are
+     * orthogonally similar to A up to the backward error of the reduction
+     * (about n eps ||A||_2; the eigenvalues of T differed by at most 1.5e-14
+     * relative for n <= 1000 in step 4.6).
+     */
+    static constexpr double kEigenvalueTolerance = 1e-12;
+
     /// Solves with the reference's eigen_sx (eigen_init / eigen_free around it).
     static Solution solveWithReference(Index n, std::uint64_t seed, const PentaSolver::Options& options, Index extraLd,
                                        double magnitude, const LocalLayout& layout)
@@ -145,18 +154,82 @@ private:
         return s;
     }
 
-    /// PentaSolver and eigen_sx agree bit for bit; accuracy as the reference.
-    static void compareWithReference()
+    /**
+     * The port's solution @p port of case @p c against eigen_sx's on the same
+     * input: bit for bit, or by the eigenvalues within kEigenvalueTolerance
+     * where the reference's reduction sums by hand (it counts the one or the
+     * other).
+     */
+    static void compareWithReference(const Case& c, const PentaSolver::Options& options, Index n, std::uint64_t seed,
+                                     const Solution& port, const std::string& where, int& compared,
+                                     int& comparedEigenvalues)
     {
-        struct Case
+        const ProcessGrid grid(MPI_COMM_WORLD, c.order);
+        const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), c.backTransformBlockSize);
+        if (m_rank == 0)
         {
-            GridOrder order;
-            Index reductionBlockSize;
-            Index backTransformBlockSize;
-            Index extraLd;
-            double magnitude;      // the matrix is the test matrix times this (scaling stage)
-            bool sameAsReference;  // compared bit for bit with eigen_sx (false where the scaling differs, D15)
-        };
+            std::printf("%s: eigen_sx\n", where.c_str());
+            std::fflush(stdout);
+        }
+        const Solution reference = solveWithReference(n, seed, options, c.extraLd, c.magnitude, layout);
+
+        if (ReferenceSums::byHandInReduction(grid.rows(), grid.cols()))
+        {
+            double difference = 0.0;
+            for (std::size_t i = 0; i < port.w.size(); ++i)
+            {
+                const double d = std::abs(port.w[i] - reference.w[i]);
+                difference = std::max(difference, std::isnan(d) ? HUGE_VAL : d);
+            }
+            const double scale = std::max(std::abs(reference.w.front()), std::abs(reference.w.back()));
+            Checks::check(difference <= kEigenvalueTolerance * scale,
+                          where + ": eigenvalues differ from eigen_sx beyond the tolerance (max difference " +
+                              std::to_string(difference) + ", largest |eigenvalue| " +
+                              std::to_string(scale) + ")");
+            ++comparedEigenvalues;
+            return;
+        }
+
+        // Bit-for-bit comparison; the largest difference is reported if any.
+        double maxDiffW = 0.0;
+        for (std::size_t i = 0; i < port.w.size(); ++i)
+        {
+            if (std::memcmp(&port.w[i], &reference.w[i], sizeof(double)) != 0)
+            {
+                maxDiffW = std::max(maxDiffW, std::isnan(port.w[i] - reference.w[i])
+                                                  ? HUGE_VAL
+                                                  : std::abs(port.w[i] - reference.w[i]));
+            }
+        }
+        const Index ld = layout.ld() + c.extraLd;
+        double maxDiffZ = 0.0;
+        for (Index j = 0; j < layout.localCols(); ++j)
+        {
+            for (Index i = 0; i < layout.localRows(); ++i)
+            {
+                const double p = port.z[static_cast<std::size_t>(i + j * ld)];
+                const double r = reference.z[static_cast<std::size_t>(i + j * ld)];
+                if (std::memcmp(&p, &r, sizeof(double)) != 0)
+                {
+                    maxDiffZ = std::max(maxDiffZ, std::isnan(p - r) ? HUGE_VAL : std::abs(p - r));
+                }
+            }
+        }
+        Checks::check(maxDiffW == 0.0, where + ": eigenvalues differ from eigen_sx (max difference " +
+                                           std::to_string(maxDiffW) + ")");
+        Checks::check(maxDiffZ == 0.0, where + ": eigenvectors differ from eigen_sx (max difference " +
+                                           std::to_string(maxDiffZ) + ")");
+        ++compared;
+    }
+
+#endif  // EIGENEXA_TEST_WITH_REFERENCE
+
+    /**
+     * All cases: the residual and the orthogonality error in every build;
+     * with the reference, also the comparison with eigen_sx.
+     */
+    static void solveCases()
+    {
         const Case cases[] = {
             {GridOrder::ColumnMajor, 48, 128, 0, 1.0, true},
             {GridOrder::RowMajor, 48, 128, 0, 1.0, true},
@@ -179,6 +252,7 @@ private:
             {GridOrder::ColumnMajor, 48, 128, 0, 1e-150, false},
             {GridOrder::RowMajor, 48, 128, 0, 1e100, false},
         };
+        int solves = 0;
         int compared = 0;
         int comparedEigenvalues = 0;
         for (const Case& c : cases)
@@ -209,79 +283,22 @@ private:
 
                 Checks::check(residual < 1e-12, where + ": residual " + std::to_string(residual));
                 Checks::check(orthogonality < 1e-12, where + ": orthogonality " + std::to_string(orthogonality));
-                if (!c.sameAsReference)
+                ++solves;
+#if EIGENEXA_TEST_WITH_REFERENCE
+                if (c.sameAsReference)
                 {
-                    continue;
+                    compareWithReference(c, options, n, seed, port, where, compared, comparedEigenvalues);
                 }
-
-                const ProcessGrid grid(MPI_COMM_WORLD, c.order);
-                const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(),
-                                         c.backTransformBlockSize);
-                if (m_rank == 0)
-                {
-                    std::printf("%s: eigen_sx\n", where.c_str());
-                    std::fflush(stdout);
-                }
-                const Solution reference = solveWithReference(n, seed, options, c.extraLd, c.magnitude, layout);
-
-                if (ReferenceSums::byHandInReduction(grid.rows(), grid.cols()))
-                {
-                    double difference = 0.0;
-                    for (std::size_t i = 0; i < port.w.size(); ++i)
-                    {
-                        const double d = std::abs(port.w[i] - reference.w[i]);
-                        difference = std::max(difference, std::isnan(d) ? HUGE_VAL : d);
-                    }
-                    const double scale = std::max(std::abs(reference.w.front()), std::abs(reference.w.back()));
-                    Checks::check(difference <= kEigenvalueTolerance * scale,
-                                  where + ": eigenvalues differ from eigen_sx beyond the tolerance (max difference " +
-                                      std::to_string(difference) + ", largest |eigenvalue| " +
-                                      std::to_string(scale) + ")");
-                    ++comparedEigenvalues;
-                    continue;
-                }
-
-                // Bit-for-bit comparison; the largest difference is reported if any.
-                double maxDiffW = 0.0;
-                for (std::size_t i = 0; i < port.w.size(); ++i)
-                {
-                    if (std::memcmp(&port.w[i], &reference.w[i], sizeof(double)) != 0)
-                    {
-                        maxDiffW = std::max(maxDiffW, std::isnan(port.w[i] - reference.w[i])
-                                                          ? HUGE_VAL
-                                                          : std::abs(port.w[i] - reference.w[i]));
-                    }
-                }
-                const Index ld = layout.ld() + c.extraLd;
-                double maxDiffZ = 0.0;
-                for (Index j = 0; j < layout.localCols(); ++j)
-                {
-                    for (Index i = 0; i < layout.localRows(); ++i)
-                    {
-                        const double p = port.z[static_cast<std::size_t>(i + j * ld)];
-                        const double r = reference.z[static_cast<std::size_t>(i + j * ld)];
-                        if (std::memcmp(&p, &r, sizeof(double)) != 0)
-                        {
-                            maxDiffZ = std::max(maxDiffZ, std::isnan(p - r) ? HUGE_VAL : std::abs(p - r));
-                        }
-                    }
-                }
-                Checks::check(maxDiffW == 0.0, where + ": eigenvalues differ from eigen_sx (max difference " +
-                                                   std::to_string(maxDiffW) + ")");
-                Checks::check(maxDiffZ == 0.0, where + ": eigenvectors differ from eigen_sx (max difference " +
-                                                   std::to_string(maxDiffZ) + ")");
-                ++compared;
+#endif
             }
         }
         if (m_rank == 0)
         {
-            std::printf("%d solves compared with eigen_sx bit for bit, %d by the eigenvalues (the others checked "
-                        "for accuracy)\n",
-                        compared, comparedEigenvalues);
+            std::printf("%d solves checked for accuracy; %d compared with eigen_sx bit for bit, %d by the "
+                        "eigenvalues\n",
+                        solves, compared, comparedEigenvalues);
         }
     }
-
-#endif  // EIGENEXA_HAVE_FORTRAN_STAGES
 
     /// Runs one of the modes that are expected to end in Log::fail.
     static void runFailureMode(const std::string& mode)
@@ -360,9 +377,7 @@ public:
             const ProcessGrid grid(MPI_COMM_WORLD, GridOrder::ColumnMajor);
             checkLayout(solver, grid);
         }
-#if EIGENEXA_HAVE_FORTRAN_STAGES
-        compareWithReference();
-#endif
+        solveCases();
 
         const int result = Checks::summarise("PentaSolver");
         MPI_Finalize();

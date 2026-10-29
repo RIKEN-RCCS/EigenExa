@@ -173,7 +173,7 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 |--------------------------------------|---------------------------------|---------|
 | `EIGENEXA_MATH_BACKEND`              | `MKL` if `MKLROOT` set, else `Generic` | Provider of BLAS/LAPACK/ScaLAPACK |
 | `EIGENEXA_ILP64`                     | `OFF`                           | 64-bit integers in BLAS/LAPACK/ScaLAPACK (MKL only) |
-| `EIGENEXA_WITH_REFERENCE`            | `ON`                            | Use the Fortran reference: stages not ported yet (library), comparison (tests). Without it, `PentaSolver::solve` is unavailable |
+| `EIGENEXA_WITH_REFERENCE`            | `ON`                            | Build the tests and benchmarks that compare with the Fortran reference (the library itself needs no Fortran) |
 | `EIGENEXA_REFERENCE_PREFIX`          | repository root                 | Where `lib/libEigenExa.a` and `include/*.mod` are |
 | `EIGENEXA_REFERENCE_BUILD_DIR`       | `../src`                        | Build directory of the reference (module files of its stages) |
 | `EIGENEXA_REFERENCE_EXTRA_LIBRARIES` | empty                           | Extra libraries the reference needs on some platforms (see below) |

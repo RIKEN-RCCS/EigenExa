@@ -16,10 +16,12 @@
  *   solver.solve(n, a.data(), layout.ld(), w.data(), z.data(), layout.ld());  // collective
  * @endcode
  *
- * All stages are C++ (since step 5.9; doc/C++PORT.md, D14). Until phase 6 of
- * the roadmap: sizes passed to BLAS, LAPACK and ScaLAPACK must fit their
- * 32-bit integers (checked, Log::fail otherwise), and builds without the
- * reference (ILP64) have no solve() (Log::fail).
+ * All stages are C++ (since step 5.9; doc/C++PORT.md, D14). With LP64
+ * BLAS, LAPACK and ScaLAPACK (32-bit integers), every size passed to them
+ * must fit, and so must the divide-and-conquer's local block, which
+ * ScaLAPACK addresses with 32-bit offsets (about n^2 / p elements; step
+ * 6.0): checked, Log::fail otherwise. With ILP64 libraries only memory
+ * limits the size.
  */
 #pragma once
 

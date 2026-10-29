@@ -23,13 +23,12 @@
  * Returns 0 on every rank if all checks pass.
  */
 #include "Checks.hpp"
-#include "EigenExa/Config.hpp"
 #include "EigenExa/LocalLayout.hpp"
 #include "ProcessGrid.hpp"
 #include "Scaling.hpp"
 #include "TestMatrix.hpp"
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
 #include "Reference.hpp"
 #endif
 
@@ -140,7 +139,7 @@ private:
             Checks::check(maxAbs >= 1.0 && maxAbs < 2.0, where + ": max |a| after scaling " + std::to_string(maxAbs));
         }
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
         if (exponent == 0)
         {
             // Inside the bounds: as the reference's eigen_scaling, which does not scale either.
@@ -195,7 +194,7 @@ private:
         if (m_rank == 0)
         {
             std::printf("%d scaling cases checked, %d of them scaled%s\n", cases, scaled,
-                        EIGENEXA_HAVE_FORTRAN_STAGES ? " (the others compared with eigen_scaling)" : "");
+                        EIGENEXA_TEST_WITH_REFERENCE ? " (the others compared with eigen_scaling)" : "");
         }
     }
 

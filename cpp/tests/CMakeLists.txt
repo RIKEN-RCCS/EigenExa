@@ -43,6 +43,13 @@ target_include_directories(eigenexa_test_support PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/support"
     "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(eigenexa_test_support PUBLIC EigenExa::PentaSolver)
+# 1 in builds with the Fortran reference: tests that run in every build
+# compare with it where it is available (D30).
+if(EIGENEXA_WITH_REFERENCE)
+    target_compile_definitions(eigenexa_test_support PUBLIC EIGENEXA_TEST_WITH_REFERENCE=1)
+else()
+    target_compile_definitions(eigenexa_test_support PUBLIC EIGENEXA_TEST_WITH_REFERENCE=0)
+endif()
 
 # --- Toolchain smoke test: MPI, OpenMP and the library link and run.
 add_executable(test_mpi_smoke test_mpi_smoke.cpp)
@@ -159,8 +166,9 @@ if(EIGENEXA_WITH_REFERENCE)
     eigenexa_add_mpi_test(reference_grid test_reference_grid)
 endif()
 
-# --- PentaSolver (include/EigenExa/PentaSolver.hpp): identical to the
-# reference's eigen_sx (step 1.5; all stages C++ since step 5.9).
+# --- PentaSolver (include/EigenExa/PentaSolver.hpp): accurate in every build,
+# identical to the reference's eigen_sx where it is available (step 1.5; all
+# stages C++ since step 5.9, in every build since step 6.1).
 add_executable(test_penta_solver test_penta_solver.cpp)
 target_link_libraries(test_penta_solver PRIVATE eigenexa_test_support)
 if(EIGENEXA_WITH_REFERENCE)
@@ -191,21 +199,16 @@ eigenexa_add_failure_test(penta_solver_odd_block_size test_penta_solver 2 2 --od
     "PentaSolver: the reduction block size must be even \\(47 given\\)")
 eigenexa_add_failure_test(penta_solver_threads test_penta_solver 2 2 --threads
     "PentaSolver: all processes must run the same number of OpenMP threads \\(between 1 and 2 found\\)")
-if(EIGENEXA_WITH_REFERENCE)
-    # Options::logTimings: the INFO line with the stage times (rank 0 only).
-    add_test(NAME penta_solver_log_timings
-             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
-                     $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} --log-timings)
-    set_tests_properties(penta_solver_log_timings PROPERTIES
-        PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
-        PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, divide-and-conquer [0-9.]+ s, back-transformation [0-9.]+ s, total [0-9.]+ s"
-        FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
-    eigenexa_add_failure_test(penta_solver_nan test_penta_solver 2 2 --nan
-        "Scaling: the matrix contains NaN or infinite elements")
-else()
-    eigenexa_add_failure_test(penta_solver_unavailable test_penta_solver 1 1 --solve-unavailable
-        "PentaSolver::solve: not available in builds without the reference yet")
-endif()
+# Options::logTimings: the INFO line with the stage times (rank 0 only).
+add_test(NAME penta_solver_log_timings
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                 $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} --log-timings)
+set_tests_properties(penta_solver_log_timings PROPERTIES
+    PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
+    PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, divide-and-conquer [0-9.]+ s, back-transformation [0-9.]+ s, total [0-9.]+ s"
+    FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
+eigenexa_add_failure_test(penta_solver_nan test_penta_solver 2 2 --nan
+    "Scaling: the matrix contains NaN or infinite elements")
 
 # --- Back-transformation (src/BackTransformation.hpp; roadmap phase 3):
 # bit for bit the reference's eigen_common_trbakwy, with 1 and 2 threads.

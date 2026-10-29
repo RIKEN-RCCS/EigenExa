@@ -6,7 +6,6 @@
 
 #include "BackTransformation.hpp"
 #include "DivideAndConquer.hpp"
-#include "EigenExa/Config.hpp"
 #include "EigenExa/Log.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
@@ -111,7 +110,6 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     }
     checkThreads();
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
     // The former body of eigen_sx (src/eigen_sx.F), mode 'A'.
 
     // Scaling into a safe range: A := 2^scaleExponent A (upper triangle).
@@ -182,15 +180,6 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
     {
         logStageTimes(n);
     }
-#else
-    (void)start;
-    (void)a;
-    (void)w;
-    (void)z;
-    Log::fail("PentaSolver::solve: not available in builds without the reference yet (roadmap phase 6; "
-              "configure with EIGENEXA_WITH_REFERENCE=ON)",
-              comm, 1);
-#endif
 }
 
 }  // namespace EigenExa

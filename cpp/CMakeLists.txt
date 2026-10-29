@@ -127,15 +127,10 @@ if(NOT EIGENEXA_HAVE_MPI_LARGE_COUNT)
     set(EIGENEXA_HAVE_MPI_LARGE_COUNT OFF)
 endif()
 
-# The Fortran reference, for the tests' comparisons. The library itself has
-# no Fortran since step 5.9; EIGENEXA_HAVE_FORTRAN_STAGES now only says that
-# the build has the reference, where PentaSolver::solve is available until
-# phase 6 (ILP64 builds have no reference).
+# The Fortran reference, for the tests' and benchmarks' comparisons (the
+# library itself has no Fortran since step 5.9).
 if(EIGENEXA_WITH_REFERENCE)
     include(EigenExaReference)   # defines EigenExa::FortranReference
-    set(EIGENEXA_HAVE_FORTRAN_STAGES ON)
-else()
-    set(EIGENEXA_HAVE_FORTRAN_STAGES OFF)
 endif()
 
 # The kernel variant (D20). The reference's eigen_prd_t2.F chooses it with
@@ -257,7 +252,7 @@ message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
 message(STATUS "EigenExa: FMA contraction = ${EIGENEXA_FP_CONTRACT_ENABLED} (EIGENEXA_FP_CONTRACT=${EIGENEXA_FP_CONTRACT})")
 message(STATUS "EigenExa: matvec kernel   = ${_eigenexa_reduction_kernel} (EIGENEXA_REDUCTION_KERNEL=${EIGENEXA_REDUCTION_KERNEL})")
-message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE} (Fortran stages: ${EIGENEXA_HAVE_FORTRAN_STAGES})")
+message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE}")
 message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS} (oversubscribe: ${EIGENEXA_TEST_OVERSUBSCRIBE})")
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")
 message(STATUS "EigenExa: MPI large count = ${EIGENEXA_HAVE_MPI_LARGE_COUNT}")

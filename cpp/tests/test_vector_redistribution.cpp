@@ -32,13 +32,12 @@
  * rank if all checks pass.
  */
 #include "Checks.hpp"
-#include "EigenExa/Config.hpp"
 #include "EigenExa/LocalLayout.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
 #include "VectorRedistribution.hpp"
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
 #include "Reference.hpp"
 #endif
 
@@ -134,7 +133,7 @@ private:
                 }
             }
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
             int kStart = 0, kEnd = 0, iStart = 0, iStep = 0, jStart = 0, jStep = 0;
             eigenexa_reference_diag_loop_info(1, static_cast<int>(n), &kStart, &kEnd, &iStart, &iStep, &jStart, &jStep);
             std::vector<Index> reference;
@@ -217,7 +216,7 @@ private:
         }
         Checks::check(padOk, at + ": padRows / padColumns");
 
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
         const auto referenceSize = static_cast<std::size_t>(colsCommon + length + 16);
         std::vector<double> r0(referenceSize, kMarker), r1(referenceSize, kMarker);
         const auto workSize = static_cast<std::size_t>(2 * length + 16);
@@ -265,7 +264,7 @@ public:
         for (const char order : {'C', 'R'})
         {
             const GridOrder gridOrder = ProcessGrid::orderFromLetter(order);
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
             eigenexa_reference_init(static_cast<int>(MPI_Comm_c2f(MPI_COMM_WORLD)), order);
 #endif
             {
@@ -281,7 +280,7 @@ public:
                     checkLength(grid, redistribution, length, where);
                 }
             }
-#if EIGENEXA_HAVE_FORTRAN_STAGES
+#if EIGENEXA_TEST_WITH_REFERENCE
             eigenexa_reference_free();
 #endif
         }
@@ -289,7 +288,7 @@ public:
         const int result = Checks::summarise(
             "VectorRedistribution on a " + std::to_string(rows) + " x " + std::to_string(cols) + " grid (" +
             (allgatherv ? "MPI_Allgatherv" : "one source per grid column") + "), " + std::to_string(lengths.size()) +
-            " lengths" + (EIGENEXA_HAVE_FORTRAN_STAGES ? ", compared with the reference" : ""));
+            " lengths" + (EIGENEXA_TEST_WITH_REFERENCE ? ", compared with the reference" : ""));
         MPI_Finalize();
         return result;
     }
