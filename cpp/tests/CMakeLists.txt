@@ -191,10 +191,9 @@ eigenexa_add_mpi_test(penta_solver test_penta_solver)
 # (step 6.3): accuracy, and the padding left untouched (peak resident
 # memory). Maps two arrays of about 16 GiB per process without touching them
 # (virtual memory only); skipped (exit code 77) where they cannot be mapped.
-# Not on one process: there the divide-and-conquer zero-fills Z's padding.
 add_executable(test_large_leading_dimension test_large_leading_dimension.cpp)
 target_link_libraries(test_large_leading_dimension PRIVATE eigenexa_test_support)
-foreach(np IN ITEMS 2 4)
+foreach(np IN ITEMS 1 2 4)
     add_test(NAME large_leading_dimension.np${np}
              COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
                      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_large_leading_dimension> ${MPIEXEC_POSTFLAGS})

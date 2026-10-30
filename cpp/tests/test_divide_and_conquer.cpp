@@ -40,9 +40,11 @@
  *  - sortEigenpairs (my_pdlasrt): d and Q;
  *  - solveBlockCyclic (my_pdsxedc as a whole): d, e, Q, and its info
  *    against the merges' info (D29: the reference overwrites it);
- *  - redistribute (eigen_dcx's redistribution): the whole local array of Z;
- *  - solve (the port as a whole) against eigen_dcx: the eigenvalues, e, Z
- *    (the whole local array) and its info against the merges' (D29).
+ *  - redistribute (eigen_dcx's redistribution): Z's local part, and the
+ *    rest of Z's local array unchanged (D31: the reference also writes
+ *    some padding there);
+ *  - solve (the port as a whole) against eigen_dcx: the eigenvalues, e,
+ *    Z's local part and its info against the merges' (D29).
  *
  * The test class derives from DivideAndConquer: the port's parts and
  * buffers are its protected members.
@@ -281,6 +283,22 @@ private:
     // ---- The lockstep driver: eigen_dcx, my_pdsxedc, my_pdlaed0, my_pdlaed1 ----
     // Written with the reference's 1-based indices; Fortran arrays are
     // accessed through the lambdas named as in the reference.
+
+    /**
+     * @p padding with Z's local part (its local rows of its local columns,
+     * leading dimension m_layout.ld()) taken from @p local: what the port's
+     * redistribution leaves in Z's local array (D31).
+     */
+    std::vector<double> withLocalPart(const double* local, const std::vector<double>& padding) const
+    {
+        std::vector<double> result = padding;
+        const Index ld = m_layout.ld();
+        for (Index j = 0; j < m_layout.localCols(); ++j)
+        {
+            std::copy_n(local + j * ld, m_layout.localRows(), result.begin() + j * ld);
+        }
+        return result;
+    }
 
     /**
      * The port's layout of Q, its descriptor and workspace sizes (step 5.1)
@@ -873,6 +891,7 @@ private:
         // The port's redistribution on a copy of Q (in Z's memory).
         const std::size_t zSize = static_cast<std::size_t>(m_layout.ld() * m_layout.colCapacity());
         std::vector<double> zRedistributed(z, z + zSize);
+        const std::vector<double> zInput = zRedistributed;
         double t = MPI_Wtime();
         redistribute(zRedistributed.data());
         t = lap(t, m_times.portRedistribution);
@@ -911,8 +930,8 @@ private:
         MPI_Bcast(d, n, MPI_DOUBLE, 0, MPI_COMM_WORLD);
         lap(t, m_times.broadcast);
         m_times.total += MPI_Wtime() - start;
-        Checks::check(Checks::sameValues(zRedistributed.data(), z, static_cast<Index>(zSize)),
-                      at("redistribute: Z (the whole local array)"));
+        Checks::check(Checks::sameValues(withLocalPart(z, zInput), zRedistributed),
+                      at("redistribute: Z's local part differs from the reference's, or its padding was written"));
         return info;
     }
 
@@ -982,7 +1001,8 @@ public:
                                                   std::to_string(m_mergeInfo)));
         Checks::check(Checks::sameValues(wPort, wReference) && Checks::sameValues(ePort, eReference),
                       at("solve: eigenvalues or e differ from eigen_dcx's"));
-        Checks::check(Checks::sameValues(zPort, zReference), at("solve: Z differs from eigen_dcx's"));
+        Checks::check(Checks::sameValues(withLocalPart(zReference.data(), zPort), zPort),
+                      at("solve: Z's local part differs from eigen_dcx's"));
 
         Checks::check(info == infoReference, at("info " + std::to_string(info) + ", eigen_dcx " +
                                                 std::to_string(infoReference)));

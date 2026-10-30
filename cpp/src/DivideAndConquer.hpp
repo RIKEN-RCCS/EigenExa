@@ -469,22 +469,23 @@ protected:
 
     /**
      * @brief Q, in the memory of Z, to the element-cyclic Z (eigen_dcx's
-     *        redistribution; D28). Writes the same entries of Z's local array
-     *        as the reference, the others keep what Q left there:
+     *        redistribution; D28). Writes Z's local part (its local rows of
+     *        its local columns) only; the other entries of Z's local array
+     *        keep what Q left there or what they held before (D31: the
+     *        reference also writes some of them, see below):
      *  - block size 1 or one process: Q's layout already is the element-
-     *    cyclic one; if m_ldq != m_ldz, the first ceil(n / cols) local
-     *    columns are re-laid with leading dimension m_ldz (their first
-     *    min(m_ldq, m_ldz) rows copied through m_work, rows m_ldq ..
-     *    m_ldz - 1 zeroed);
+     *    cyclic one; if m_ldq != m_ldz, the local columns are re-laid with
+     *    leading dimension m_ldz, through m_work (the reference copies
+     *    min(m_ldq, m_ldz) rows of the first ceil(n / cols) columns and
+     *    zeroes rows m_ldq .. m_ldz - 1);
      *  - otherwise one MPI::alltoallv over the grid: every process packs
      *    each entry (i, j) of Q (i, j < n) for its owner in Z, (i mod rows,
      *    j mod cols), in the order of its local columns and rows; each
      *    receiver unpacks them in the same order to local position (i /
-     *    rows, j / cols). The entries of the first ceil(n / cols) local
-     *    columns whose global column is n or more get 0 (rows below n), as
-     *    the reference, which moves Q's zero padding there. Send and
-     *    receive buffers in m_work, the receive buffer in a temporary
-     *    vector if both do not fit.
+     *    rows, j / cols). Send and receive buffers in m_work, the receive
+     *    buffer in a temporary vector if both do not fit. (The reference
+     *    also zeroes, in the first ceil(n / cols) local columns, the rows
+     *    below n of a column whose global column is n or more.)
      * @param z  Z's local array (leading dimension m_ldz), holding Q.
      */
     void redistribute(double* z);

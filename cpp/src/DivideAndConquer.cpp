@@ -1051,25 +1051,19 @@ void DivideAndConquer::redistribute(double* z)
     const int gridCols = m_grid.cols();
     const int myRow = m_grid.myRow();
     const int myCol = m_grid.myCol();
-    const Index zCols = Math::ceilDiv(n, gridCols);  // the reference's nxv: Z's local columns written
 
     if (m_blockSize == 1 || m_grid.size() == 1)
     {
-        // Q's layout is the element-cyclic one; only the leading dimension may differ.
+        // Q's layout is the element-cyclic one; only the leading dimension
+        // may differ. The local part only (D31; the reference copies
+        // min(ldq, ldz) rows of ceil(n / cols) columns and zeroes rows
+        // ldq .. ldz - 1).
         if (m_ldq != m_ldz)
         {
-            const Index rows = std::min(m_ldq, m_ldz);
-            std::copy(z, z + qSize(), m_work.get());
-            for (Index c = 0; c < zCols; ++c)
+            std::copy(z, z + m_ldq * m_localCols, m_work.get());
+            for (Index c = 0; c < m_localCols; ++c)
             {
-                std::copy_n(m_work.get() + c * m_ldq, rows, z + c * m_ldz);
-            }
-            if (m_ldq < m_ldz)
-            {
-                for (Index c = 0; c < zCols; ++c)
-                {
-                    std::fill(z + c * m_ldz + m_ldq, z + (c + 1) * m_ldz, 0.0);
-                }
+                std::copy_n(m_work.get() + c * m_ldq, m_localRows, z + c * m_ldz);
             }
         }
         return;
@@ -1187,16 +1181,6 @@ void DivideAndConquer::redistribute(double* z)
                     column[rows[static_cast<std::size_t>(r)]] = from[r];
                 }
             }
-        }
-    }
-
-    // A last local column beyond n (Q's zero padding in the reference).
-    const Index zRows = n > myRow ? Math::ceilDiv(n - myRow, gridRows) : 0;  // Z's local rows below n
-    for (Index c = 0; c < zCols; ++c)
-    {
-        if (c * gridCols + myCol >= n)
-        {
-            std::fill(z + c * m_ldz, z + c * m_ldz + zRows, 0.0);
         }
     }
 }

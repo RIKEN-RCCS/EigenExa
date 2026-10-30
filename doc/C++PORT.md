@@ -976,7 +976,7 @@ reference where it is available get a private compile definition
 forward from phase 7 (Kon).
 
 
-### D31. The solver leaves A's padding alone and does not size buffers by the caller's leading dimensions. **Agreed** (step 6.3; the buffer sizes found in the same step)
+### D31. The solver leaves the padding of A and Z alone and does not size buffers by the caller's leading dimensions. **Agreed** (step 6.3)
 
 The reference's reduction zeroes A's padding rows (local rows
 `localRows .. lda - 1` of every local column): in `eigen_prd_init` (the
@@ -1014,14 +1014,22 @@ buffers grew with the caller's lda or ldz, as in the reference.
   reference's; `test_penta_solver` compares such a case (lda =
   layout.ld() + 32) with `eigen_sx` bit for bit, which holds as long as
   dgemm's bits do not depend on the leading dimension (true in the
-  sandbox, OpenBLAS; to be seen with MKL).
+  sandbox, OpenBLAS, and on Kon's Linux, MKL, and macOS).
 
-Not changed: with one process (or block size 1) the D&C's redistribution
-re-lays Q's columns with ldz and zeroes rows ldq .. ldz - 1 of the first
-ceil(n / cols) columns, as eigen_dcx. Z is the solver's output and its
-memory is the D&C's workspace anyway (Q lives there, D25), so this is not
-the caller's matrix; but it touches all of Z for a large ldz on one
-process (step 6.3's test runs on 2 and 4 processes).
+Both extensions agreed by Kon (step 6.3). He also chose to make Z
+uniform with A: the D&C's redistribution writes Z's local part only. The
+reference (eigen_dcx) also writes some padding of Z: with one process (or
+block size 1) it copies min(ldq, ldz) rows of the first ceil(n / cols)
+columns and zeroes rows ldq .. ldz - 1 of them, which touches all of Z for
+a large ldz; on the alltoallv path it zeroes, in the first ceil(n / cols)
+local columns, the rows below n of a column whose global column is n or
+more (a padding column). The port does neither; the rest of Z's local
+array keeps what Q left there (Q lives in Z's memory, D25) or what it
+held before. Nothing after the D&C reads Z's padding (the
+back-transformation works on the local rows and columns).
+`test_divide_and_conquer` compares Z's local part with the reference's
+and requires the rest of the array to be unchanged by the redistribution;
+the solve against eigen_dcx compares the local part.
 ---
 
 ## 3. Testing strategy
@@ -2710,7 +2718,7 @@ the suites (section 3, item 8).
   the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
   stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.2 done, 6.3 delivered)*
+**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.2 done, 6.3 delivered with a follow-up)*
 
 What is left of the roadmap's line after phase 5: the "size guard" was
 `FortranStages`' check of every size against 32-bit Fortran integers,
@@ -2873,11 +2881,10 @@ Steps:
     workspace had a term ldz ceil(n / cols); the back-transformation's V
     had the leading dimension optdim(lda). With the test's ld (1 x 2) the
     first touches 16 GiB per process, the second allocates 11.6 GiB and
-    the third zero-fills 14.8 GiB (`std::bad_alloc` in the sandbox). Fixed as D31 says; on one process
-    the D&C still zeroes Z's padding rows (as eigen_dcx; D31, "not
-    changed").
-  - `test_large_leading_dimension` (new; CTest `large_leading_dimension.np2`
-    and `.np4`, one thread, in every build): n = 200 (option `--n`),
+    the third zero-fills 14.8 GiB (`std::bad_alloc` in the sandbox).
+    Fixed as D31 says.
+  - `test_large_leading_dimension` (new; CTest `large_leading_dimension.np1`,
+    `.np2` and `.np4`, one thread, in every build): n = 200 (option `--n`),
     ld = max(layout.ld(), ceil(2^31 / (colCapacity - 1))), so that the
     last local column starts at or beyond 2^31 doubles (on 1 x 2: ld =
     14510025, two arrays of 16.1 GiB per process). A and Z are
@@ -2899,6 +2906,12 @@ Steps:
   Smoke runs (sandbox, one process unless said): the reduction, D&C,
   back-transformation and solver tests; the new test on 2 processes in
   the builds with and without the reference.
+  Kon: review OK (line breaks corrected), all three test series pass;
+  extensions 1 and 2 of D31 agreed. Follow-up (delivered): Z's padding
+  too (D31), so the D&C's copy path (one process) no longer zeroes Z's
+  padding rows; the new test also runs on one process (sandbox: 1 x 1,
+  ld = 7304367, peak 25 MiB). Smoke runs: the D&C and solver tests on
+  one process, the new test on 1 and 2 processes.
 - 6.4 A real run beyond the int32 limit (Kon's workstation), ILP64 build,
   with `--check`: 4 n^2 / p > 2^31, i.e. n^2 > 2^29 p, and the memory of
   a solve (about 4.3 local blocks, plus about 2 for the check) grows with

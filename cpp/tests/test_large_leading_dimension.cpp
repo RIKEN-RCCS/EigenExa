@@ -15,9 +15,8 @@
  *  - the peak resident memory below kPeakLimitMiB on every process: the
  *    solver touches the local parts of A and Z, not their padding (D31);
  *    one array touched throughout would be about 16 times more.
- * Runs on 2 and 4 processes, not on one: there the divide-and-conquer
- * zero-fills Z's padding rows (as the reference's eigen_dcx; the copy path of
- * DivideAndConquer::redistribute), which touches all of Z.
+ * Runs on 1, 2 and 4 processes (one process: the divide-and-conquer's copy
+ * path of DivideAndConquer::redistribute; more: its alltoallv path).
  *
  * "--n N": matrix size N instead of kDefaultN (ld follows from N).
  *
