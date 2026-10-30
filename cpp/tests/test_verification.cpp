@@ -10,6 +10,9 @@
  *  2. Exact eigendecomposition: with w and Z from LAPACK DSYEVD of the full
  *     test matrix, the residual and the orthogonality error are at the level
  *     of rounding errors.
+ * The sampled estimates (sampledResidual, sampledOrthogonalityError, with
+ * kSamples random vectors) in both cases: within a factor of 2 of the
+ * computed measures in case 1, at the level of rounding errors in case 2.
  * Returns 0 on every rank if all checks pass.
  */
 #include "Checks.hpp"
@@ -34,6 +37,15 @@ namespace EigenExa::Testing
 class VerificationTest
 {
 private:
+    /// Random vectors of the sampled estimates; their relative standard deviation is at most (2 / 64)^{1/2}.
+    static constexpr Index kSamples = 64;
+
+    /// Whether @p estimate is within a factor of 2 of @p value.
+    static bool withinFactorTwo(double estimate, double value)
+    {
+        return estimate >= 0.5 * value && estimate <= 2.0 * value;
+    }
+
     /// Local part of a full column-major n x n matrix, with leading dimension ld.
     static std::vector<double> localPart(const ProcessGrid& grid, Index n, const std::vector<double>& full, Index ld)
     {
@@ -116,6 +128,17 @@ private:
                                               std::to_string(serialResidual));
                 Checks::check(dg < 1e-12, where + ": orthogonality " + std::to_string(orthogonality) + " vs serial " +
                                               std::to_string(serialOrthogonality));
+
+                const double sampledResidual = Verification::sampledResidual(grid, n, aLocal.data(), ld, w.data(),
+                                                                             zLocal.data(), ld, kSamples);
+                const double sampledOrthogonality =
+                    Verification::sampledOrthogonalityError(grid, n, zLocal.data(), ld, kSamples);
+                Checks::check(withinFactorTwo(sampledResidual, residual),
+                              where + ": sampled residual " + std::to_string(sampledResidual) + " vs " +
+                                  std::to_string(residual));
+                Checks::check(withinFactorTwo(sampledOrthogonality, orthogonality),
+                              where + ": sampled orthogonality " + std::to_string(sampledOrthogonality) + " vs " +
+                                  std::to_string(orthogonality));
             }
 
             // 2. Exact eigendecomposition from LAPACK.
@@ -133,10 +156,18 @@ private:
 
                 Checks::check(residual < 1e-13, where + ": LAPACK residual " + std::to_string(residual));
                 Checks::check(orthogonality < 1e-14, where + ": LAPACK orthogonality " + std::to_string(orthogonality));
+                const double sampledResidual = Verification::sampledResidual(grid, n, aLocal.data(), ld, w.data(),
+                                                                             zLocal.data(), ld, kSamples);
+                const double sampledOrthogonality =
+                    Verification::sampledOrthogonalityError(grid, n, zLocal.data(), ld, kSamples);
+                Checks::check(sampledResidual < 1e-13,
+                              where + ": LAPACK sampled residual " + std::to_string(sampledResidual));
+                Checks::check(sampledOrthogonality < 1e-14,
+                              where + ": LAPACK sampled orthogonality " + std::to_string(sampledOrthogonality));
                 if (rank == 0 && n == 100)
                 {
-                    std::printf("%s: DSYEVD residual %.2e, orthogonality %.2e\n", where.c_str(), residual,
-                                orthogonality);
+                    std::printf("%s: DSYEVD residual %.2e, orthogonality %.2e (sampled %.2e, %.2e)\n", where.c_str(),
+                                residual, orthogonality, sampledResidual, sampledOrthogonality);
                 }
             }
         }

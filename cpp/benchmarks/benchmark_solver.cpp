@@ -6,7 +6,7 @@
  * Usage (under mpiexec):
  *   benchmark_solver [--impl penta|reference] [--n N] [--seed S] [--magnitude M] [--order C|R]
  *                    [--mf M] [--mb M] [--repeat R] [--check] [--eigenvalues FILE]
- *                    [--tol-residual T] [--tol-orthogonality T] [--digest]
+ *                    [--tol-residual T] [--tol-orthogonality T] [--check-samples K] [--digest]
  *
  *   --impl           solver: PentaSolver (penta, default) or the reference's eigen_sx
  *                    (reference: only in builds with the reference, n < 2^31)
@@ -18,6 +18,9 @@
  *   --repeat         number of timed solves (A is refilled before each); default 1
  *   --check          compute residual and orthogonality (support/Verification.hpp)
  *                    and fail if they exceed the tolerances
+ *   --check-samples  with --check: estimate both from K random vectors, O(K n^2),
+ *                    instead of computing them with PDGEMM, O(n^3) and slow for
+ *                    large n (step 6.4); default 0 (computed)
  *   --eigenvalues    write the eigenvalues (raw little-endian doubles) to FILE,
  *                    for tests/python/eigenexa_check.py
  *   --digest         add digest_w and digest_z to the summary: 64-bit digests
@@ -96,6 +99,7 @@ private:
         int mBackward = 128;
         int repeat = 1;
         bool check = false;
+        Index checkSamples = 0;  // 0: computed; otherwise estimated from this many random vectors
         std::string eigenvaluesFile;
         double tolResidual = 1e-12;
         double tolOrthogonality = 1e-12;
@@ -146,6 +150,10 @@ private:
             {
                 o.check = true;
             }
+            else if (arg == "--check-samples" && hasValue)
+            {
+                o.checkSamples = std::strtoll(argv[++i], nullptr, 10);
+            }
             else if (arg == "--eigenvalues" && hasValue)
             {
                 o.eigenvaluesFile = argv[++i];
@@ -179,6 +187,10 @@ private:
         if (o.n <= 0)
         {
             Log::fail(kProgram + ": --n must be positive", MPI_COMM_WORLD, 2);
+        }
+        if (o.checkSamples < 0)
+        {
+            Log::fail(kProgram + ": --check-samples must not be negative", MPI_COMM_WORLD, 2);
         }
         if (o.impl == "reference" && o.n > std::numeric_limits<int>::max())
         {
@@ -384,13 +396,29 @@ public:
                     MPI_Abort(MPI_COMM_WORLD, 1);
                 }
                 fill();  // A was destroyed
-                residual = Verification::relativeResidual(grid, o.n, a.data(), ld, w.data(), z.data(), ld);
-                orthogonality = Verification::orthogonalityError(grid, o.n, z.data(), ld);
+                const double checkStart = MPI_Wtime();
+                if (o.checkSamples > 0)
+                {
+                    residual = Verification::sampledResidual(grid, o.n, a.data(), ld, w.data(), z.data(), ld,
+                                                             o.checkSamples);
+                    orthogonality =
+                        Verification::sampledOrthogonalityError(grid, o.n, z.data(), ld, o.checkSamples);
+                }
+                else
+                {
+                    residual = Verification::relativeResidual(grid, o.n, a.data(), ld, w.data(), z.data(), ld);
+                    orthogonality = Verification::orthogonalityError(grid, o.n, z.data(), ld);
+                }
+                const double checkTime = MPI_Wtime() - checkStart;
+                const std::string how = o.checkSamples > 0 ? "estimated from " + std::to_string(o.checkSamples) +
+                                                                 " random vectors"
+                                                           : "computed";
                 passed = residual <= o.tolResidual && orthogonality <= o.tolOrthogonality;
                 if (rank == 0)
                 {
-                    std::printf("residual %.3e (tolerance %.0e), orthogonality %.3e (tolerance %.0e): %s\n", residual,
-                                o.tolResidual, orthogonality, o.tolOrthogonality, passed ? "ok" : "FAILED");
+                    std::printf("residual %.3e (tolerance %.0e), orthogonality %.3e (tolerance %.0e): %s (%s, %.1f s)\n",
+                                residual, o.tolResidual, orthogonality, o.tolOrthogonality, passed ? "ok" : "FAILED",
+                                how.c_str(), checkTime);
                 }
             }
 

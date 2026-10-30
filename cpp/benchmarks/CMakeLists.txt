@@ -53,3 +53,16 @@ foreach(impl IN LISTS _eigenexa_solver_impls)
         endforeach()
     endforeach()
 endforeach()
+
+# The sampled accuracy check (--check-samples, step 6.4), for every process
+# count; the output must say that the measures were estimated.
+foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
+    set(_name penta_accuracy_sampled.n257.np${np})
+    add_test(NAME ${_name}
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
+                     --n 257 --seed 5 --check --check-samples 8)
+    set_tests_properties(${_name} PROPERTIES
+        PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300
+        PASS_REGULAR_EXPRESSION ": ok \\(estimated from 8 random vectors")
+endforeach()

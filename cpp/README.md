@@ -124,8 +124,14 @@ Options: `--impl penta|reference`, `--n` (default 1000), `--seed` (1),
 `--magnitude M` (the test matrix times M, default 1; e.g. to exercise the
 scaling),
 `--order C|R`, `--mf` / `--mb` (block sizes, 48 / 128), `--repeat`, `--check`,
-`--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`, `--digest`.
-`--check` costs about twice the solve; leave it off for large runs. Compare
+`--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`,
+`--check-samples K`, `--digest`.
+`--check` computes the residual and the orthogonality with PDGEMM: about
+twice the solve for n = 10000, far more for large n (more than 2.5 hours
+for n = 33000 on 2 processes). For large runs add `--check-samples 8`: both
+are then estimated from 8 random vectors in O(n^2) (seconds; the estimate
+is within a small factor of the computed value, and any wrong eigenvector
+shows). Compare
 the two solvers on the same machine, in the same session, with the same
 processes and threads. `--impl reference` exists only in builds with the
 reference.

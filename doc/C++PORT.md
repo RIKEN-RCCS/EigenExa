@@ -2961,21 +2961,43 @@ Steps:
     time ~ n^3, the same 8 cores): n = 33000 on 2 x 4 threads about 25
     minutes for the solve, peak about 4.3 local blocks, i.e. about 18 GiB
     per process; `--check` (two PDGEMMs) about twice the solve on top and
-    about 2 more local blocks. n = 46500 on 1 x 8 threads about 70 minutes
+    about 2 more local blocks (wrong for the time: see the finding below). n = 46500 on 1 x 8 threads about 70 minutes
     for the solve, memory as estimated above (about 74 GiB, about 109 GiB
     with `--check`).
+  - Finding (Kon's first run): the solve took about 1500 s as estimated,
+    but `--check` did not finish in 2.5 hours. `Verification` multiplies
+    with PDGEMM on descriptors with block size 1 (the element-cyclic
+    layout), and ScaLAPACK is slow with such blocks; at n = 10000 on 2 x 2
+    it was about twice the solve. Not worth speeding up: a sampled check
+    is enough. `Verification::sampledResidual` and
+    `sampledOrthogonalityError` (new): with k random vectors x (standard
+    normal, the same on every process), E ||M x||^2 = ||M||_F^2, so
+    (sum ||(A Z - Z diag(w)) x||^2 / k)^{1/2} / ||A||_F and
+    (sum ||Z^T Z x - x||^2 / k)^{1/2} / n estimate the two measures (the
+    squares without bias, relative standard deviation at most (2 / k)^{1/2};
+    an error anywhere in Z shows with probability 1). The products are
+    local loops (OpenMP) and one `MPI_Allreduce` of n k doubles each:
+    O(k n^2 / p). `benchmark_solver --check --check-samples K` uses them;
+    the line of the check names how the measures were obtained and its
+    time. Sandbox, n = 3000, one process, 2 threads: computed 4.1e-15 /
+    1.1e-16 in 5.1 s, estimated (k = 4) 5.2e-15 / 1.2e-16 in 0.2 s.
+    Tests: `test_verification` also checks the estimates (k = 64): within
+    a factor of 2 of the computed measures for arbitrary A, Z, w, and at
+    rounding level for DSYEVD's eigensystem (n = 100: 1.83e-15 / 2.01e-16
+    against 1.80e-15 / 1.95e-16); new CTest `penta_accuracy_sampled.n257`
+    (every process count; `--check-samples 8`).
   Procedure (Kon), threads so that processes x threads = cores:
   1. ILP64, the build for comparisons (`-DEIGENEXA_FP_CONTRACT=OFF`, step
      6.2): `OMP_NUM_THREADS=4 mpiexec -n 2 benchmark_solver --n 33000
-     --check --digest`.
-  2. LP64 with the reference, the same command without `--check` (or
-     with it, if time allows): the digests must equal those of run 1.
+     --check --check-samples 8 --digest`.
+  2. LP64 with the reference, the same command: the digests must equal
+     those of run 1.
      (`--impl reference` cannot run this case: eigen_dcx's lwork, 2.18e9,
      does not fit its 32-bit integers.)
   3. Optional, ILP64 (either build): `OMP_NUM_THREADS=8 mpiexec -n 1
-     benchmark_solver --n 46500 --check`; on the 125 GiB workstation it
-     is close to the memory (about 109 GiB with the check). In LP64 the
-     same command now fails at once with the D&C's message.
+     benchmark_solver --n 46500 --check --check-samples 8`; about 74 GiB
+     (the sampled check needs only vectors). In LP64 the same command now
+     fails at once with the D&C's message.
   Recorded: the RESULT lines (time, stage times, peak RSS, residual,
   orthogonality, digests).
 
@@ -3137,8 +3159,9 @@ do not cost measurably (the work is in BLAS). With 2 processes `src_213` is
 3-5 % faster, which is within the noise of this machine; the cluster
 measurements decide which reference is the performance target.
 
-The accuracy check (`--check`) costs about twice the solve (two PDGEMMs);
-leave it off for large production-size runs.
+The accuracy check (`--check`) costs about twice the solve (two PDGEMMs)
+at n = 10000 and far more for larger n; for large runs use it with
+`--check-samples K` (step 6.4).
 
 ### The reference on a sub-communicator
 
