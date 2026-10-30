@@ -22,7 +22,8 @@
  *    (eigenexa_reference_dcx), bit for bit;
  *  - the port's layout of Q (block size, local rows and columns, leading
  *    dimension, storage columns), its descriptor (but its BLACS context)
- *    and its workspace sizes equal the reference's;
+ *    and its workspace sizes equal the reference's (but the term ldz nx of
+ *    lwork, step 6.3);
  *  - scaleT (my_pdsxedc's scaling): the norm, d and e;
  *  - the subproblem tree (my_pdlaed0's IWORK after its prefix sums);
  *  - tear (my_pdlaed0's tearing): d and e;
@@ -285,7 +286,8 @@ private:
      * The port's layout of Q, its descriptor and workspace sizes (step 5.1)
      * against the reference's (eigen_dcx): the descriptor without its
      * context (the port's is the ProcessGrid's BLACS context, the
-     * reference's its own, on the same grid).
+     * reference's its own, on the same grid); @p lwork without the
+     * reference's term ldz nx (step 6.3).
      */
     void compareWorkspace(int nb, int np, int nq, int lddz, int lddw, const int* descz, int lwork, int liwork)
     {
@@ -858,9 +860,10 @@ private:
         int descz[9];
         int info = 0;
         descinit_(descz, &n, &n, &nb, &nb, &zero, &zero, &m_context, &lddz, &info);
-        const int lwork = std::max({1 + 6 * n + 2 * np * (nq + std::max(nq, nb)), lddz * lddw, ldz * nx});
+        const int portLwork = std::max(1 + 6 * n + 2 * np * (nq + std::max(nq, nb)), lddz * lddw);
+        const int lwork = std::max(portLwork, ldz * nx);
         const int liwork = 2 + 7 * n + 8 * m_npcol;
-        compareWorkspace(nb, np, nq, lddz, lddw, descz, lwork, liwork);
+        compareWorkspace(nb, np, nq, lddz, lddw, descz, portLwork, liwork);
         std::vector<double> work(static_cast<std::size_t>(lwork));
         std::vector<int> iwork(static_cast<std::size_t>(liwork));
         std::fill(z, z + static_cast<std::size_t>(lddz) * lddw, 0.0);

@@ -201,7 +201,11 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 Tests run with `OMP_NUM_THREADS=1` per process. The configure output shows
 whether the MPI library has the MPI-4 large-count functions
 (`MPI large count = 1`); without them, messages above 2^28 elements are sent
-in chunks. Tests that compare with
+in chunks. The tests `large_leading_dimension.np2` and `.np4` pass leading
+dimensions beyond 2^31 elements per local array: they map two arrays of
+about 16 GiB per process as virtual memory (only a few MiB are touched) and
+are reported as skipped where the system refuses such mappings (Linux with
+`vm.overcommit_memory = 2`). Tests that compare with
 Python (`tests/python/`) need Python 3 with numpy. CMake uses the first
 `python3` on `PATH` (or the active virtual environment); if that one has no
 numpy, configuring stops with an error. Point CMake to the right Python with

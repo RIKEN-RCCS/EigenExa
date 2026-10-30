@@ -137,11 +137,13 @@ protected:
     void applySingleReflector(Index column, double scale, const double* a, Index lda, double* z, Index ldz);
 
     /**
-     * Leading dimension of a block of reflectors V for reflectors stored with
-     * leading dimension @p lda (the reference's nm: padded against cache
-     * thrashing, CachePadding).
+     * Leading dimension of a block of reflectors V: the reference's nm
+     * (padded against cache thrashing, CachePadding) for lda = the layout's
+     * ld(). The reference derives it from the caller's lda, so that V (and
+     * its three buffers) grow with the caller's padding; the port's V holds
+     * the local rows only (step 6.3).
      */
-    static Index blockLeadingDimension(Index lda);
+    Index blockLeadingDimension() const;
 
     /**
      * @brief Part 3, first step: gathers the block of reflectors of global

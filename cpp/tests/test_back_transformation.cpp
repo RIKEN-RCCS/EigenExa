@@ -164,7 +164,7 @@ public:
         const Index ld = m_layout.ld();
         const std::vector<double> a = TestMatrix::local(m_n, 5, m_layout, ld);
 
-        const Index ldv = blockLeadingDimension(ld);
+        const Index ldv = blockLeadingDimension();  // the reference's for lda = ld
         int referenceLdv = 0;
         CSTAB_get_optdim_c(static_cast<int>(ld), 9, 64, 96, &referenceLdv);
         Checks::check(ldv == referenceLdv, m_where + ": leading dimension of V " + std::to_string(ldv) +

@@ -86,14 +86,17 @@ protected:
     Lapack::Int m_descQ[Lapack::kDescriptorLength] = {};
 
     /**
-     * Workspace, with the reference's sizes (eigen_dcx):
-     * max(1 + 6 n + 2 np (nq + max(nq, nb)), lddz lddw, ldz ceil(n / cols))
-     * doubles (m_workSize) and 2 + 7 n + 8 cols integers. The doubles are
-     * not initialised: every part writes its share before reading it, and
-     * untouched pages stay unmapped, as with the reference's ALLOCATE (the
-     * largest term, about 4 local blocks, is used only in part: zero-filling
-     * it cost about 390 MiB of peak memory per process at n = 10000 on
-     * 2 x 2, step 5.9).
+     * Workspace, with the reference's sizes (eigen_dcx) but one:
+     * max(1 + 6 n + 2 np (nq + max(nq, nb)), lddz lddw) doubles
+     * (m_workSize) and 2 + 7 n + 8 cols integers. The reference's third
+     * term, ldz ceil(n / cols), grows with the caller's padding (11.6 GiB in
+     * step 6.3's test); the port's redistribution needs at most lddz lddw
+     * on the copy path and has a fallback for its buffers otherwise. The
+     * doubles are not initialised: every part writes its share before
+     * reading it, and untouched pages stay unmapped, as with the reference's
+     * ALLOCATE (the largest term, about 4 local blocks, is used only in
+     * part: zero-filling it cost about 390 MiB of peak memory per process at
+     * n = 10000 on 2 x 2, step 5.9).
      */
     std::unique_ptr<double[]> m_work;
     Index m_workSize = 0;

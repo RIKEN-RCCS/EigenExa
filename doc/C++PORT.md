@@ -974,6 +974,54 @@ the gate, so the flag leaves `Config.hpp`; tests that compare with the
 reference where it is available get a private compile definition
 `EIGENEXA_TEST_WITH_REFERENCE` (set by CMake on the test targets). Moved
 forward from phase 7 (Kon).
+
+
+### D31. The solver leaves A's padding alone and does not size buffers by the caller's leading dimensions. **Agreed** (step 6.3; the buffer sizes found in the same step)
+
+The reference's reduction zeroes A's padding rows (local rows
+`localRows .. lda - 1` of every local column): in `eigen_prd_init` (the
+strictly lower triangle, up to lda) and in `eigen_prd_au` (the rows below
+the diagonal that the unrolled shares read, capped at lda). Nothing reads
+those rows: the shares read at most the local rows. With a large lda this
+touches every page of A (step 6.3's test: 16 GiB per process), and it
+writes memory the caller did not hand over as part of the matrix.
+
+Decision (Kon chose option B of two: A, keep zeroing and let the test
+measure it; B, stop): the port zeroes the local rows only (both places,
+`PentadiagonalReduction::initialise` and `multiplyMatrix`). The results
+are unchanged, bit for bit. `test_pentadiagonal_reduction` compares A's
+local part with the reference's and requires the port's padding to be
+what it was before the part (its markers), instead of comparing the whole
+local array.
+
+Found in the same step, the same principle for the workspace: two
+buffers grew with the caller's lda or ldz, as in the reference.
+- `DivideAndConquer`'s doubles were max(1 + 6 n + 2 np (nq + max(nq,
+  nb)), lddz lddw, ldz ceil(n / cols)), as eigen_dcx's lwork. The third
+  term was the reference's redistribution through a copy of Z; the
+  port's needs at most lddz lddw (copy path, the second term) or its
+  send and receive buffers (alltoallv path, with a fallback vector if
+  they do not fit). The third term goes; with ld = layout.ld() it was
+  never the largest. (`test_divide_and_conquer` compares the port's size
+  with the reference's first two terms.)
+- `BackTransformation`'s block of reflectors V has the reference's
+  leading dimension nm = optdim(lda), so V grew with lda (the reference
+  allocates three such buffers and a fourth for the gather). The port
+  takes optdim(layout.ld()) instead: the same as before for lda =
+  layout.ld() (the benchmark's and the default), and smaller for a
+  padded lda. V's rows below the local rows are never used. Where lda >
+  layout.ld() the port's V has another leading dimension than the
+  reference's; `test_penta_solver` compares such a case (lda =
+  layout.ld() + 32) with `eigen_sx` bit for bit, which holds as long as
+  dgemm's bits do not depend on the leading dimension (true in the
+  sandbox, OpenBLAS; to be seen with MKL).
+
+Not changed: with one process (or block size 1) the D&C's redistribution
+re-lays Q's columns with ldz and zeroes rows ldq .. ldz - 1 of the first
+ceil(n / cols) columns, as eigen_dcx. Z is the solver's output and its
+memory is the D&C's workspace anyway (Q lives there, D25), so this is not
+the caller's matrix; but it touches all of Z for a large ldz on one
+process (step 6.3's test runs on 2 and 4 processes).
 ---
 
 ## 3. Testing strategy
@@ -2662,7 +2710,7 @@ the suites (section 3, item 8).
   the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
   stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.2 done)*
+**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.2 done, 6.3 delivered)*
 
 What is left of the roadmap's line after phase 5: the "size guard" was
 `FortranStages`' check of every size against 32-bit Fortran integers,
@@ -2683,6 +2731,7 @@ the cluster. The phase is tested with synthetic runs on Kon's workstation
 (125 GiB) or the cluster's test queue.
 
 Steps:
+
 - 6.0 64-bit audit (LP64, no change of behaviour): every narrowing in
   `src/` (unchecked `static_cast<Lapack::Int>`, `static_cast<int>`,
   `int` loops) and every product or offset that could exceed 2^31,
@@ -2818,6 +2867,38 @@ Steps:
   even in LP64); in the normal suite if fast enough, otherwise under
   `EIGENEXA_LARGE_TESTS`. It also catches code that touches whole
   lda-sized arrays.
+  *(delivered)*
+  - Findings, all in D31: the reduction zeroed A's padding rows (in
+    `initialise` and in `multiplyMatrix`'s first pair); the D&C's
+    workspace had a term ldz ceil(n / cols); the back-transformation's V
+    had the leading dimension optdim(lda). With the test's ld (1 x 2) the
+    first touches 16 GiB per process, the second allocates 11.6 GiB and
+    the third zero-fills 14.8 GiB (`std::bad_alloc` in the sandbox). Fixed as D31 says; on one process
+    the D&C still zeroes Z's padding rows (as eigen_dcx; D31, "not
+    changed").
+  - `test_large_leading_dimension` (new; CTest `large_leading_dimension.np2`
+    and `.np4`, one thread, in every build): n = 200 (option `--n`),
+    ld = max(layout.ld(), ceil(2^31 / (colCapacity - 1))), so that the
+    last local column starts at or beyond 2^31 doubles (on 1 x 2: ld =
+    14510025, two arrays of 16.1 GiB per process). A and Z are
+    `Testing::LargeArray`s: anonymous mmap with `MAP_NORESERVE`, so Linux's
+    default overcommit heuristic maps them too and only touched pages
+    count. Checks: residual and orthogonality below 1e-12 (on compact
+    copies: `Verification` uses PBLAS, whose LP64 offsets would overflow)
+    and the peak resident memory below 1 GiB on every process (sandbox:
+    24 MiB). Exit code 77, CTest "skipped", where the arrays cannot be
+    mapped (e.g. `vm.overcommit_memory = 2`). Small n keeps the touched
+    pages few even with transparent huge pages (at most one 2 MiB page per
+    local column and array).
+  - `Testing::ResidentMemory::peakMiB` (new, `tests/support`): the
+    benchmark's peak RSS, moved there so both use one definition.
+  - `test_pentadiagonal_reduction`: A's local part bit for bit, its
+    padding unchanged (D31). `test_back_transformation`: V's leading
+    dimension from the layout. `test_divide_and_conquer`: the workspace
+    without the ldz term.
+  Smoke runs (sandbox, one process unless said): the reduction, D&C,
+  back-transformation and solver tests; the new test on 2 processes in
+  the builds with and without the reference.
 - 6.4 A real run beyond the int32 limit (Kon's workstation), ILP64 build,
   with `--check`: 4 n^2 / p > 2^31, i.e. n^2 > 2^29 p, and the memory of
   a solve (about 4.3 local blocks, plus about 2 for the check) grows with

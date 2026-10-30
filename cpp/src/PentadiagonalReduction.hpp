@@ -115,8 +115,10 @@ protected:
     /**
      * @brief Before the panels (the reference's eigen_prd_init): d := the
      *        diagonal of A (summed over the processes in finalise()), e := 0,
-     *        and the strictly lower triangle of A, including the padding
-     *        rows up to @p lda, := 0.
+     *        and the strictly lower triangle of A (its local rows) := 0. The
+     *        reference also zeroes the padding rows up to lda, which nothing
+     *        reads; the port leaves them alone (D31), so that a large lda
+     *        costs no memory.
      * @param d   n elements.
      * @param e   Two parts of n elements, the second at e + lde.
      */

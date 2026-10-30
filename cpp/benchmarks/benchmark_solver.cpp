@@ -49,6 +49,7 @@
 #include "EigenExa/PentaSolver.hpp"
 #include "ProcessGrid.hpp"
 #include "RawFile.hpp"
+#include "ResidentMemory.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
 
@@ -58,7 +59,6 @@
 
 #include <mpi.h>
 #include <omp.h>
-#include <sys/resource.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -74,6 +74,7 @@ namespace EigenExa::Benchmarks
 
 using Testing::Digest;
 using Testing::RawFile;
+using Testing::ResidentMemory;
 using Testing::TestMatrix;
 using Testing::Verification;
 
@@ -184,18 +185,6 @@ private:
             Log::fail(kProgram + ": --impl reference: --n must be below 2^31 (32-bit Fortran)", MPI_COMM_WORLD, 2);
         }
         return o;
-    }
-
-    /// Peak resident memory of this process in MiB.
-    static double peakRssMiB()
-    {
-        rusage usage{};
-        getrusage(RUSAGE_SELF, &usage);
-#if defined(__APPLE__)
-        return static_cast<double>(usage.ru_maxrss) / (1024.0 * 1024.0);  // bytes
-#else
-        return static_cast<double>(usage.ru_maxrss) / 1024.0;  // kilobytes
-#endif
     }
 
     /**
@@ -371,7 +360,7 @@ public:
                 }
             }
 
-            peakRss = peakRssMiB();
+            peakRss = ResidentMemory::peakMiB();
             MPI_Allreduce(MPI_IN_PLACE, &peakRss, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
 
             if (o.digest)

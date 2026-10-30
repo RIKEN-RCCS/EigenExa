@@ -136,10 +136,10 @@ void BackTransformation::applySingleReflector(Index column, double scale, const 
     }
 }
 
-Index BackTransformation::blockLeadingDimension(Index lda)
+Index BackTransformation::blockLeadingDimension() const
 {
-    // The reference: CSTAB_get_optdim(nma, 9, 16 * 4, 16 * 6, nm).
-    return CachePadding::leadingDimension(lda, 9, 64, 96);
+    // The reference: CSTAB_get_optdim(nma, 9, 16 * 4, 16 * 6, nm), nma = lda.
+    return CachePadding::leadingDimension(m_layout.ld(), 9, 64, 96);
 }
 
 void BackTransformation::gatherBlock(Index first, const double* a, Index lda, double* v, Index ldv)
@@ -309,7 +309,7 @@ void BackTransformation::apply(const double* a, Index lda, double* beta, double*
     // gathering ahead, but its threads wait during every gather anyway.
     if (count < m_n)
     {
-        const Index ldv = blockLeadingDimension(lda);
+        const Index ldv = blockLeadingDimension();
         m_block.assign(static_cast<std::size_t>(ldv * m_blockSize), 0.0);
         m_blockProducts.assign(static_cast<std::size_t>(kWOffset + m_layout.localCols() * m_blockSize), 0.0);
         for (Index first = count; first < m_n; first += m_blockSize)

@@ -45,8 +45,9 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid& grid, Index n, Index ldz)
     Lapack::Int info = 0;
     descinit_(m_descQ, &size, &size, &block, &block, &zero, &zero, &context, &ldq, &info);
 
-    const Index workSize = std::max({1 + 6 * n + 2 * m_localRows * (m_localCols + std::max(m_localCols, m_blockSize)),
-                                     qSize(), ldz * Math::ceilDiv(n, grid.cols())});
+    // Without the reference's third term ldz ceil(n / cols) (see m_work).
+    const Index workSize = std::max(1 + 6 * n + 2 * m_localRows * (m_localCols + std::max(m_localCols, m_blockSize)),
+                                    qSize());
     m_workSize = workSize;
     m_work.reset(new double[static_cast<std::size_t>(workSize)]);  // uninitialised (see m_work)
     m_iwork.resize(static_cast<std::size_t>(2 + 7 * n + 8 * grid.cols()));

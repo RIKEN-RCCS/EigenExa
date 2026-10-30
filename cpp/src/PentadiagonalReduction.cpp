@@ -58,11 +58,12 @@ void PentadiagonalReduction::initialise(double* a, Index lda, double* d, double*
     }
 
     // The strictly lower triangle: in local column j (global g), the local
-    // rows of the global rows g + 1, ..., and the padding rows.
+    // rows of the global rows g + 1, ... (not the padding rows below the
+    // local rows, which the reference zeroes too and nothing reads; D31).
     for (Index j = 0; j < m_layout.localCols(); ++j)
     {
         double* column = a + j * lda;
-        std::fill(column + m_layout.localRowCount(m_layout.globalCol(j) + 1), column + lda, 0.0);
+        std::fill(column + m_layout.localRowCount(m_layout.globalCol(j) + 1), column + m_layout.localRows(), 0.0);
     }
 }
 
@@ -434,7 +435,9 @@ void PentadiagonalReduction::multiplyMatrix(double* a, Index lda, Index base, In
         std::fill_n(products + 2 * m_ldv, columnLength, 0.0);
         std::fill_n(products + 3 * m_ldv, columnLength, 0.0);
 
-        // 1. The rows below the diagonal that the shares of kShare columns read.
+        // 1. The rows below the diagonal that the shares of kShare columns read
+        //    (the local rows only: the reference zeroes up to lda, but the
+        //    shares never read the padding rows; D31).
         if (firstPair)
         {
 #pragma omp for schedule(static)
@@ -442,7 +445,8 @@ void PentadiagonalReduction::multiplyMatrix(double* a, Index lda, Index base, In
             {
                 const Index g = m_layout.globalCol(j);
                 const Index first = m_layout.localRowCount(g + 1);
-                const Index last = std::min(m_layout.localRowCount(g + (kShare - 1) * m_grid.cols() + 1), lda);
+                const Index last = std::min(m_layout.localRowCount(g + (kShare - 1) * m_grid.cols() + 1),
+                                            m_layout.localRows());
                 if (first < last)
                 {
                     std::fill(a + j * lda + first, a + j * lda + last, 0.0);

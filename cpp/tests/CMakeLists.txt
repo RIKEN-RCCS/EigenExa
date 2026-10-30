@@ -30,15 +30,19 @@ endfunction()
 # (support/Checks.hpp), deterministic test matrices (support/TestMatrix.hpp),
 # accuracy measures (support/Verification.hpp), command lines and raw files
 # (support/CommandLine.hpp, support/RawFile.hpp), where the reference sums by
-# hand (support/ReferenceSums.hpp), digests of results (support/Digest.hpp).
+# hand (support/ReferenceSums.hpp), digests of results (support/Digest.hpp),
+# arrays mapped on first touch and the peak resident memory
+# (support/LargeArray.hpp, support/ResidentMemory.hpp).
 # Tests may use library-internal headers from ../src (e.g. Lapack.hpp,
 # ProcessGrid.hpp).
 add_library(eigenexa_test_support STATIC
     support/Checks.cpp
     support/CommandLine.cpp
     support/Digest.cpp
+    support/LargeArray.cpp
     support/RawFile.cpp
     support/ReferenceSums.cpp
+    support/ResidentMemory.cpp
     support/TestMatrix.cpp
     support/Verification.cpp)
 target_include_directories(eigenexa_test_support PUBLIC
@@ -182,6 +186,21 @@ if(EIGENEXA_WITH_REFERENCE)
     target_link_libraries(test_penta_solver PRIVATE eigenexa_reference_shim)
 endif()
 eigenexa_add_mpi_test(penta_solver test_penta_solver)
+
+# --- PentaSolver with leading dimensions beyond 2^31 doubles per local array
+# (step 6.3): accuracy, and the padding left untouched (peak resident
+# memory). Maps two arrays of about 16 GiB per process without touching them
+# (virtual memory only); skipped (exit code 77) where they cannot be mapped.
+# Not on one process: there the divide-and-conquer zero-fills Z's padding.
+add_executable(test_large_leading_dimension test_large_leading_dimension.cpp)
+target_link_libraries(test_large_leading_dimension PRIVATE eigenexa_test_support)
+foreach(np IN ITEMS 2 4)
+    add_test(NAME large_leading_dimension.np${np}
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_large_leading_dimension> ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(large_leading_dimension.np${np} PROPERTIES
+        PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300 SKIP_RETURN_CODE 77)
+endforeach()
 
 #[[
 eigenexa_add_failure_test(<name> <target> <np> <size> <mode> <message>)

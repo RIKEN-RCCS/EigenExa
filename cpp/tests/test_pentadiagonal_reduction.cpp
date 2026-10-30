@@ -18,13 +18,16 @@
  * is checked on every state the stage passes through. Bit for bit means:
  * equal bits, except that any two NaNs count as equal (Checks::sameValues;
  * the reference itself produces NaNs for the all-ones matrix, see the
- * cases). The checks:
+ * cases). A is compared as a whole local array: its local part as the
+ * reference's, its padding (rows below the local rows, columns beyond the
+ * local columns) as it was before the port's part, since the port never
+ * writes there (D31; the reference zeroes the padding rows in
+ * eigen_prd_init and eigen_prd_au). The checks:
  *  - the panels: count, first column and width of each, in processing
  *    order, as the reference's loop over i_block;
  *  - the workspace: the leading dimension of the vector buffers is the
  *    reference's nv;
- *  - initialise (eigen_prd_init): A (the whole local array, padding
- *    included), d and e;
+ *  - initialise (eigen_prd_init): A, d and e;
  *  - loadPanel (eigen_prd_panel_load): A, the panel buffer, the diagonal
  *    buffer and the four vector buffers;
  *  - computeReflectors (eigen_prd_compute_u), for every pair of columns
@@ -54,8 +57,8 @@
  *    tolerance instead (D16);
  *  - updatePanel (eigen_prd_local_2update), for every pair: all buffers;
  *  - storePanel (eigen_prd_panel_store): A;
- *  - updateTrailingMatrix (eigen_common_2update), after every panel: A (the
- *    whole local array) and all buffers;
+ *  - updateTrailingMatrix (eigen_common_2update), after every panel: A and
+ *    all buffers;
  *  - finalise (eigen_prd_final): A, d, and e (entries 0 .. n - 1 of both
  *    parts).
  * The driver itself is checked too: its A, d and e equal those of eigen_prd
@@ -201,8 +204,8 @@ private:
 
     std::vector<std::pair<Index, Index>> m_panels;  // (base, width) in the reference's order
 
-    // Inputs of the current part, saved for the port.
-    std::vector<double> m_aPort, m_dPort, m_ePort;
+    // Inputs of the current part, saved for the port; m_aInput keeps A's (the port's padding must stay so).
+    std::vector<double> m_aPort, m_dPort, m_ePort, m_aInput;
 
     double* ux() { return m_uxvx.data(); }
     double* vx() { return m_uxvx.data() + static_cast<std::size_t>(Index{m_nv} * m_mOrig); }
@@ -213,6 +216,7 @@ private:
 
     void saveInputs()
     {
+        m_aInput = m_a;
         m_aPort = m_a;
         m_dPort = m_d;
         m_ePort = m_e;
@@ -251,7 +255,27 @@ private:
         Checks::check(equal(m_dT.data(), m_diagonal), at(part + ": diagonal buffer d_t"));
     }
 
-    void compareMatrix(const std::string& part) { Checks::check(Checks::sameValues(m_a, m_aPort), at(part + ": A")); }
+    /**
+     * A local array of A with the local part (local rows and columns) of
+     * @p local and everything else (the padding rows and columns) of
+     * @p padding: what the port must leave (D31).
+     */
+    std::vector<double> withPadding(const std::vector<double>& local, const std::vector<double>& padding) const
+    {
+        std::vector<double> result = padding;
+        for (Index j = 0; j < m_layout.localCols(); ++j)
+        {
+            const auto first = static_cast<std::size_t>(j * m_nm);
+            std::copy_n(local.begin() + first, m_layout.localRows(), result.begin() + first);
+        }
+        return result;
+    }
+
+    /// The port's A: its local part as the reference's, its padding as before the part (D31).
+    void compareMatrix(const std::string& part)
+    {
+        Checks::check(Checks::sameValues(withPadding(m_a, m_aInput), m_aPort), at(part + ": A"));
+    }
 
     // ---- The reference's parts with the port's checks (master thread) ----
 
@@ -669,8 +693,8 @@ private:
      * A, d and e): eigen_prd (eigenexa_reference_prd) and the
      * port's reduce(). After a lockstep run, the driver's A, d and e must
      * equal eigen_prd's bit for bit. reduce()'s must equal eigen_prd's too
-     * (A, the whole local array; d; entries 0 .. n - 1 of both parts of e,
-     * the rest unchanged), except
+     * (A: its local part, its padding unchanged, D31; d; entries 0 .. n - 1
+     * of both parts of e, the rest unchanged), except
      *  - where the reference turns finite inputs into NaN (the all-ones
      *    matrix; D23 makes the port's result differ): the port's d and e
      *    must be finite, only the invariants below are checked;
@@ -725,7 +749,8 @@ private:
         }
 
         ++m_stageExact;
-        Checks::check(Checks::sameValues(aReference, aPort), at("reduce(): A differs from eigen_prd's"));
+        Checks::check(Checks::sameValues(withPadding(aReference, a), aPort),
+                      at("reduce(): A differs from eigen_prd's (or its padding was written)"));
         Checks::check(Checks::sameValues(dReference, dPort), at("reduce(): d differs from eigen_prd's"));
         Checks::check(Checks::sameValues(eExpected, ePort), at("reduce(): e differs from eigen_prd's"));
     }
