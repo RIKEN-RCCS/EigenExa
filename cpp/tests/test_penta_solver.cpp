@@ -30,12 +30,18 @@
  *   --small-lda          lda below layout(n).ld();
  *   --odd-block-size     an odd reduction block size (D22);
  *   --threads            a different number of OpenMP threads per process
- *                        (2+ processes).
+ *                        (2+ processes);
+ *   --lp64-limit         n = 46400 on one process, beyond the D&C's LP64
+ *                        limit (DivideAndConquer::checkIntegerLimits): the
+ *                        solve fails before it touches A or Z, which are
+ *                        mapped untouched (LargeArray, 16 GiB each; LP64
+ *                        builds only).
  *
  * Returns 0 on every rank if all checks pass.
  */
 #include "Checks.hpp"
 #include "EigenExa/PentaSolver.hpp"
+#include "LargeArray.hpp"
 #include "ProcessGrid.hpp"
 #include "ReferenceSums.hpp"
 #include "TestMatrix.hpp"
@@ -303,6 +309,21 @@ private:
     /// Runs one of the modes that are expected to end in Log::fail.
     static void runFailureMode(const std::string& mode)
     {
+        if (mode == "--lp64-limit")
+        {
+            // Q's local array: 46400^2 > 2^31 elements on one process.
+            const Index n = 46400;
+            PentaSolver solver(MPI_COMM_WORLD);
+            const LocalLayout layout = solver.layout(n);
+            LargeArray a(layout.localSize()), z(layout.localSize());
+            std::vector<double> w(static_cast<std::size_t>(n));
+            if (a.data() != nullptr && z.data() != nullptr)
+            {
+                solver.solve(n, a.data(), layout.ld(), w.data(), z.data(), layout.ld());
+            }
+            std::printf("rank %d: mode %s did not fail\n", m_rank, mode.c_str());
+            return;
+        }
         if (mode == "--odd-block-size")
         {
             PentaSolver::Options options;

@@ -21,25 +21,21 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid& grid, Index n, Index ldz)
     : m_grid(grid),
       m_n(n),
       m_ldz(ldz),
-      m_blockSize(std::min(kLeafSize, n)),
+      m_blockSize(blockSizeFor(n)),
       m_rowDistribution(m_blockSize, grid.rows()),
       m_colDistribution(m_blockSize, grid.cols()),
       m_localRows(m_rowDistribution.localCount(n, grid.myRow())),
       m_localCols(m_colDistribution.localCount(n, grid.myCol())),
-      m_ldq(Math::roundUp(Math::ceilDiv(n, grid.rows()), m_blockSize)),
-      m_qColumns(Math::roundUp(Math::ceilDiv(n, grid.cols()), m_blockSize))
+      m_ldq(qLeadingDimension(grid, n)),
+      m_qColumns(qColumnCount(grid, n))
 {
-    const MPI_Comm comm = grid.comm();
-    const Lapack::Int size = Lapack::toInt(n, "DivideAndConquer: n", comm);
-    const Lapack::Int block = Lapack::toInt(m_blockSize, "DivideAndConquer: block size", comm);
-    const Lapack::Int ldq = Lapack::toInt(m_ldq, "DivideAndConquer: ldq", comm);
-    // PBLAS (pdgemm, pdlaset) addresses Q's local array, and Q2's and U's
-    // (smaller), as a + (i + j * lld) in Lapack::Int: with LP64 libraries
-    // the whole local array must have fewer than 2^31 elements (step 6.0).
-    Lapack::toInt(qSize(), "DivideAndConquer: Q's local array (addressed by PBLAS)", comm);
-    // Every other size passed to BLAS, LAPACK or ScaLAPACK below is at most
-    // n or m_ldq, checked here, so the plain casts to Lapack::Int do not
-    // narrow (step 6.0).
+    // Every size passed to BLAS, LAPACK or ScaLAPACK below is at most n or
+    // m_ldq, checked here, so the plain casts to Lapack::Int do not narrow
+    // (step 6.0).
+    checkIntegerLimits(grid, n);
+    const Lapack::Int size = static_cast<Lapack::Int>(n);
+    const Lapack::Int block = static_cast<Lapack::Int>(m_blockSize);
+    const Lapack::Int ldq = static_cast<Lapack::Int>(m_ldq);
     const Lapack::Int zero = 0;
     const Lapack::Int context = grid.blacsContext();
     Lapack::Int info = 0;
@@ -1183,6 +1179,27 @@ void DivideAndConquer::redistribute(double* z)
             }
         }
     }
+}
+
+Index DivideAndConquer::qLeadingDimension(const ProcessGrid& grid, Index n)
+{
+    return Math::roundUp(Math::ceilDiv(n, grid.rows()), blockSizeFor(n));
+}
+
+Index DivideAndConquer::qColumnCount(const ProcessGrid& grid, Index n)
+{
+    return Math::roundUp(Math::ceilDiv(n, grid.cols()), blockSizeFor(n));
+}
+
+void DivideAndConquer::checkIntegerLimits(const ProcessGrid& grid, Index n)
+{
+    const MPI_Comm comm = grid.comm();
+    const Index ldq = qLeadingDimension(grid, n);
+    Lapack::toInt(n, "DivideAndConquer: n", comm);
+    Lapack::toInt(ldq, "DivideAndConquer: ldq", comm);
+    // PBLAS addresses Q's local array, and Q2's and U's (smaller), as
+    // a + (i + j * lld) in Lapack::Int.
+    Lapack::toInt(ldq * qColumnCount(grid, n), "DivideAndConquer: Q's local array (addressed by PBLAS)", comm);
 }
 
 Index DivideAndConquer::solve(double* d, double* e, Index lde, double* z)

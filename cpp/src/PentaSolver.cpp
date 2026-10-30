@@ -7,6 +7,7 @@
 #include "BackTransformation.hpp"
 #include "DivideAndConquer.hpp"
 #include "EigenExa/Log.hpp"
+#include "Lapack.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
 #include "PentadiagonalReduction.hpp"
@@ -109,6 +110,12 @@ void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Ind
                   comm, 1);
     }
     checkThreads();
+    // The integers of the linked libraries (LP64), before any work: the
+    // leading dimensions, and the stage with the largest arrays addressed
+    // by them, the divide-and-conquer (steps 6.0, 6.4).
+    Lapack::toInt(lda, "PentaSolver::solve: lda", comm);
+    Lapack::toInt(ldz, "PentaSolver::solve: ldz", comm);
+    DivideAndConquer::checkIntegerLimits(*m_grid, n);
 
     // The former body of eigen_sx (src/eigen_sx.F), mode 'A'.
 

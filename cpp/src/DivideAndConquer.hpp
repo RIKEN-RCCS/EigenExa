@@ -38,6 +38,7 @@
 #include "EigenExa/Types.hpp"
 #include "Lapack.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -55,6 +56,15 @@ protected:
 
     /// Block size of Q and size of the leaves (the reference's eigen_NB).
     static constexpr Index kLeafSize = 64;
+
+    /// Block size of Q for n x n matrices: min(kLeafSize, n) (the reference's nb).
+    static Index blockSizeFor(Index n) { return std::min(kLeafSize, n); }
+
+    /// Leading dimension of Q: ceil(n / rows) rounded up to a multiple of the block size (lddz).
+    static Index qLeadingDimension(const ProcessGrid& grid, Index n);
+
+    /// Storage columns of Q: ceil(n / cols) rounded up to a multiple of the block size (lddw).
+    static Index qColumnCount(const ProcessGrid& grid, Index n);
 
     const ProcessGrid& m_grid;
     Index m_n = 0;
@@ -501,6 +511,20 @@ public:
 
     DivideAndConquer(const DivideAndConquer&) = delete;
     DivideAndConquer& operator=(const DivideAndConquer&) = delete;
+
+    /**
+     * @brief Fails (Log::fail) where the divide-and-conquer for n x n
+     *        matrices on @p grid exceeds the integers of the linked
+     *        libraries (LP64): n, Q's leading dimension, and Q's local
+     *        array, which PBLAS (pdgemm, pdlaset) addresses as a + (i + j *
+     *        lld) in Lapack::Int, so that it must have fewer than 2^31
+     *        elements (step 6.0). Every other size the stage passes to BLAS,
+     *        LAPACK or ScaLAPACK is at most n or Q's leading dimension.
+     *        The constructor checks it; PentaSolver::solve checks it before
+     *        the solve starts, so that an LP64 build fails at once instead
+     *        of after the reduction (step 6.4). Collective over the grid.
+     */
+    static void checkIntegerLimits(const ProcessGrid& grid, Index n);
 
     /// Doubles of Z's memory that Q occupies during the stage: m_ldq m_qColumns (at most ld() colCapacity()).
     Index qSize() const { return m_ldq * m_qColumns; }

@@ -234,6 +234,12 @@ set_tests_properties(penta_solver_log_timings PROPERTIES
     FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
 eigenexa_add_failure_test(penta_solver_nan test_penta_solver 2 2 --nan
     "Scaling: the matrix contains NaN or infinite elements")
+# LP64: the D&C's limit checked before the solve starts (step 6.4); maps
+# two arrays of 16 GiB as virtual memory, touches none of it.
+if(NOT EIGENEXA_ILP64)
+    eigenexa_add_failure_test(penta_solver_lp64_limit test_penta_solver 1 1 --lp64-limit
+        "DivideAndConquer: Q's local array \\(addressed by PBLAS\\) = [0-9]+ does not fit into the 32-bit integers")
+endif()
 
 # --- Back-transformation (src/BackTransformation.hpp; roadmap phase 3):
 # bit for bit the reference's eigen_common_trbakwy, with 1 and 2 threads.

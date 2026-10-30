@@ -20,8 +20,8 @@
  * BLAS, LAPACK and ScaLAPACK (32-bit integers), every size passed to them
  * must fit, and so must the divide-and-conquer's local block, which
  * ScaLAPACK addresses with 32-bit offsets (about n^2 / p elements; step
- * 6.0): checked, Log::fail otherwise. With ILP64 libraries only memory
- * limits the size.
+ * 6.0): checked when solve() starts, Log::fail otherwise (step 6.4). With
+ * ILP64 libraries only memory limits the size.
  */
 #pragma once
 

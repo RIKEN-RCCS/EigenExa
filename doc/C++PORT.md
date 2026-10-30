@@ -2718,7 +2718,7 @@ the suites (section 3, item 8).
   the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
   stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.2 done, 6.3 delivered with a follow-up)*
+**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.3 done, 6.4 prepared)*
 
 What is left of the roadmap's line after phase 5: the "size guard" was
 `FortranStages`' check of every size against 32-bit Fortran integers,
@@ -2875,7 +2875,7 @@ Steps:
   even in LP64); in the normal suite if fast enough, otherwise under
   `EIGENEXA_LARGE_TESTS`. It also catches code that touches whole
   lda-sized arrays.
-  *(delivered)*
+  *(done)*
   - Findings, all in D31: the reduction zeroed A's padding rows (in
     `initialise` and in `multiplyMatrix`'s first pair); the D&C's
     workspace had a term ldz ceil(n / cols); the back-transformation's V
@@ -2912,6 +2912,7 @@ Steps:
   padding rows; the new test also runs on one process (sandbox: 1 x 1,
   ld = 7304367, peak 25 MiB). Smoke runs: the D&C and solver tests on
   one process, the new test on 1 and 2 processes.
+  Kon: review OK, all three test series pass (follow-up included).
 - 6.4 A real run beyond the int32 limit (Kon's workstation), ILP64 build,
   with `--check`: 4 n^2 / p > 2^31, i.e. n^2 > 2^29 p, and the memory of
   a solve (about 4.3 local blocks, plus about 2 for the check) grows with
@@ -2925,6 +2926,59 @@ Steps:
   Beyond that limit (n^2 / p > 2^31, e.g. p = 1, n = 46500: about 74 GiB
   for the solve, about 109 GiB with the check) only ILP64 runs, and LP64
   must stop at the 6.0 check: optional, if the workstation can hold it.
+  *(prepared; Kon's runs pending)*
+  - Preparation (library): an LP64 build stopped at the D&C's limit only
+    when the D&C started, after the scaling and the reduction (at n =
+    46500 on one process about half an hour of work), and at the
+    leading dimensions only in the reduction. `PentaSolver::solve` now
+    checks all limits of the linked integers before any work: lda and
+    ldz, and `DivideAndConquer::checkIntegerLimits` (n, Q's leading
+    dimension, Q's local array; the D&C's constructor calls the same
+    function, so the check has one definition). The sizes of Q come from
+    `DivideAndConquer::qLeadingDimension` and `qColumnCount`, also used by
+    the constructor. New failure test `penta_solver_lp64_limit` (LP64
+    builds only): n = 46400 on one process, A and Z mapped as
+    `LargeArray`s (16 GiB each, untouched); CTest expects the D&C's
+    message ("Q's local array (addressed by PBLAS) = 2152960000 does not
+    fit ..."), 1.4 s in the sandbox.
+  - Audit of the benchmark and the test support for these sizes: the
+    local arrays are `std::vector`s of `Index`-computed size,
+    `TestMatrix::fillLocal` and `Verification` index in `Index`;
+    `Verification` hands the local arrays to PBLAS (LP64: below 2^31
+    elements each, which holds wherever the solver's own check passes,
+    since A's local block is smaller than Q's).
+  - Sizes (doubles per process; `LocalLayout` and the D&C's formulas):
+    | run | grid | A, Z each | D&C workspace (allocated, partly used) | Q's local array |
+    |---|---|---|---|---|
+    | n = 33000, p = 2 | 1 x 2 | 5.46e8 (4.1 GiB) | 2.18e9 (16.2 GiB) | 5.45e8 |
+    | n = 46500, p = 1 | 1 x 1 | 2.17e9 (16.2 GiB) | 8.65e9 (64.4 GiB) | 2.17e9 (above LP64's limit) |
+    So at n = 33000 on 2 processes only the D&C's workspace has more
+    than 2^31 elements; A and Z cross 2^31 elements only on one process
+    (n = 46500). Their offsets beyond 2^31 are already covered by step
+    6.3's test (huge ld); the one-process run adds the internal buffers
+    sized by the local block.
+  - Estimates (from 42 s for n = 10000 with 4 processes x 2 threads,
+    time ~ n^3, the same 8 cores): n = 33000 on 2 x 4 threads about 25
+    minutes for the solve, peak about 4.3 local blocks, i.e. about 18 GiB
+    per process; `--check` (two PDGEMMs) about twice the solve on top and
+    about 2 more local blocks. n = 46500 on 1 x 8 threads about 70 minutes
+    for the solve, memory as estimated above (about 74 GiB, about 109 GiB
+    with `--check`).
+  Procedure (Kon), threads so that processes x threads = cores:
+  1. ILP64, the build for comparisons (`-DEIGENEXA_FP_CONTRACT=OFF`, step
+     6.2): `OMP_NUM_THREADS=4 mpiexec -n 2 benchmark_solver --n 33000
+     --check --digest`.
+  2. LP64 with the reference, the same command without `--check` (or
+     with it, if time allows): the digests must equal those of run 1.
+     (`--impl reference` cannot run this case: eigen_dcx's lwork, 2.18e9,
+     does not fit its 32-bit integers.)
+  3. Optional, ILP64 (either build): `OMP_NUM_THREADS=8 mpiexec -n 1
+     benchmark_solver --n 46500 --check`; on the 125 GiB workstation it
+     is close to the memory (about 109 GiB with the check). In LP64 the
+     same command now fails at once with the D&C's message.
+  Recorded: the RESULT lines (time, stage times, peak RSS, residual,
+  orthogonality, digests).
+
 
 **Phase 7: cleanup**: ~~remove the Fortran from the library build~~ (done
 in step 5.9; the reference stays for the tests), port the benchmark, user
