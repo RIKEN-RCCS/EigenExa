@@ -55,9 +55,11 @@ pages that are never touched do not take physical memory.
 The cluster nodes have 256 GiB (two NUMA domains of 128 GiB), run as 4 ranks
 per node with 64 GiB each, 2 ranks per NUMA domain. So the target fits on
 paper, but with only a few GiB to spare per rank. Peak memory per rank is
-measured in Phase 0.5 (Fortran baseline) and Phase 6 (real run). Reducing the
-D&C workspace without losing performance is a possible later topic, not part
-of the port itself.
+measured in Phase 0.5 (Fortran baseline) and Phase 6 (synthetic runs beyond
+the int32 limit, step 6.4: 4.0-4.1 local blocks per process; the target run
+itself is outside the project's scope). Reducing the D&C workspace without
+losing performance is a possible later topic (phase 8), not part of the port
+itself.
 
 ---
 
@@ -2718,7 +2720,7 @@ the suites (section 3, item 8).
   the port 1.0 % faster in total, its D&C 2 % faster than the Fortran
   stage (section 6, "After phase 5"). Phase 5 complete.
 
-**Phase 6: 64-bit end to end** *(in progress: plan agreed, 6.0 to 6.3 done, 6.4 prepared)*
+**Phase 6: 64-bit end to end** *(done: 6.0 to 6.4)*
 
 What is left of the roadmap's line after phase 5: the "size guard" was
 `FortranStages`' check of every size against 32-bit Fortran integers,
@@ -2926,7 +2928,7 @@ Steps:
   Beyond that limit (n^2 / p > 2^31, e.g. p = 1, n = 46500: about 74 GiB
   for the solve, about 109 GiB with the check) only ILP64 runs, and LP64
   must stop at the 6.0 check: optional, if the workstation can hold it.
-  *(prepared; Kon's runs pending)*
+  *(done)*
   - Preparation (library): an LP64 build stopped at the D&C's limit only
     when the D&C started, after the scaling and the reduction (at n =
     46500 on one process about half an hour of work), and at the
@@ -3000,6 +3002,36 @@ Steps:
      fails at once with the D&C's message.
   Recorded: the RESULT lines (time, stage times, peak RSS, residual,
   orthogonality, digests).
+  Kon's runs (Linux workstation, ifx/icpx, MKL, Intel MPI; all three test
+  series pass with the sampled check; builds `ilp64-no-con` = ILP64 with
+  `-DEIGENEXA_FP_CONTRACT=OFF`, `lp64` = LP64 with the reference; both
+  `kernel=intel`, `contract=off`):
+  | run | build | p x threads | n | solve [s] | reduction / D&C / back-transf. [s] | peak RSS / process | residual | orthogonality | check |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 1 | ilp64-no-con | 2 x 4 (1 x 2) | 33000 | 1465.2 | 760.5 / 491.2 / 213.4 | 17081 MiB | 1.013e-14 | 8.496e-17 | computed, 15473.6 s |
+  | 2 | ilp64-no-con | 2 x 4 (1 x 2) | 33000 | 1463.7 | 759.0 / 490.9 / 213.6 | 17083 MiB | 1.106e-14 | 9.391e-17 | 8 random vectors, 2.7 s |
+  | 3 | lp64 | 2 x 4 (1 x 2) | 33000 | 1464.4 | 759.6 / 491.5 / 213.1 | 17080 MiB | 1.106e-14 | 9.391e-17 | 8 random vectors, 2.7 s |
+  | 4 | ilp64-no-con | 1 x 8 (1 x 1) | 46500 | 3232.7 | 2025.8 / 633.5 / 573.1 | 66555 MiB | 1.588e-14 | 9.519e-17 | 8 random vectors, 6.1 s |
+  - Beyond the int32 limit, both builds solve correctly: residual about
+    1e-14 and orthogonality about 1e-16, as at smaller n. In run 4 A, Z
+    (2.17e9 elements each) and the D&C's workspace exceed 2^31 elements;
+    LP64 cannot run it and now stops before the solve
+    (`penta_solver_lp64_limit`).
+  - LP64 and ILP64 give the same bits at n = 33000 (runs 1-3:
+    `digest_w=538c2933397f9896`, `digest_z=a7b86a90f28754cb`), as in step
+    6.2 at smaller n. With the computed check (run 1) the D&C's workspace
+    beyond 2^31 elements is verified directly, not only by the equality.
+  - The sampled check against the computed one at this size (runs 1 and
+    2, the same solution): 1.106e-14 against 1.013e-14 (+9 %), 9.391e-17
+    against 8.496e-17 (+11 %), in 2.7 s instead of 4.3 hours (10.6 times
+    the solve).
+  - Time and memory as estimated: run 1 took 1465 s (estimate about 25
+    minutes), run 4 3233 s (estimate about 70 minutes; 1 x 8 threads gives
+    103.7 nominal GFLOP/s against 81.8 for 2 x 4). Peak memory 4.1 local
+    blocks per process at n = 33000 (local block 4.07 GiB) and 4.0 at n =
+    46500 (16.2 GiB), as the estimate of 4.3.
+  - For phase 8: the reduction takes 52 % of the solve at n = 33000 on
+    2 x 4 and 63 % at n = 46500 on 1 x 8.
 
 
 **Phase 7: cleanup**: ~~remove the Fortran from the library build~~ (done
