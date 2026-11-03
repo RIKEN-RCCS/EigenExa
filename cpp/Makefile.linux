@@ -30,7 +30,7 @@ build-ilp64-no-con:
 	cmake --build build-ilp64-no-con -j
 
 install:
-	cmake --install build --prefix lib
+	cmake --install build-ilp64 --prefix lib
 
 clean:
 	rm -rf build-lp64
