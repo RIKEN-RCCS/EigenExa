@@ -32,6 +32,6 @@ build-ilp64-no-con:
 clean:
 	rm -rf build-lp64
 	rm -rf build-ilp64
-	em -rf build-ilp64-no-con
+	rm -rf build-ilp64-no-con
 
 .PHONY: all config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 build-ilp64-no-con test-ilp64 benchmark clean
