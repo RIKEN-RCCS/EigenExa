@@ -3037,7 +3037,7 @@ Steps:
     2 x 4 and 63 % at n = 46500 on 1 x 8.
 
 
-**Phase 7: a library to use** *(in progress: plan agreed, 7.0 done, 7.1 delivered)*
+**Phase 7: a library to use** *(in progress: plan agreed, 7.0 and 7.1 done, 7.2 delivered)*
 ~~Remove the Fortran from the library build~~ (done in step 5.9; the
 reference stays for the tests; the build flag `EIGENEXA_HAVE_FORTRAN_STAGES`
 went in step 6.1, D30). The phase makes the port usable as a library in
@@ -3072,7 +3072,7 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
   platform (macOS: Open MPI, OpenBLAS, ScaLAPACK, libomp; Linux: Intel
   MPI and MKL, LP64 and ILP64), in the README. CMake knows the libraries
   of `EigenExa::PentaSolver`; the README gives them as compiler flags.
-  *(delivered)*
+  *(done)*
   - `install()` (top-level `CMakeLists.txt`): `libEigenExaPenta.a` into
     `${CMAKE_INSTALL_LIBDIR}` (GNUInstallDirs: `lib`, `lib64` on some
     Linux distributions) and the public headers (`LocalLayout.hpp`,
@@ -3097,6 +3097,7 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
     2 processes, gives the exact extreme eigenvalues 2 - 2 cos(k pi / 301).
     The MKL and macOS lines are checked by Kon with the example's
     Makefile in step 7.2 (no MKL in the sandbox now).
+  Kon: review OK, all three test series pass.
 - 7.2 The example: `benchmark_sorbus/main.cpp` on `PentaSolver`, as
   `cpp/examples/example.cpp` (Kon: `git mv` / `git rm` of
   `benchmark_sorbus`): MPI, `PentaSolver solver(comm)`,
@@ -3104,6 +3105,31 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
   `LocalLayout`'s global indices (instead of `intDiv`), `solve()`, the
   time; with a plain Makefile against the install (7.1's link line), and
   also built by CMake in the tree, so that it compiles with every build.
+  *(delivered)*
+  - `examples/example.cpp` (class `Example`, public headers only): `n`
+    from the command line (default 10000, as `benchmark_sorbus`),
+    `MPI_Init_thread` with `MPI_THREAD_FUNNELED`, `PentaSolver solver(comm)`,
+    `solver.layout(n)`, A, Z of `layout.localSize()`, A's local part from
+    `globalRow` / `globalCol` (a symmetric matrix: a hash of the pair
+    {i, j} in [0, 1), where `benchmark_sorbus` filled `rand()` values
+    without symmetry), `solve()` between barriers, then the build
+    (`Version::buildInfo()`), the grid, the threads, the time and the
+    extreme eigenvalues. A check that needs no second solver: the sum of
+    the eigenvalues against the trace and the sum of their squares
+    against ||A||_F^2 (relative to n max |w| and n max |w|^2, tolerance
+    1e-10; about 1e-17 in the sandbox); exit code 1 if it fails.
+  - `examples/Makefile`: the README's link lines as targets (`linux`
+    with `INTEGERS=lp64|ilp64`, `ubuntu`, `mac`), `run` (4 processes x 2
+    threads, `N=10000`), `EIGENEXA=` the install prefix.
+  - `examples/CMakeLists.txt`: the target `example`, built in every
+    build (top-level `add_subdirectory(examples)`, outside the tests);
+    CTest `example.np1/2/4` (n = 300, the check must say ok).
+  - Checked in the sandbox: CTest `example.np*`, and the Makefile's
+    `ubuntu` target against an install (`cmake --install`), run on 2
+    processes with n = 1000. For Kon: the `linux` (LP64 and ILP64) and
+    `mac` targets, which also check the README's link lines of step 7.1;
+    `git rm -r benchmark_sorbus`.
+
 - 7.3 User documentation: the README for users first (what the library
   is, requirements, build and install without the reference, usage with
   the example, the interface: `PentaSolver`, `Options`, `LocalLayout` and

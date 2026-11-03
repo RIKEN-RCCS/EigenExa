@@ -240,7 +240,7 @@ Both concern only the reference, not the port.
 ## 6. Install and link
 
 ```sh
-cmake --install build --prefix $HOME/opt/eigenexa-penta
+cmake --install build --prefix lib
 ```
 
 installs the static library `lib/libEigenExaPenta.a` (`lib64/` on some Linux
@@ -266,7 +266,7 @@ compiled and linked with:
 
 The configure output names the math libraries the build found (`math
 backend`, the ScaLAPACK library or the MKL interface and BLACS). Examples,
-with `EIGENEXA = $(HOME)/opt/eigenexa-penta`:
+with `EIGENEXA = lib`:
 
 Linux, Intel oneAPI (icpx, Intel MPI, MKL; dynamic MKL as the CMake build,
 OpenMP-threaded MKL):
@@ -307,3 +307,10 @@ main: main.cpp
 ```
 
 With Xcode 15's linker, `-Wl,-ld_classic` may be needed (section 5).
+
+The example program `examples/example.cpp` (the smallest complete program:
+solver, layout, the local part of a matrix, `solve`, a check of the
+eigenvalues against the trace and the Frobenius norm) comes with a
+`Makefile` with these lines (`make linux`, `make ubuntu`, `make mac`, then
+`make run`; `EIGENEXA=...` for the install prefix). CMake also builds it in
+the build tree (`build/examples/example`), and CTest runs it (`example.np*`).

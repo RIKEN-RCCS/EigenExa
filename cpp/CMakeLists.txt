@@ -265,6 +265,7 @@ if(BUILD_TESTING)
     add_subdirectory(tests)
     add_subdirectory(benchmarks)
 endif()
+add_subdirectory(examples)    # built in every build (step 7.2)
 
 message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
