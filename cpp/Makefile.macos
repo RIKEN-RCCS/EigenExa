@@ -13,7 +13,10 @@ test:
 quicktest:
 	ctest --test-dir build --output-on-failure -E "(\.np[^123]\.threads)|(\.np..\.threads)"
 
+install:
+	cmake --install build --prefix lib
+
 clean:
 	rm -rf build
 
-.PHONY: all config build test clean
+.PHONY: all config build test install clean

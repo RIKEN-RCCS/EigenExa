@@ -29,9 +29,12 @@ build-ilp64-no-con:
 	CXX=icpx cmake -S . -B build-ilp64-no-con -DMPI_CXX_COMPILER=mpiicpx -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF -DEIGENEXA_FP_CONTRACT=OFF
 	cmake --build build-ilp64-no-con -j
 
+install:
+	cmake --install build --prefix lib
+
 clean:
 	rm -rf build-lp64
 	rm -rf build-ilp64
 	rm -rf build-ilp64-no-con
 
-.PHONY: all config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 build-ilp64-no-con test-ilp64 benchmark clean
+.PHONY: all config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 build-ilp64-no-con test-ilp64 benchmark install clean
