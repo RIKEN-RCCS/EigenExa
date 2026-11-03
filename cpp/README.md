@@ -311,6 +311,13 @@ With Xcode 15's linker, `-Wl,-ld_classic` may be needed (section 5).
 The example program `examples/example.cpp` (the smallest complete program:
 solver, layout, the local part of a matrix, `solve`, a check of the
 eigenvalues against the trace and the Frobenius norm) comes with a
-`Makefile` with these lines (`make linux`, `make ubuntu`, `make mac`, then
-`make run`; `EIGENEXA=...` for the install prefix). CMake also builds it in
-the build tree (`build/examples/example`), and CTest runs it (`example.np*`).
+`Makefile` with these lines (`make linux-mkl` (ILP64 by default,
+`INTEGERS=lp64` for an LP64 library), `make linux-generic`, `make macos`,
+then `make run`; `EIGENEXA=...` for the install prefix, default `../lib`).
+CMake also builds it in the build tree (`build/examples/example`), and CTest
+runs it (`example.np*`).
+
+A library linked with BLAS/LAPACK/ScaLAPACK of the other integer width (an
+ILP64 build with LP64 MKL, or the other way round) stops when the solver is
+created, with a message naming the library and the fix, instead of crashing
+later (`ProcessGrid` checks LAPACK, BLACS and ScaLAPACK; design D32).

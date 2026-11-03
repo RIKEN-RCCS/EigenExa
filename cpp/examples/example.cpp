@@ -92,6 +92,16 @@ public:
             std::vector<double> z(static_cast<std::size_t>(layout.localSize()));
             std::vector<double> w(static_cast<std::size_t>(n));
 
+            // The build (LP64 or ILP64) first, so that it shows even if the
+            // solve fails.
+            if (rank == 0)
+            {
+                std::printf("%s: n = %lld on %d process(es) (grid %d x %d), %d thread(s) each\n",
+                            EigenExa::Version::buildInfo().c_str(), static_cast<long long>(n), processes,
+                            layout.gridRows(), layout.gridCols(), omp_get_max_threads());
+                std::fflush(stdout);
+            }
+
             // 3. This process's part of A; on the way, its share of the
             //    trace and of the squared Frobenius norm.
             double sums[2] = {0.0, 0.0};
@@ -132,9 +142,6 @@ public:
             result = passed ? 0 : 1;
             if (rank == 0)
             {
-                std::printf("%s: n = %lld on %d process(es) (grid %d x %d), %d thread(s) each\n",
-                            EigenExa::Version::buildInfo().c_str(), static_cast<long long>(n), processes,
-                            layout.gridRows(), layout.gridCols(), omp_get_max_threads());
                 std::printf("Time elapsed: %.0f ms\n", 1e3 * seconds);
                 std::printf("Eigenvalues: smallest %.15g, largest %.15g\n", w.front(), w.back());
                 std::printf("Check: sum of eigenvalues vs trace %.1e, sum of squares vs ||A||_F^2 %.1e "

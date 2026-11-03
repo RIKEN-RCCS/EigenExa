@@ -5,6 +5,7 @@
 #include "ProcessGrid.hpp"
 
 #include "EigenExa/Log.hpp"
+#include "IntegerWidth.hpp"
 
 #include <string>
 
@@ -77,6 +78,8 @@ ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
     // itself: only its processes take part, and BLACS ranks are ranks in
     // m_comm (unlike the reference, which maps ranks of MPI_COMM_WORLD).
     // BLACS fills the grid in the same order as rankOf().
+    // First the integer width of the linked LAPACK and BLACS (D32).
+    IntegerWidth::checkLapackAndBlacs(m_comm);
     m_blacsContext = static_cast<Lapack::Int>(MPI_Comm_c2f(m_comm));
     const Lapack::Int nprow = m_rows;
     const Lapack::Int npcol = m_cols;
@@ -94,6 +97,7 @@ ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
                       std::to_string(m_cols),
                   m_comm, 1);
     }
+    IntegerWidth::checkScalapack(m_blacsContext, m_comm);
 }
 
 ProcessGrid::~ProcessGrid()

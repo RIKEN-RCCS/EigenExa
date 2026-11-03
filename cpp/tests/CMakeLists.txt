@@ -135,6 +135,11 @@ target_link_libraries(test_verification PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(verification test_verification)
 
 # --- Digests of results, to compare builds bit for bit (support/Digest.hpp; step 6.2).
+# --- The integer width of the linked libraries (src/IntegerWidth.hpp; D32).
+add_executable(test_integer_width test_integer_width.cpp)
+target_link_libraries(test_integer_width PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(integer_width test_integer_width)
+
 add_executable(test_digest test_digest.cpp)
 target_link_libraries(test_digest PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(digest test_digest)

@@ -211,6 +211,7 @@ add_library(EigenExaPenta
     src/BlockCyclic.cpp
     src/CachePadding.cpp
     src/DivideAndConquer.cpp
+    src/IntegerWidth.cpp
     src/LocalLayout.cpp
     src/Log.cpp
     src/MPI.cpp

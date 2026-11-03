@@ -1,8 +1,9 @@
 # The example against an installed EigenExa::PentaSolver (cmake --install;
 # README, section 6). Targets per platform, as the README's link lines:
 #
-#   make linux-mkl       Intel oneAPI: icpx, Intel MPI, MKL (dynamic; INTEGERS=ilp64
-#                        for a library configured with -DEIGENEXA_ILP64=ON)
+#   make linux-mkl       Intel oneAPI: icpx, Intel MPI, MKL (dynamic; ILP64 as the
+#                        library installed by ../Makefile.linux; INTEGERS=lp64 for
+#                        a library configured without -DEIGENEXA_ILP64=ON)
 #   make linux-generic   GCC, Open MPI, OpenBLAS and ScaLAPACK (Ubuntu's packages)
 #   make macos           Homebrew: GCC, Open MPI, OpenBLAS, ScaLAPACK
 #   make run             4 processes, 2 threads each, n = 10000
@@ -13,7 +14,7 @@
 # $(MKLROOT)/lib/intel64 with older oneAPI versions).
 
 EIGENEXA ?= ../lib
-INTEGERS ?= lp64
+INTEGERS ?= ilp64
 N        ?= 10000
 
 FLAGS    = -std=c++20 -O3 -I$(EIGENEXA)/include -DOMPI_SKIP_MPICXX -DMPICH_SKIP_MPICXX

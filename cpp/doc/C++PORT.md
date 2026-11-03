@@ -1035,6 +1035,33 @@ back-transformation works on the local rows and columns).
 `test_divide_and_conquer` compares Z's local part with the reference's
 and requires the rest of the array to be unchanged by the redistribution;
 the solve against eigen_dcx compares the local part.
+
+
+### D32. The integer width of the linked libraries is checked at run time. **Agreed** (step 7.2)
+
+A library built for one integer width (`Lapack::Int`, D5) and linked with
+BLAS/LAPACK/ScaLAPACK of the other does not fail cleanly. 32-bit
+arguments read as 64-bit ones take garbage in their upper half, and a
+32-bit integer returned where 64 bits are read takes garbage in its upper
+half (`idamax_`); 64-bit arguments read as 32-bit ones survive by accident
+on little-endian machines (their lower half is the value). Found in step
+7.2: Kon's installed ILP64 library, linked by the example's Makefile with
+LP64 MKL, crashed in `DivideAndConquer::deflate` (the first `idamax_`)
+even for n = 100, after a reduction that happened to work.
+
+Decision (Kon): `ProcessGrid`'s constructor checks the width of each
+library it is about to use and fails through `Log::fail` with a message
+naming the library and the fix: LAPACK (`ilaver_`) and BLACS
+(`blacs_pinfo_`) before `blacs_gridinit_`, ScaLAPACK (`descinit_` on the
+new grid) after it (class `IntegerWidth`). Each probe passes its integer
+outputs as 8-byte slots filled with a marker: a 32-bit library writes the
+first 4 bytes, a 64-bit one all 8 (the descriptor of `descinit_`: 36 or 72
+bytes); inputs sit in 8-byte slots whose upper half is 0, which a library
+of either width reads as the same value. So a probe is safe with either
+width. A library that writes nothing (unknown width) passes. BLAS is not
+probed separately: MKL's `mkl_intel_lp64`/`_ilp64` and OpenBLAS are BLAS
+and LAPACK in one library. Cost: three calls when a solver (its grid) is
+created.
 ---
 
 ## 3. Testing strategy
@@ -3129,6 +3156,25 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
     processes with n = 1000. For Kon: the `linux` (LP64 and ILP64) and
     `mac` targets, which also check the README's link lines of step 7.1;
     `git rm -r benchmark_sorbus`.
+  - Kon: targets renamed (`linux-mkl`, `linux-generic`, `macos`, binary
+    `example.elf`), the default prefix in the repository (`lib`, installed
+    by `make install` of `Makefile.linux` (ILP64) and `Makefile.macos`).
+    The example runs on macOS; on Linux it crashed in
+    `DivideAndConquer::deflate` even for n = 100: the installed library is
+    ILP64, the Makefile linked LP64 MKL (`INTEGERS=lp64`). Hence D32.
+  - Follow-up (delivered): `INTEGERS` defaults to `ilp64` (the library
+    `Makefile.linux` installs); the example prints its build line before
+    the solve; D32: `IntegerWidth` (new, `src/IntegerWidth.{hpp,cpp}`),
+    called by `ProcessGrid`; `ilaver_` and `blacs_pinfo_` declared in
+    `Lapack.hpp`. Test `test_integer_width` (new; CTest `integer_width.np*`):
+    the three probes report `sizeof(Lapack::Int)` in a correctly linked
+    build (a wrongly linked one cannot be built on purpose). Sandbox: 4
+    bytes for all three with OpenBLAS and ScaLAPACK; the LAPACK probe on
+    its own against Ubuntu's 64-bit OpenBLAS (`libopenblas64`) gives 8
+    (major version 3 written as 8 bytes) and against the 32-bit one 4 (the
+    upper 4 bytes keep the marker). For Kon: the example with
+    `INTEGERS=lp64` against the ILP64 install must now stop with D32's
+    message.
 
 - 7.3 User documentation: the README for users first (what the library
   is, requirements, build and install without the reference, usage with

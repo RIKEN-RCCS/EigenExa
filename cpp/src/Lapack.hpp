@@ -89,6 +89,9 @@ extern "C"
 
 // ---- BLACS -----------------------------------------------------------------
 
+/// BLACS_PINFO: this process's number and the number of processes (IntegerWidth's BLACS probe).
+void blacs_pinfo_(Lapack::Int* mypnum, Lapack::Int* nprocs);
+
 /// BLACS_GRIDINIT: creates a process grid in the system context `ictxt`.
 void blacs_gridinit_(Lapack::Int* ictxt, const char* order, const Lapack::Int* nprow,
                      const Lapack::Int* npcol, std::size_t orderLength);
@@ -201,6 +204,9 @@ void dger_(const Lapack::Int* m, const Lapack::Int* n, const double* alpha, cons
            const Lapack::Int* incx, const double* y, const Lapack::Int* incy, double* a, const Lapack::Int* lda);
 
 // ---- LAPACK ----------------------------------------------------------------
+
+/// ILAVER: LAPACK's version (IntegerWidth's LAPACK probe).
+void ilaver_(Lapack::Int* major, Lapack::Int* minor, Lapack::Int* patch);
 
 /// DLAMCH: machine parameters ('E': the relative machine precision, eps).
 double dlamch_(const char* cmach, std::size_t cmachLength);
