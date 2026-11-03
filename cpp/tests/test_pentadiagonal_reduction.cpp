@@ -93,8 +93,8 @@
  * The test class derives from PentadiagonalReduction: the port's parts and
  * buffers are its protected members.
  *
- * Needs the Fortran stages (builds with the reference). Returns 0 on every
- * rank if all checks pass.
+ * Built only with the reference (EIGENEXA_WITH_REFERENCE). Returns 0 on
+ * every rank if all checks pass.
  */
 #include "Checks.hpp"
 #include "EigenExa/Config.hpp"

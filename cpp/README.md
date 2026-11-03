@@ -18,10 +18,11 @@ The module files (`*.mod`) are specific to the Fortran compiler. The reference
 must be built with the same Fortran compiler CMake uses below (gfortran on
 macOS, ifx on the cluster).
 
-Until all stages are ported, the library itself calls the reference's stages
-(doc/C++PORT.md, D14). Their module files (`eigen_prd_mod.mod`, ...) are not
-installed; CMake takes them from the reference's build directory `src/`
-(option `EIGENEXA_REFERENCE_BUILD_DIR`), so keep that build.
+The library itself needs no Fortran. The tests call the reference's stages
+one by one (through `tests/reference/ReferenceShim.f90`); their module files
+(`eigen_prd_mod.mod`, ...) are not installed, so CMake takes them from the
+reference's build directory `src/` (option `EIGENEXA_REFERENCE_BUILD_DIR`):
+keep that build.
 
 The reference's C++ part includes `cblas.h` and `lapacke.h` (unless built
 with MKL). If they are not on the default include path, pass their directory
@@ -99,8 +100,9 @@ The BLACS library is chosen to match the MPI library found
 
 ILP64 builds cannot link the reference: the reference uses the LP64 MKL
 libraries, and LP64 and ILP64 MKL cannot be linked into one executable. So
-until all stages are ported, `PentaSolver::solve` works only in LP64 builds
-(an ILP64 build fails with a clear message).
+ILP64 builds have no comparisons with the reference
+(`-DEIGENEXA_WITH_REFERENCE=OFF`); the solver itself and its accuracy tests
+work in every build.
 
 ## 3. Benchmarks
 

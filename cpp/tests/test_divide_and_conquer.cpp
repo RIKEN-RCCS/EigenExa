@@ -12,11 +12,11 @@
  * dc_redist2) are called through the test shim, on the threads the
  * reference uses: my_pdlaedz and my_pdlaed3 on all threads of a parallel
  * region of their own (in the reference: regions in my_pdlaed0 and
- * my_pdlaed1), the others on the main thread. As the port's parts are
- * added, they run before the reference's on copies of their inputs and are
- * compared bit for bit (doc/C++PORT.md, phase 5).
+ * my_pdlaed1), the others on the main thread. The port's parts run before
+ * the reference's on copies of their inputs and are compared bit for bit
+ * (doc/C++PORT.md, phase 5).
  *
- * Checks so far (steps 5.0 to 5.8):
+ * Checks (steps 5.0 to 5.9, 6.3):
  *  - the driver's eigenvalues, its Z (the whole local array, padding
  *    included) and its info equal those of eigen_dcx called as a whole
  *    (eigenexa_reference_dcx), bit for bit;
@@ -68,8 +68,8 @@
  * port's solve as a whole (maximum over the processes): the baseline of
  * step 5.0 and the port's times.
  *
- * Needs the Fortran stages (builds with the reference). Returns 0 on every
- * rank if all checks pass.
+ * Built only with the reference (EIGENEXA_WITH_REFERENCE). Returns 0 on
+ * every rank if all checks pass.
  */
 #include "Checks.hpp"
 #include "EigenExa/LocalLayout.hpp"

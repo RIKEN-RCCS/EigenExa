@@ -34,8 +34,8 @@
  * CTest also runs it with 2 OpenMP threads per process, and on 5 processes
  * (a 1 x 5 grid, where the reference gathers with MPI_Allgatherv).
  *
- * Needs the Fortran stages (builds with the reference). Returns 0 on every
- * rank if all checks pass.
+ * Built only with the reference (EIGENEXA_WITH_REFERENCE). Returns 0 on
+ * every rank if all checks pass.
  */
 #include "BackTransformation.hpp"
 #include "Checks.hpp"

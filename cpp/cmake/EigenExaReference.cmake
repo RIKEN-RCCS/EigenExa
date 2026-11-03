@@ -68,7 +68,7 @@ endif()
 
 # The reference's C++ part also calls LAPACK's DLANST/SLANST by the C names
 # `dlanst`/`slanst` (no trailing underscore). MKL exports these, OpenBLAS does
-# not; then src/fortran/ReferenceLapackAliases.f90 provides them, in a small
+# not; then tests/reference/ReferenceLapackAliases.f90 provides them, in a small
 # static library that is linked right after the reference (so the link order
 # is always right, whoever links the reference).
 include(CheckFunctionExists)
@@ -82,7 +82,7 @@ unset(CMAKE_REQUIRED_LIBRARIES)
 set(_ref_aliases "")
 if(NOT EIGENEXA_LAPACK_HAS_C_DLANST)
     add_library(eigenexa_reference_lapack_aliases STATIC
-        "${PROJECT_SOURCE_DIR}/src/fortran/ReferenceLapackAliases.f90")
+        "${PROJECT_SOURCE_DIR}/tests/reference/ReferenceLapackAliases.f90")
     set_target_properties(eigenexa_reference_lapack_aliases PROPERTIES
         Fortran_MODULE_DIRECTORY "${PROJECT_BINARY_DIR}/fortran-modules/aliases")
     target_link_libraries(eigenexa_reference_lapack_aliases PRIVATE EigenExa::Math)

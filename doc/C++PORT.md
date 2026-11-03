@@ -648,8 +648,8 @@ Decision:
    comparison would be lost for the whole port.
 3. **Architecture flags** (`-march=native`, `-xHost`, ...) stay the user's
    choice through `CMAKE_CXX_FLAGS` for now; without them x86-64 code has
-   no FMA at all. A proper option and its measurement come with our own
-   compute kernels (phase 4) or the cleanup (phase 7).
+   no FMA at all. A proper option and its measurement come in phase 8
+   (Kon, phase 7 plan; first planned for phase 4 or 7).
 4. **Porting rule**: contraction can break exact cancellation and symmetry
    (`x*x - y*y` with `x == y` becomes `fma(x, x, -(y*y))`, the rounding
    error of `y*y`, possibly negative; `a*b + c*d` becomes `fma(a, b,
@@ -3034,10 +3034,55 @@ Steps:
     2 x 4 and 63 % at n = 46500 on 1 x 8.
 
 
-**Phase 7: cleanup**: ~~remove the Fortran from the library build~~ (done
-in step 5.9; the reference stays for the tests), port the benchmark, user
-documentation. (The build flag `EIGENEXA_HAVE_FORTRAN_STAGES` goes in
-step 6.1, D30.)
+**Phase 7: a library to use** *(in progress: plan agreed, 7.0 delivered)*
+~~Remove the Fortran from the library build~~ (done in step 5.9; the
+reference stays for the tests; the build flag `EIGENEXA_HAVE_FORTRAN_STAGES`
+went in step 6.1, D30). The phase makes the port usable as a library in
+Kon's projects: nothing left of the port's scaffolding, an install with a
+documented link line, Kon's example program on the new interface, and
+documentation for users. Kon's answers to the plan: his project builds
+with plain Makefiles, so a documented link line suffices (no CMake package
+config, no pkg-config for now); `benchmark_sorbus` moves to
+`cpp/examples/` as `example`; the architecture flags and the FMA settings
+go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
+
+- 7.0 Leftovers, no change of behaviour.
+  *(delivered)*
+  - `ReferenceLapackAliases.f90` moved from `src/fortran/` to
+    `tests/reference/` (it serves only the reference; the README already
+    said it was there); `src/` has no Fortran any more (Kon: `git rm` of
+    the old file). `cmake/EigenExaReference.cmake` builds it from there.
+  - Stale comments: "Needs the Fortran stages" in the lockstep tests of
+    the back-transformation, the reduction and the D&C ("Built only with
+    the reference"); the D&C test's "checks so far"; the option
+    `EIGENEXA_WITH_REFERENCE` ("for the stages not ported yet"); the
+    README on the stages' module files (the tests' shim needs them, not
+    the library) and on ILP64 ("`solve` works only in LP64 builds").
+  - D24 (the reduction's parts open their own parallel regions) is in
+    the code since phase 4 and still **Proposed**: for Kon to agree.
+- 7.1 Install and link line: CMake `install()` of the library and the
+  public headers (with the generated `Config.hpp`), and the link line of
+  a program built with a plain Makefile against the install, per
+  platform (macOS: Open MPI, OpenBLAS, ScaLAPACK, libomp; Linux: Intel
+  MPI and MKL, LP64 and ILP64), in the README. CMake knows the libraries
+  of `EigenExa::PentaSolver`; the README gives them as compiler flags.
+- 7.2 The example: `benchmark_sorbus/main.cpp` on `PentaSolver`, as
+  `cpp/examples/example.cpp` (Kon: `git mv` / `git rm` of
+  `benchmark_sorbus`): MPI, `PentaSolver solver(comm)`,
+  `solver.layout(n)`, a symmetric test matrix filled through
+  `LocalLayout`'s global indices (instead of `intDiv`), `solve()`, the
+  time; with a plain Makefile against the install (7.1's link line), and
+  also built by CMake in the tree, so that it compiles with every build.
+- 7.3 User documentation: the README for users first (what the library
+  is, requirements, build and install without the reference, usage with
+  the example, the interface: `PentaSolver`, `Options`, `LocalLayout` and
+  the distribution, what `solve()` destroys and returns, failures through
+  `Log::fail`, the same number of threads everywhere, LP64 limits against
+  ILP64; performance advice: processes times threads), the developer part
+  (reference, bit-for-bit tests, benchmarks) second. Doxygen comments of
+  the public headers reviewed (no HTML).
+- 7.4 Closing: the tested configurations, "Work in progress" removed, a
+  version number, a review of the public headers with Kon.
 
 **Phase 8: optimisation**: changes that only make the port faster (or
 leaner), each measured and agreed with Kon, once the whole solver is C++
@@ -3055,7 +3100,9 @@ they are found:
 - `CachePadding`: its cache parameters look tuned for Fujitsu processors
   (doc of `CachePadding.hpp`); measure on x86;
 - release builds: architecture flags (`-march=native`, `-xHost`), which
-  bring FMA and wider vectors (D18, point 3);
+  bring FMA and wider vectors, as a CMake option, measured, with the FMA
+  contraction default reconsidered (D18, points 2 and 3; moved here from
+  phase 7, Kon);
 - MPI: Intel MPI's `MPI_Allreduce` for vectors above about 1M doubles on
   the workstation (D16; `I_MPI_ADJUST_ALLREDUCE`).
 - reduction, `compute_u` (from 4.3, D23; numerics rather than speed, but

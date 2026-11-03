@@ -39,7 +39,7 @@ option(EIGENEXA_ILP64
     "Link BLAS/LAPACK/ScaLAPACK with 64-bit integers (ILP64). MKL backend only." OFF)
 
 option(EIGENEXA_WITH_REFERENCE
-    "Use the Fortran reference EigenExa (built with autotools from ../src): for the stages not ported yet and for comparison in the tests" ON)
+    "Use the Fortran reference EigenExa (built with autotools from ../src) for the comparisons in the tests and benchmarks" ON)
 
 set(EIGENEXA_REFERENCE_PREFIX "${PROJECT_SOURCE_DIR}/.." CACHE PATH
     "Install prefix of the Fortran reference (contains lib/libEigenExa.a and include/*.mod)")
