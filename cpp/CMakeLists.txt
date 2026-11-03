@@ -236,6 +236,24 @@ target_link_libraries(EigenExaPenta PUBLIC
 target_compile_definitions(EigenExaPenta PUBLIC MPICH_SKIP_MPICXX OMPI_SKIP_MPICXX)
 
 # ---------------------------------------------------------------------------
+# Install (step 7.1): the static library and the public headers, with the
+# generated Config.hpp. Programs link it with a plain command line (README,
+# section 6); no CMake package configuration for now.
+# ---------------------------------------------------------------------------
+
+include(GNUInstallDirs)
+install(TARGETS EigenExaPenta ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+                              LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+set(EIGENEXA_PUBLIC_HEADERS
+    "${PROJECT_SOURCE_DIR}/include/EigenExa/LocalLayout.hpp"
+    "${PROJECT_SOURCE_DIR}/include/EigenExa/Log.hpp"
+    "${PROJECT_SOURCE_DIR}/include/EigenExa/PentaSolver.hpp"
+    "${PROJECT_SOURCE_DIR}/include/EigenExa/Types.hpp"
+    "${PROJECT_SOURCE_DIR}/include/EigenExa/Version.hpp"
+    "${PROJECT_BINARY_DIR}/include/EigenExa/Config.hpp")
+install(FILES ${EIGENEXA_PUBLIC_HEADERS} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/EigenExa")
+
+# ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 
@@ -257,3 +275,4 @@ message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS} (oversubscri
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")
 message(STATUS "EigenExa: MPI large count = ${EIGENEXA_HAVE_MPI_LARGE_COUNT}")
 message(STATUS "EigenExa: large tests     = ${EIGENEXA_LARGE_TESTS}")
+message(STATUS "EigenExa: install prefix  = ${CMAKE_INSTALL_PREFIX}")

@@ -809,7 +809,7 @@ does not touch, bit for bit equal to the reference's; the port's e and c
 must be finite. (In these pairs u_0 is already exactly 0 after the second
 pass, so only sigma_0 and beta_0 change.)
 
-### D24. The reduction's parts open their own parallel regions; communication between them. **Proposed** (step 4.4)
+### D24. The reduction's parts open their own parallel regions; communication between them. **Agreed** (step 4.4; agreed in step 7.0)
 
 The reference runs the whole reduction in one OpenMP parallel region
 (`eigen_prd_stub`): every part is called by all threads, the master thread
@@ -836,6 +836,9 @@ threads of a region is that of the reference's region
 The lockstep test follows the same structure: its driver runs on the main
 thread, and the reference's parts that `eigen_prd_body` calls from all
 threads run on all threads of a region of their own (step 4.4).
+
+Agreed by Kon (step 7.0): reasonable for now; one region for the whole
+reduction is noted as a candidate for phase 8.
 
 ### D25. The D&C keeps the reference's block-cyclic layout and its library calls. **Agreed** (Phase 5 plan)
 
@@ -3034,7 +3037,7 @@ Steps:
     2 x 4 and 63 % at n = 46500 on 1 x 8.
 
 
-**Phase 7: a library to use** *(in progress: plan agreed, 7.0 delivered)*
+**Phase 7: a library to use** *(in progress: plan agreed, 7.0 done, 7.1 delivered)*
 ~~Remove the Fortran from the library build~~ (done in step 5.9; the
 reference stays for the tests; the build flag `EIGENEXA_HAVE_FORTRAN_STAGES`
 went in step 6.1, D30). The phase makes the port usable as a library in
@@ -3047,7 +3050,7 @@ config, no pkg-config for now); `benchmark_sorbus` moves to
 go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
 
 - 7.0 Leftovers, no change of behaviour.
-  *(delivered)*
+  *(done)*
   - `ReferenceLapackAliases.f90` moved from `src/fortran/` to
     `tests/reference/` (it serves only the reference; the README already
     said it was there); `src/` has no Fortran any more (Kon: `git rm` of
@@ -3059,13 +3062,41 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
     README on the stages' module files (the tests' shim needs them, not
     the library) and on ILP64 ("`solve` works only in LP64 builds").
   - D24 (the reduction's parts open their own parallel regions) is in
-    the code since phase 4 and still **Proposed**: for Kon to agree.
+    the code since phase 4 and was still **Proposed**: agreed by Kon, with
+    one region for the whole reduction as a candidate for phase 8.
+  Kon: review OK, all three test series pass; `git rm` of the old file
+  done; the documents moved to `cpp/doc/` (Kon).
 - 7.1 Install and link line: CMake `install()` of the library and the
   public headers (with the generated `Config.hpp`), and the link line of
   a program built with a plain Makefile against the install, per
   platform (macOS: Open MPI, OpenBLAS, ScaLAPACK, libomp; Linux: Intel
   MPI and MKL, LP64 and ILP64), in the README. CMake knows the libraries
   of `EigenExa::PentaSolver`; the README gives them as compiler flags.
+  *(delivered)*
+  - `install()` (top-level `CMakeLists.txt`): `libEigenExaPenta.a` into
+    `${CMAKE_INSTALL_LIBDIR}` (GNUInstallDirs: `lib`, `lib64` on some
+    Linux distributions) and the public headers (`LocalLayout.hpp`,
+    `Log.hpp`, `PentaSolver.hpp`, `Types.hpp`, `Version.hpp` and the
+    generated `Config.hpp`) into `include/EigenExa/`; the list of headers
+    is `EIGENEXA_PUBLIC_HEADERS`. The configure output shows the install
+    prefix.
+  - Test `install_tree` (new, `tests/install/CheckInstall.cmake`, run
+    with `cmake -P`): `cmake --install` into `build/install-check`; the
+    library and every public header are there; every installed header
+    compiles on its own (`-fsyntax-only`) with only the installed include
+    directory and MPI's on the include path. The headers also compile as
+    C++17 (checked once in the sandbox; the README says C++17 or later).
+  - README, new section 6 "Install and link": what is installed, the
+    rules of a program's link line (the same MPI and compiler family, the
+    OpenMP flag when linking, ScaLAPACK and BLAS/LAPACK after
+    `-lEigenExaPenta`, the integer interface of the build), and Makefile
+    lines for Linux with oneAPI and MKL (LP64; ILP64 by the library names),
+    Linux with GCC, Open MPI, OpenBLAS and ScaLAPACK, and macOS with
+    Homebrew. Checked in the sandbox: a small program (n = 300, the 1-2-1
+    matrix) built against the installed tree with the Ubuntu line, run on
+    2 processes, gives the exact extreme eigenvalues 2 - 2 cos(k pi / 301).
+    The MKL and macOS lines are checked by Kon with the example's
+    Makefile in step 7.2 (no MKL in the sandbox now).
 - 7.2 The example: `benchmark_sorbus/main.cpp` on `PentaSolver`, as
   `cpp/examples/example.cpp` (Kon: `git mv` / `git rm` of
   `benchmark_sorbus`): MPI, `PentaSolver solver(comm)`,
@@ -3105,6 +3136,9 @@ they are found:
   phase 7, Kon);
 - MPI: Intel MPI's `MPI_Allreduce` for vectors above about 1M doubles on
   the workstation (D16; `I_MPI_ADJUST_ALLREDUCE`).
+- reduction (D24, Kon in step 7.0): one OpenMP parallel region for the
+  whole reduction, as the reference, instead of one per part, if the
+  region starts are measurable;
 - reduction, `compute_u` (from 4.3, D23; numerics rather than speed, but
   it also breaks the bitwise equality): a numerical-rank threshold instead
   of the exact tests, i.e. drop the second reflector when the final s22

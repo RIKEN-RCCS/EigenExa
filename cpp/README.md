@@ -236,3 +236,74 @@ detects this and then adds two forwarding functions
 (`tests/reference/ReferenceLapackAliases.f90`) to the tests. Likewise, if the
 LAPACK found lacks LAPACKE (e.g. Ubuntu's OpenBLAS), `liblapacke` is added.
 Both concern only the reference, not the port.
+
+## 6. Install and link
+
+```sh
+cmake --install build --prefix $HOME/opt/eigenexa-penta
+```
+
+installs the static library `lib/libEigenExaPenta.a` (`lib64/` on some Linux
+distributions) and the public headers `include/EigenExa/*.hpp`. The reference
+is not needed for this: a build configured with
+`-DEIGENEXA_WITH_REFERENCE=OFF` installs the same library. The install prefix
+can also be set when configuring (`-DCMAKE_INSTALL_PREFIX=...`; the configure
+output shows it).
+
+A program includes `EigenExa/PentaSolver.hpp` (C++17 or later) and is
+compiled and linked with:
+
+- the same MPI and the same C++ compiler family as the library (its OpenMP
+  runtime: GCC's `libgomp`, Intel's `libiomp5`), through the MPI compiler
+  wrapper;
+- the OpenMP flag also when linking (`-fopenmp`, `-qopenmp` with icpx);
+- after `-lEigenExaPenta`: ScaLAPACK, then BLAS/LAPACK (with MKL: ScaLAPACK,
+  the MKL libraries and MKL's BLACS for the MPI used), with the same
+  integer interface as the library (LP64, or ILP64 if it was configured
+  with `-DEIGENEXA_ILP64=ON`; `EigenExa::Version::buildInfo()` says which);
+- optionally `-DOMPI_SKIP_MPICXX -DMPICH_SKIP_MPICXX`, which keep MPI's
+  deprecated C++ bindings (and their warnings) out of `mpi.h`.
+
+The configure output names the math libraries the build found (`math
+backend`, the ScaLAPACK library or the MKL interface and BLACS). Examples,
+with `EIGENEXA = $(HOME)/opt/eigenexa-penta`:
+
+Linux, Intel oneAPI (icpx, Intel MPI, MKL; dynamic MKL as the CMake build,
+OpenMP-threaded MKL):
+
+```make
+CXXFLAGS = -std=c++20 -O3 -qopenmp -I$(EIGENEXA)/include
+MKL      = -L$(MKLROOT)/lib -lmkl_scalapack_lp64 -Wl,--no-as-needed \
+           -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core -lmkl_blacs_intelmpi_lp64 \
+           -liomp5 -lpthread -lm -ldl
+main: main.cpp
+	mpiicpx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta $(MKL)
+```
+
+For an ILP64 build, `_ilp64` instead of `_lp64` in the three MKL library
+names. Older oneAPI versions keep the libraries in `$(MKLROOT)/lib/intel64`.
+Static MKL works too (`-Wl,--start-group ... -Wl,--end-group` with the `.a`
+files); Intel's link line advisor gives the line for other combinations.
+
+Linux, GCC, Open MPI, OpenBLAS and ScaLAPACK (Ubuntu's packages; tested in
+Claude's sandbox):
+
+```make
+CXXFLAGS = -std=c++20 -O3 -fopenmp -I$(EIGENEXA)/include
+main: main.cpp
+	mpicxx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta \
+	       -lscalapack-openmpi -lopenblas
+```
+
+macOS, Homebrew (GCC, Open MPI, OpenBLAS, ScaLAPACK; Open MPI's `mpicxx`
+using Homebrew's `g++`, e.g. `OMPI_CXX=g++-16`):
+
+```make
+CXXFLAGS = -std=c++20 -O3 -fopenmp -I$(EIGENEXA)/include
+main: main.cpp
+	mpicxx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta \
+	       -L$(shell brew --prefix scalapack)/lib -lscalapack \
+	       -L$(shell brew --prefix openblas)/lib -lopenblas
+```
+
+With Xcode 15's linker, `-Wl,-ld_classic` may be needed (section 5).

@@ -177,6 +177,27 @@ if(EIGENEXA_WITH_REFERENCE)
     eigenexa_add_mpi_test(reference_grid test_reference_grid)
 endif()
 
+# --- The install tree (step 7.1): `cmake --install` into the build
+# directory, the library and the public headers there, every header
+# compiling on its own against the installed include directory and MPI's.
+set(_eigenexa_installed_headers "")
+foreach(header IN LISTS EIGENEXA_PUBLIC_HEADERS)
+    get_filename_component(name "${header}" NAME)
+    list(APPEND _eigenexa_installed_headers "${name}")
+endforeach()
+string(REPLACE ";" "\\;" _eigenexa_installed_headers "${_eigenexa_installed_headers}")
+string(REPLACE ";" "\\;" _eigenexa_mpi_include_dirs "${MPI_CXX_INCLUDE_DIRS}")
+add_test(NAME install_tree
+         COMMAND ${CMAKE_COMMAND}
+                 -DBUILD_DIR=${PROJECT_BINARY_DIR}
+                 -DPREFIX=${PROJECT_BINARY_DIR}/install-check
+                 -DLIBRARY=$<TARGET_FILE_NAME:EigenExaPenta>
+                 -DHEADERS=${_eigenexa_installed_headers}
+                 -DCXX=${CMAKE_CXX_COMPILER}
+                 -DMPI_INCLUDE_DIRS=${_eigenexa_mpi_include_dirs}
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/install/CheckInstall.cmake")
+set_tests_properties(install_tree PROPERTIES TIMEOUT 120)
+
 # --- PentaSolver (include/EigenExa/PentaSolver.hpp): accurate in every build,
 # identical to the reference's eigen_sx where it is available (step 1.5; all
 # stages C++ since step 5.9, in every build since step 6.1).
