@@ -3087,7 +3087,7 @@ Steps:
     2 x 4 and 63 % at n = 46500 on 1 x 8.
 
 
-**Phase 7: a library to use** *(in progress: plan agreed, 7.0 to 7.2 done, 7.3 delivered)*
+**Phase 7: a library to use** *(in progress: plan agreed, 7.0 to 7.3 done, 7.4 delivered)*
 ~~Remove the Fortran from the library build~~ (done in step 5.9; the
 reference stays for the tests; the build flag `EIGENEXA_HAVE_FORTRAN_STAGES`
 went in step 6.1, D30). The phase makes the port usable as a library in
@@ -3219,7 +3219,7 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
   ILP64; performance advice: processes times threads), the developer part
   (reference, bit-for-bit tests, benchmarks) second. Doxygen comments of
   the public headers reviewed (no HTML).
-  *(delivered)*
+  *(done)*
   - README rewritten, users first. Sections 1-5 for users: requirements
     (C++20 compiler with OpenMP, MPI with at least `MPI_THREAD_FUNNELED`,
     MKL or OpenBLAS with ScaLAPACK, CMake; Python and the reference only
@@ -3255,8 +3255,26 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
     `-Wall -Wextra`) against an install from a build with
     `-DEIGENEXA_WITH_REFERENCE=OFF -DBUILD_TESTING=OFF` (which builds the
     library and the example only) and run on 2 processes.
+  Kon: cosmetic edits of the README (math in backticks, "GNU/Linux",
+  Debian 13 in the tested configurations); all three test series pass.
 - 7.4 Closing: the tested configurations, "Work in progress" removed, a
   version number, a review of the public headers with Kon.
+  *(delivered)*
+  - README: "Work in progress" replaced by the status: version 1.0.0, all
+    of `eigen_sx` for all eigenpairs ported, compared bit for bit with the
+    reference in builds with it (with its floating-point settings, D18,
+    D20) wherever it sums with `MPI_Allreduce` (D16), by the eigenvalues
+    elsewhere; optimisations next (phase 8).
+  - Version 1.0.0 (CMake `project(... VERSION)`, hence `Config.hpp` and
+    `Version::string()`; the examples in `Version.hpp` and the README):
+    the interface is complete and in use; phase 8 changes no interface.
+    Proposed; 0.x is the alternative if the interface may still change.
+  - Tested configurations: a column "What ran" (all tests, the example
+    against the install, the runs of step 6.4) per configuration; the
+    sandbox's MKL row marked as phases 0 and 1 only (MKL is not installed
+    in the sandbox any more).
+  - Review of the public headers with Kon: the points are in the
+    delivery message of this step.
 
 **Phase 8: optimisation**: changes that only make the port faster (or
 leaner), each measured and agreed with Kon, once the whole solver is C++

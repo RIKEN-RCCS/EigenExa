@@ -15,7 +15,7 @@ class Version
 public:
     Version() = delete;
 
-    /// Library version, e.g. "0.1.0".
+    /// Library version, e.g. "1.0.0".
     static std::string string();
 
     /// True if BLAS/LAPACK/ScaLAPACK are linked with 64-bit integers (ILP64).
@@ -23,7 +23,7 @@ public:
 
     /**
      * @brief Human-readable description of this build, e.g.
-     *        "EigenExa::PentaSolver 0.1.0 (LP64)".
+     *        "EigenExa::PentaSolver 1.0.0 (LP64)".
      *
      * Intended for log output, so that every log tells which build produced it.
      */

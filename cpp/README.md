@@ -8,8 +8,13 @@ them. Every size, index and offset is 64-bit, so the local arrays and the
 matrix are limited only by memory when the library is built for ILP64
 BLAS/LAPACK/ScaLAPACK (with LP64 ones, by their 32-bit integers; section 3.5).
 
-Work in progress. Design decisions and the history of the port:
-[`doc/C++PORT.md`](doc/C++PORT.md).
+Version 1.0.0: all of `eigen_sx` for all eigenpairs (its mode 'A') is ported.
+In builds with the Fortran reference the tests compare the port with
+`eigen_sx` bit for bit, with the reference's floating-point settings (FMA
+contraction off, the reference's variant of the reduction's kernel; designs
+D18, D20), wherever the reference sums with `MPI_Allreduce` (D16), and by the
+eigenvalues elsewhere. Design decisions and the history of the port:
+[`doc/C++PORT.md`](doc/C++PORT.md); optimisations come next (its phase 8).
 
 Contents: for users, sections 1-5 (requirements, build and install, usage,
 linking, performance); for developers, sections 6-10 (the Fortran
@@ -132,7 +137,7 @@ Frobenius norm of A), with a Makefile (section 4).
   total).
 
 `EigenExa::Version::buildInfo()` (`EigenExa/Version.hpp`) describes the
-build, e.g. `EigenExa::PentaSolver 0.1.0 (ILP64)`; worth logging.
+build, e.g. `EigenExa::PentaSolver 1.0.0 (ILP64)`; worth logging.
 
 ### 3.3 The distribution
 
@@ -499,13 +504,13 @@ numpy, configuring stops with an error. Point CMake to the right Python with
 
 ## 10. Tested configurations
 
-| Platform | Compilers | MPI | Math | Status |
-|----------|-----------|-----|------|--------|
-| Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | OpenBLAS + ScaLAPACK 2.2.1 | passes |
-| Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | MKL 2026.1, LP64 and ILP64 | passes |
-| macOS 14, Xcode 15.0 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | passes (with `-Wl,-ld_classic`) |
-| Debian 13 (Kon) | ICPX, ifx (oneAPI) | Intel MPI | MKL 2026.1, LP64 | passes |
-| Debian 13 (Kon) | ICPX (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | passes |
+| Platform | Compilers | MPI | Math | What ran | Status |
+|----------|-----------|-----|------|----------|--------|
+| Debian 13 (Kon) | icpx, ifx (oneAPI) | Intel MPI | MKL 2026.1, LP64 | with the reference: all tests; `n = 33000` on 2 processes (step 6.4) | passes |
+| Debian 13 (Kon) | icpx (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | without the reference: all tests; the example against the install (`make linux-mkl`); `n = 33000` on 2 processes and `n = 46500` on 1 (step 6.4) | passes |
+| macOS 14, Xcode 15.0 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | with the reference: the tests without the larger thread runs (`quicktest`); the example against the install (`make macos`) | passes (with `-Wl,-ld_classic`) |
+| Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | OpenBLAS + ScaLAPACK 2.2.1 | with and without the reference: single tests, mostly on one process; the example against the install (`make linux-generic`) | passes |
+| Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | MKL 2026.1, LP64 and ILP64 | phases 0 and 1 only (MKL is no longer installed there) | passed |
 
 The reference's C++ part calls LAPACK's `dlanst`/`slanst` by their C names
 (no trailing underscore), which MKL exports but OpenBLAS does not. CMake
