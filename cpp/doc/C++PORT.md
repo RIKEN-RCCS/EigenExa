@@ -3087,7 +3087,7 @@ Steps:
     2 x 4 and 63 % at n = 46500 on 1 x 8.
 
 
-**Phase 7: a library to use** *(in progress: plan agreed, 7.0 to 7.3 done, 7.4 delivered)*
+**Phase 7: a library to use** *(done: 7.0 to 7.4; the library is installed, linked and used by Kon's example on macOS and GNU/Linux)*
 ~~Remove the Fortran from the library build~~ (done in step 5.9; the
 reference stays for the tests; the build flag `EIGENEXA_HAVE_FORTRAN_STAGES`
 went in step 6.1, D30). The phase makes the port usable as a library in
@@ -3259,7 +3259,7 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
   Debian 13 in the tested configurations); all three test series pass.
 - 7.4 Closing: the tested configurations, "Work in progress" removed, a
   version number, a review of the public headers with Kon.
-  *(delivered)*
+  *(done)*
   - README: "Work in progress" replaced by the status: version 1.0.0, all
     of `eigen_sx` for all eigenpairs ported, compared bit for bit with the
     reference in builds with it (with its floating-point settings, D18,
@@ -3275,6 +3275,10 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
     in the sandbox any more).
   - Review of the public headers with Kon: the points are in the
     delivery message of this step.
+  Kon: version 1.0.0 kept; all three test series pass. The header review's
+  points (`Log.hpp`, `LocalLayout`'s solver-only members, `Config.hpp`'s
+  build macros, the references to this document) stay as they are for
+  now: phase 9 (final cleanup after phase 8).
 
 **Phase 8: optimisation**: changes that only make the port faster (or
 leaner), each measured and agreed with Kon, once the whole solver is C++
@@ -3384,6 +3388,17 @@ Candidates enabled by this, collected as they are found:
   `local_2update`, the trailing update): the same, written for clarity
   and speed rather than the reference's order (the trailing update is
   `dgemm` on tiles already).
+
+**Phase 9: final cleanup** (after phase 8; Kon, review of step 7.4):
+- public interface: `Log.hpp` installed though a program does not need it
+  (move it to `src/`?); `LocalLayout`'s members that only the solver uses
+  (its constructor, `localRowCount`, `localColCount`, `diagonalPeriod`,
+  `firstDiagonal`, `firstOwnDiagonal`); the build-detail macros of
+  `Config.hpp` (`EIGENEXA_FP_CONTRACT_ENABLED`,
+  `EIGENEXA_REDUCTION_KERNEL_INTEL`, `EIGENEXA_HAVE_MPI_LARGE_COUNT`);
+- the installed headers' references to `doc/C++PORT.md` and its decision
+  numbers (the document is not installed);
+- the README's status and tested configurations after phase 8.
 
 Phases 4, 5 and 8 are split into concrete steps when each phase starts, after
 reading the Fortran in detail.
