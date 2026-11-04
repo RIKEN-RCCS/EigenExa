@@ -44,7 +44,7 @@ public:
      *        prints "rank r: FAILED: <what>" (without "rank r: " outside MPI)
      *        to stdout, for the first kMaxShown failures.
      */
-    static void check(bool condition, const std::string& what);
+    static void check(bool condition, const std::string &what);
 
     /// Number of failed checks on this process so far.
     static int failures() { return m_failures; }
@@ -56,10 +56,10 @@ public:
     static bool sameBits(double x, double y);
 
     /// Whether the @p count doubles at @p x and @p y are bit for bit equal.
-    static bool sameBits(const double* x, const double* y, Index count);
+    static bool sameBits(const double *x, const double *y, Index count);
 
     /// Whether two vectors have the same length and are bit for bit equal.
-    static bool sameBits(const std::vector<double>& x, const std::vector<double>& y);
+    static bool sameBits(const std::vector<double> &x, const std::vector<double> &y);
 
     /**
      * @brief Whether the @p count doubles at @p x and @p y are bit for bit
@@ -67,10 +67,10 @@ public:
      *        the sign and the payload of a computed NaN open, and compilers
      *        differ in them (e.g. -(a b) against (-a) b).
      */
-    static bool sameValues(const double* x, const double* y, Index count);
+    static bool sameValues(const double *x, const double *y, Index count);
 
     /// sameValues for two vectors of the same length.
-    static bool sameValues(const std::vector<double>& x, const std::vector<double>& y);
+    static bool sameValues(const std::vector<double> &x, const std::vector<double> &y);
 
     /**
      * @brief Ends the checks: sums the failures over MPI_COMM_WORLD (collective,
@@ -78,7 +78,7 @@ public:
      *        "<summary>: FAILED (k failed checks)" on rank 0, and returns the
      *        exit code of the test program (0 or 1). Call before MPI_Finalize.
      */
-    static int summarise(const std::string& summary);
+    static int summarise(const std::string &summary);
 };
 
 }  // namespace EigenExa::Testing

@@ -9,7 +9,7 @@
 namespace EigenExa::Testing
 {
 
-std::vector<std::string> CommandLine::splitList(const std::string& text)
+std::vector<std::string> CommandLine::splitList(const std::string &text)
 {
     std::vector<std::string> items;
     std::stringstream stream(text);

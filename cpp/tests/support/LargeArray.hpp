@@ -22,7 +22,7 @@ class LargeArray
 {
 private:
     /// The array; null if it could not be mapped.
-    double* m_data = nullptr;
+    double *m_data = nullptr;
 
     /// The mapped bytes.
     std::size_t m_bytes = 0;
@@ -34,13 +34,13 @@ public:
     /// Unmaps the array.
     ~LargeArray();
 
-    LargeArray(const LargeArray&) = delete;
-    LargeArray& operator=(const LargeArray&) = delete;
-    LargeArray(LargeArray&&) = delete;
-    LargeArray& operator=(LargeArray&&) = delete;
+    LargeArray(const LargeArray &) = delete;
+    LargeArray &operator=(const LargeArray &) = delete;
+    LargeArray(LargeArray &&) = delete;
+    LargeArray &operator=(LargeArray &&) = delete;
 
     /// The array, or null if it could not be mapped.
-    double* data() const { return m_data; }
+    double *data() const { return m_data; }
 };
 
 }  // namespace EigenExa::Testing

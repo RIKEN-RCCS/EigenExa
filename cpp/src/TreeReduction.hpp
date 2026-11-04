@@ -45,7 +45,7 @@ private:
      *                 (count elements); it updates @p data.
      */
     template <typename Combine>
-    static void walk(double* data, Index count, MPI_Comm comm, double* received, double* sending, Combine combine);
+    static void walk(double *data, Index count, MPI_Comm comm, double *received, double *sending, Combine combine);
 
 public:
     TreeReduction() = delete;
@@ -55,7 +55,7 @@ public:
      *        reference's ALLREDUCE_binary_sum (with its per-process Kahan
      *        compensation), the same bits on every process.
      */
-    static void sum(double* data, Index count, MPI_Comm comm);
+    static void sum(double *data, Index count, MPI_Comm comm);
 
     /**
      * @brief data := the product of data over the processes of @p comm, as
@@ -63,7 +63,7 @@ public:
      *        received vector multiplied into the own, own * received; no
      *        compensation), the same bits on every process.
      */
-    static void product(double* data, Index count, MPI_Comm comm);
+    static void product(double *data, Index count, MPI_Comm comm);
 };
 
 }  // namespace EigenExa

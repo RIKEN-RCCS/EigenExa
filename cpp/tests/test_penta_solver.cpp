@@ -74,7 +74,7 @@ private:
     static inline int m_rank = 0;
 
     /// layout(n) of the solver equals the LocalLayout of its process grid.
-    static void checkLayout(const PentaSolver& solver, const ProcessGrid& grid)
+    static void checkLayout(const PentaSolver &solver, const ProcessGrid &grid)
     {
         for (const Index n : {1, 2, 5, 100, 1000, 12345})
         {
@@ -107,8 +107,8 @@ private:
     };
 
     /// Solves with PentaSolver (a solver alive only during this call).
-    static Solution solveWithPentaSolver(Index n, std::uint64_t seed, const PentaSolver::Options& options,
-                                         Index extraLd, double magnitude, double& residual, double& orthogonality)
+    static Solution solveWithPentaSolver(Index n, std::uint64_t seed, const PentaSolver::Options &options,
+                                         Index extraLd, double magnitude, double &residual, double &orthogonality)
     {
         PentaSolver solver(MPI_COMM_WORLD, options);
         const LocalLayout layout = solver.layout(n);
@@ -119,7 +119,7 @@ private:
         solver.solve(n, a.data(), ld, s.w.data(), s.z.data(), ld);
 
         // Stage times: non-negative, and together not more than the total.
-        const PentaSolver::Timings& t = solver.lastTimings();
+        const PentaSolver::Timings &t = solver.lastTimings();
         Checks::check(t.scaling >= 0.0 && t.reduction >= 0.0 && t.divideAndConquer >= 0.0 &&
                           t.backTransformation >= 0.0 &&
                           t.scaling + t.reduction + t.divideAndConquer + t.backTransformation <= t.total,
@@ -144,8 +144,8 @@ private:
     static constexpr double kEigenvalueTolerance = 1e-12;
 
     /// Solves with the reference's eigen_sx (eigen_init / eigen_free around it).
-    static Solution solveWithReference(Index n, std::uint64_t seed, const PentaSolver::Options& options, Index extraLd,
-                                       double magnitude, const LocalLayout& layout)
+    static Solution solveWithReference(Index n, std::uint64_t seed, const PentaSolver::Options &options, Index extraLd,
+                                       double magnitude, const LocalLayout &layout)
     {
         eigenexa_reference_init(static_cast<int>(MPI_Comm_c2f(MPI_COMM_WORLD)),
                                 ProcessGrid::orderLetter(options.gridOrder));
@@ -166,9 +166,9 @@ private:
      * where the reference's reduction sums by hand (it counts the one or the
      * other).
      */
-    static void compareWithReference(const Case& c, const PentaSolver::Options& options, Index n, std::uint64_t seed,
-                                     const Solution& port, const std::string& where, int& compared,
-                                     int& comparedEigenvalues)
+    static void compareWithReference(const Case &c, const PentaSolver::Options &options, Index n, std::uint64_t seed,
+                                     const Solution &port, const std::string &where, int &compared,
+                                     int &comparedEigenvalues)
     {
         const ProcessGrid grid(MPI_COMM_WORLD, c.order);
         const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), c.backTransformBlockSize);
@@ -261,7 +261,7 @@ private:
         int solves = 0;
         int compared = 0;
         int comparedEigenvalues = 0;
-        for (const Case& c : cases)
+        for (const Case &c : cases)
         {
             PentaSolver::Options options;
             options.gridOrder = c.order;
@@ -307,7 +307,7 @@ private:
     }
 
     /// Runs one of the modes that are expected to end in Log::fail.
-    static void runFailureMode(const std::string& mode)
+    static void runFailureMode(const std::string &mode)
     {
         if (mode == "--lp64-limit")
         {
@@ -363,7 +363,7 @@ public:
     PentaSolverTest() = delete;
 
     /// Runs the comparisons (or one of the modes, see the file comment); returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -408,7 +408,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::PentaSolverTest::run(argc, argv);
 }

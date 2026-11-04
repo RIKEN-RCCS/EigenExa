@@ -44,13 +44,13 @@ private:
     static Slot holding(Lapack::Int value);
 
     /// The slot as the library's integer argument.
-    static Lapack::Int* argument(Slot& slot);
+    static Lapack::Int *argument(Slot &slot);
 
     /// Whether any of the bytes @p first .. @p last - 1 of @p slot was written.
-    static bool written(const Slot& slot, int first, int last);
+    static bool written(const Slot &slot, int first, int last);
 
     /// Fails (Log::fail) if @p bytes (0: unknown) differs from sizeof(Lapack::Int).
-    static void require(int bytes, const std::string& library, MPI_Comm comm);
+    static void require(int bytes, const std::string &library, MPI_Comm comm);
 
 protected:
     /// Bytes per integer of the linked LAPACK (ILAVER); 0 if it wrote nothing.

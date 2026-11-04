@@ -52,7 +52,7 @@ private:
     }
 
     /// Verification::orthogonalityError of the n x n test matrix with the given seed, distributed on @p grid.
-    static double distributedOrthogonality(const ProcessGrid& grid, Index n, std::uint64_t seed)
+    static double distributedOrthogonality(const ProcessGrid &grid, Index n, std::uint64_t seed)
     {
         const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
         const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
@@ -62,7 +62,7 @@ private:
         return Verification::orthogonalityError(grid, n, z.data(), ld);
     }
 
-    static void checkGrid(MPI_Comm userComm, GridOrder order, const std::string& name)
+    static void checkGrid(MPI_Comm userComm, GridOrder order, const std::string &name)
     {
         const std::string where = name + (order == GridOrder::RowMajor ? ", order R" : ", order C");
         int userRank = 0, userSize = 0;
@@ -128,7 +128,7 @@ private:
     {
         const int table[][2] = {{1, 1}, {2, 1},  {3, 1},  {4, 2},  {5, 1},  {6, 2},  {7, 1},  {8, 2},
                                 {9, 3}, {12, 3}, {16, 4}, {18, 3}, {24, 4}, {36, 6}, {64, 8}, {256, 16}};
-        for (const auto& entry : table)
+        for (const auto &entry : table)
         {
             Checks::check(ProcessGrid::rowsFor(entry[0]) == entry[1],
                           "rowsFor(" + std::to_string(entry[0]) +
@@ -140,7 +140,7 @@ public:
     ProcessGridTest() = delete;
 
     /// Runs all checks; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -173,7 +173,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::ProcessGridTest::run(argc, argv);
 }

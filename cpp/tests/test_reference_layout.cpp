@@ -31,7 +31,7 @@
 using namespace EigenExa;
 using EigenExa::Testing::Checks;
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     int provided = MPI_THREAD_SINGLE;
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -39,7 +39,7 @@ int main(int argc, char** argv)
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
     // Cache padding.
-    for (const auto& windows : {std::pair{64, 128}, std::pair{64, 96}})
+    for (const auto &windows : {std::pair{64, 128}, std::pair{64, 96}})
     {
         for (int minimum = 1; minimum <= 50000; ++minimum)
         {

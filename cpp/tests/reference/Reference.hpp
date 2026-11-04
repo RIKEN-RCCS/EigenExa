@@ -31,7 +31,7 @@ void eigenexa_reference_init(int commF, char order);
  * @param mBackward  Block size of the back-transformation (eigen_sx default: 128).
  * @param mode       Padding mode, 'O' for the performance-optimised layout.
  */
-void eigenexa_reference_get_matdims(int n, int* nx, int* ny, int mForward, int mBackward,
+void eigenexa_reference_get_matdims(int n, int *nx, int *ny, int mForward, int mBackward,
                                     char mode);
 
 /**
@@ -41,13 +41,13 @@ void eigenexa_reference_get_matdims(int n, int* nx, int* ny, int mForward, int m
  * solver's requirement. nx = ny = -1 if the reference refuses n because of
  * its 32-bit size limit.
  */
-void eigenexa_reference_get_matdims0(int n, int* nx, int* ny, int mForward, int mBackward);
+void eigenexa_reference_get_matdims0(int n, int *nx, int *ny, int mForward, int mBackward);
 
 /**
  * @brief The reference's padding search for leading dimensions
  *        (C++ implementation of CSTAB_get_optdim, src/CSTAB/CSTAB_C.cpp).
  */
-void CSTAB_get_optdim_c(int nMin, int nUnroll, int deltaL1, int deltaL2, int* nOpt);
+void CSTAB_get_optdim_c(int nMin, int nUnroll, int deltaL1, int deltaL2, int *nOpt);
 
 /**
  * @brief Process grid of the reference (eigen_get_procs, eigen_get_id).
@@ -56,7 +56,7 @@ void CSTAB_get_optdim_c(int nMin, int nUnroll, int deltaL1, int deltaL2, int* nO
  * @param myRow  Output: this process's grid row, 0-based.
  * @param myCol  Output: this process's grid column, 0-based.
  */
-void eigenexa_reference_get_grid(int* rows, int* cols, int* myRow, int* myCol);
+void eigenexa_reference_get_grid(int *rows, int *cols, int *myRow, int *myCol);
 
 /**
  * @brief All eigenvalues and eigenvectors (eigen_sx with mode 'A', nvec = n).
@@ -75,7 +75,7 @@ void eigenexa_reference_get_grid(int* rows, int* cols, int* myRow, int* myCol);
  * @param mForward   Block size of the reduction (default 48).
  * @param mBackward  Block size of the back-transformation (default 128).
  */
-void eigenexa_reference_sx(int n, double* a, int lda, double* w, double* z, int ldz, int mForward,
+void eigenexa_reference_sx(int n, double *a, int lda, double *w, double *z, int ldz, int mForward,
                            int mBackward);
 
 /**
@@ -88,7 +88,7 @@ void eigenexa_reference_sx(int n, double* a, int lda, double* w, double* z, int 
  * @param sigma Output: the factor applied (1 if none; NaN if the upper
  *              triangle contains a NaN or an infinite element).
  */
-void eigenexa_reference_scaling(int n, double* a, int lda, double* sigma);
+void eigenexa_reference_scaling(int n, double *a, int lda, double *sigma);
 
 /// @brief Releases the reference's resources (eigen_free and what it leaves behind).
 void eigenexa_reference_free();
@@ -102,7 +102,7 @@ void eigenexa_reference_free();
  *        with the reflectors that its reduction left in A and its beta (the
  *        second half of e), which it normalises in place. nvec = n here.
  */
-void eigen_common_trbakwy_dbl(int n, int nvec, const double* a, int nma0, double* z, int nmz0, double* beta,
+void eigen_common_trbakwy_dbl(int n, int nvec, const double *a, int nma0, double *z, int nmz0, double *beta,
                               int m0, int iblk);
 
 /**
@@ -117,7 +117,7 @@ void trbakwy_alloc_buffer(int size);
  *        dimension @p nm) on every process of the grid row; also zeroes
  *        ss[0 .. iloopEnd * m + 65542).
  */
-void trbakwy_datacast_dbl(int iloopEnd, int m, int i, const double* a, int nma, double* v, int nm, double* ss,
+void trbakwy_datacast_dbl(int iloopEnd, int m, int i, const double *a, int nma, double *v, int nm, double *ss,
                           int iblk);
 
 // ---- Index helpers and the row-to-column redistribution of the reduction ----
@@ -130,14 +130,14 @@ void trbakwy_datacast_dbl(int iloopEnd, int m, int i, const double* a, int nma, 
  *        k = kstart .. kend (none if kend < kstart). The reference uses
  *        lstart = 1 only.
  */
-void eigenexa_reference_diag_loop_info(int lstart, int lend, int* kstart, int* kend, int* istart, int* istep,
-                                       int* jstart, int* jstep);
+void eigenexa_reference_diag_loop_info(int lstart, int lend, int *kstart, int *kend, int *istart, int *istep,
+                                       int *jstart, int *jstep);
 
 /// @brief The reference's eigen_vector_zeropad_x(v, length).
-void eigenexa_reference_zeropad_x(double* v, int length);
+void eigenexa_reference_zeropad_x(double *v, int length);
 
 /// @brief The reference's eigen_vector_zeropad_y(v, length).
-void eigenexa_reference_zeropad_y(double* v, int length);
+void eigenexa_reference_zeropad_y(double *v, int length);
 
 /**
  * @brief The reference's datacast_dbl2 (C++ in src/comm/comm.hpp: datacast2):
@@ -145,8 +145,8 @@ void eigenexa_reference_zeropad_y(double* v, int length);
  *        the column distribution in urY, uiY. uT and uS are work arrays of
  *        2 * *n doubles; *colId only selects a timer.
  */
-void comm_datacast_dbl2(double* urY, double* uiY, double* urX, double* uiX, double* uT, double* uS, int* n,
-                        int* colId);
+void comm_datacast_dbl2(double *urY, double *uiY, double *urX, double *uiX, double *uT, double *uS, int *n,
+                        int *colId);
 
 /**
  * @brief The reference's reduction to pentadiagonal form as a whole,
@@ -161,7 +161,7 @@ void comm_datacast_dbl2(double* urY, double* uiY, double* urX, double* uiX, doub
  * @param lde        Offset of the second subdiagonal in @p e.
  * @param blockSize  Block size of the reduction (m_forward).
  */
-void eigenexa_reference_prd(int n, double* a, int lda, double* d, double* e, int lde, int blockSize);
+void eigenexa_reference_prd(int n, double *a, int lda, double *d, double *e, int lde, int blockSize);
 
 // ---- The parts of the pentadiagonal reduction (eigen_prd_body, src/eigen_prd.F) ----
 // For a driver that mirrors eigen_prd_body; they need the reference's state
@@ -172,22 +172,22 @@ void eigenexa_reference_prd(int n, double* a, int lda, double* d, double* e, int
 // the OpenMP parallel region, the others by one thread (as in eigen_prd_body).
 // c is the 2 x 2 matrix shared by compute_u and compute_v.
 
-void eigenexa_reference_prd_init(double* a, int nm, int n, double* d, double* e, int ne, double* uT, double* vT,
+void eigenexa_reference_prd_init(double *a, int nm, int n, double *d, double *e, int ne, double *uT, double *vT,
                                  int nv);
-void eigenexa_reference_prd_panel_load(double* a, double* w, int nm, double* dT, double* ux, double* uy,
-                                       double* vx, double* vy, int nv, int m, int iBase, int iBlock);
-void eigenexa_reference_prd_compute_u(double* w, int nm, double* ux, double* uy, int nv, double* uT, double* vT,
-                                      int i, double* c, double* e, int ne);
-void eigenexa_reference_prd_au(double* a, int nm, double* ux, double* uy, double* vx, int nv, double* uT,
-                               double* vT, double* dT, int i, int iBase, int m);
-void eigenexa_reference_prd_compute_v(double* ux, double* vx, double* vy, int nv, double* uT, double* vT,
-                                      double* c, int i, int iBase, int m);
-void eigenexa_reference_prd_local_2update(double* w, int nm, double* ux, double* uy, double* vx, double* vy,
+void eigenexa_reference_prd_panel_load(double *a, double *w, int nm, double *dT, double *ux, double *uy,
+                                       double *vx, double *vy, int nv, int m, int iBase, int iBlock);
+void eigenexa_reference_prd_compute_u(double *w, int nm, double *ux, double *uy, int nv, double *uT, double *vT,
+                                      int i, double *c, double *e, int ne);
+void eigenexa_reference_prd_au(double *a, int nm, double *ux, double *uy, double *vx, int nv, double *uT,
+                               double *vT, double *dT, int i, int iBase, int m);
+void eigenexa_reference_prd_compute_v(double *ux, double *vx, double *vy, int nv, double *uT, double *vT,
+                                      double *c, int i, int iBase, int m);
+void eigenexa_reference_prd_local_2update(double *w, int nm, double *ux, double *uy, double *vx, double *vy,
                                           int nv, int iBase, int i);
-void eigenexa_reference_prd_panel_store(double* a, double* w, int nm, double* dT, int m, int iBase);
-void eigenexa_reference_common_2update(double* a, int nm, double* ux, double* uy, double* vx, double* vy, int nv,
+void eigenexa_reference_prd_panel_store(double *a, double *w, int nm, double *dT, int m, int iBase);
+void eigenexa_reference_common_2update(double *a, int nm, double *ux, double *uy, double *vx, double *vy, int nv,
                                        int m, int iBase);
-void eigenexa_reference_prd_final(double* a, int nm, int n, double* d, double* e, int ne, double* uT);
+void eigenexa_reference_prd_final(double *a, int nm, int n, double *d, double *e, int ne, double *uT);
 
 // ---- The parts of the divide-and-conquer (eigen_dcx, src/dcx.F and the files it calls) ----
 // For a driver that mirrors eigen_dcx, my_pdsxedc, my_pdlaed0 and my_pdlaed1;
@@ -200,27 +200,27 @@ void eigenexa_reference_prd_final(double* a, int nm, int n, double* d, double* e
 int eigenexa_reference_blacs_context();
 
 /// @brief my_pdlaedz: the vector z of a rank-one update of a merge (summed over all processes).
-void eigenexa_reference_pdlaedz(int istage, int hbw, int n, int n1, int id, double* q, int iq, int jq, int ldq,
-                                const int* descq, double* z, double* work, double* v);
+void eigenexa_reference_pdlaedz(int istage, int hbw, int n, int n1, int id, double *q, int iq, int jq, int ldq,
+                                const int *descq, double *z, double *work, double *v);
 
 /// @brief my_pdlaed2: deflation; k, rho (changed), nn, nn1, nn2, ib1, ib2 by reference.
-void eigenexa_reference_pdlaed2(int ictxt, int* k, int n, int n1, int nb, double* d, int drow, int dcol, double* q,
-                                int ldq, double* rho, double* z, double* w, double* dlamda, double* q2, int ldq2,
-                                double* qbuf, int* ctot, int* psm, int npcol, int* indx, int* indxc, int* indxp,
-                                int* indcol, int* coltyp, int* nn, int* nn1, int* nn2, int* ib1, int* ib2);
+void eigenexa_reference_pdlaed2(int ictxt, int *k, int n, int n1, int nb, double *d, int drow, int dcol, double *q,
+                                int ldq, double *rho, double *z, double *w, double *dlamda, double *q2, int ldq2,
+                                double *qbuf, int *ctot, int *psm, int npcol, int *indx, int *indxc, int *indxp,
+                                int *indcol, int *coltyp, int *nn, int *nn1, int *nn2, int *ib1, int *ib2);
 
 /// @brief my_pdlaed3: secular equation and eigenvectors of the rank-one problem; info is this thread's.
-void eigenexa_reference_pdlaed3(int ictxt, int k, int n, int nb, double* d, int drow, int dcol, double rho,
-                                double* dlamda, double* w, double* z, double* u, int ldu, double* buf, int* indx,
-                                int* indcol, int* indrow, int* indxr, int* indxc, int* ctot, int npcol, int* info);
+void eigenexa_reference_pdlaed3(int ictxt, int k, int n, int nb, double *d, int drow, int dcol, double rho,
+                                double *dlamda, double *w, double *z, double *u, int ldu, double *buf, int *indx,
+                                int *indcol, int *indrow, int *indxr, int *indxc, int *ctot, int npcol, int *info);
 
 /// @brief lapack_eigen2: one leaf, the dense band block solved by dsyevd into q.
-void eigenexa_reference_lapack_eigen2(int nGlobal, int n, int hbw, int id, double* d, double* e, int lde, double* q,
+void eigenexa_reference_lapack_eigen2(int nGlobal, int n, int hbw, int id, double *d, double *e, int lde, double *q,
                                       int ldq);
 
 /// @brief my_pdlasrt('I', ...): eigenvalues sorted ascending, the columns of Q with them.
-void eigenexa_reference_pdlasrt(int n, double* d, double* q, int iq, int jq, const int* descq, double* work, int lwork,
-                                int* iwork, int liwork, int* info);
+void eigenexa_reference_pdlasrt(int n, double *d, double *q, int iq, int jq, const int *descq, double *work, int lwork,
+                                int *iwork, int liwork, int *info);
 
 /**
  * @brief The reference's divide-and-conquer as a whole, eigen_dcx(n, nvec, d,
@@ -230,13 +230,13 @@ void eigenexa_reference_pdlasrt(int n, double* d, double* q, int iq, int jq, con
  * @param e     T's subdiagonals as eigen_sx prepares them (2 lde); destroyed.
  * @param info  Output: eigen_dcx's info (always 0, see doc/C++PORT.md, D29).
  */
-void eigenexa_reference_dcx(int n, int nvec, double* d, double* e, int lde, double* z, int ldz, int* info);
+void eigenexa_reference_dcx(int n, int nvec, double *d, double *e, int lde, double *z, int ldz, int *info);
 
 /// @brief dc_redist1: the first pass of the redistribution of Q (along the grid rows).
-void eigenexa_reference_dc_redist1(int n, int nvec, int nb, double* a, double* b, int ldm, double* wk, int lwk);
+void eigenexa_reference_dc_redist1(int n, int nvec, int nb, double *a, double *b, int ldm, double *wk, int lwk);
 
 /// @brief dc_redist2: the second pass, into the element-cyclic Z (along the grid columns).
-void eigenexa_reference_dc_redist2(int n, int nvec, int nb, double* a, int lda, double* b, int ldb, double* wk,
+void eigenexa_reference_dc_redist2(int n, int nvec, int nb, double *a, int lda, double *b, int ldb, double *wk,
                                    int lwk);
 
 /**
@@ -245,7 +245,7 @@ void eigenexa_reference_dc_redist2(int n, int nvec, int nb, double* a, int lda, 
  *        on return both @p buf and @p work hold the sum of @p buf over the
  *        processes of the communicator with Fortran handle @p fcomm.
  */
-void comm_reduce_dbl(double* buf, double* work, int* n, int* colId, MPI_Fint* fcomm);
+void comm_reduce_dbl(double *buf, double *work, int *n, int *colId, MPI_Fint *fcomm);
 
 /**
  * @brief The reference's binary-tree sum (comm_allreduce_binary_sum_dbl,
@@ -253,7 +253,7 @@ void comm_reduce_dbl(double* buf, double* work, int* n, int* colId, MPI_Fint* fc
  *        compensation): @p r0 := the sum of @p r over the processes of the
  *        communicator with Fortran handle @p fcomm (@p r is overwritten).
  */
-void comm_allreduce_binary_sum_dbl(MPI_Fint* fcomm, int* s, double* r, double* r0);
+void comm_allreduce_binary_sum_dbl(MPI_Fint *fcomm, int *s, double *r, double *r0);
 
 /**
  * @brief The reference's binary-tree product (comm_allreduce_binary_prod_dbl,
@@ -261,6 +261,6 @@ void comm_allreduce_binary_sum_dbl(MPI_Fint* fcomm, int* s, double* r, double* r
  *        product of @p r over the processes of the communicator with Fortran
  *        handle @p fcomm (@p r is overwritten).
  */
-void comm_allreduce_binary_prod_dbl(MPI_Fint* fcomm, int* s, double* r, double* r0);
+void comm_allreduce_binary_prod_dbl(MPI_Fint *fcomm, int *s, double *r, double *r0);
 
 }

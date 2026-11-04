@@ -116,7 +116,7 @@ private:
      * @p local (allocation per call), or @p persistent, zeroed only if
      * @p zero (as the Fortran).
      */
-    static double* workArray(std::vector<double>& persistent, std::vector<double>& local, std::size_t n, bool zero)
+    static double *workArray(std::vector<double> &persistent, std::vector<double> &local, std::size_t n, bool zero)
     {
         if (m_allocatePerCall)
         {
@@ -146,8 +146,8 @@ private:
     }
 
     /// sum += received (Kahan-compensated if @p kahan); copy = sum if @p copy is not null.
-    static void accumulate(std::int64_t n, const double* received, double* sum, double* compensation, bool kahan,
-                           double* copy)
+    static void accumulate(std::int64_t n, const double *received, double *sum, double *compensation, bool kahan,
+                           double *copy)
     {
         if (kahan)
         {
@@ -183,7 +183,7 @@ public:
     static void setAllocatePerCall(bool allocate) { m_allocatePerCall = allocate; }
 
     /// ALLREDUCE_sum: gather to rank 0, sum in rank order, broadcast. buff is overwritten by the sum, buff0 gets it.
-    static void gatherSum(MPI_Comm comm, std::int64_t n, double* buff, double* buff0, bool kahan)
+    static void gatherSum(MPI_Comm comm, std::int64_t n, double *buff, double *buff0, bool kahan)
     {
         int nprocess = 0, myrank = 0;
         MPI_Comm_size(comm, &nprocess);
@@ -191,12 +191,12 @@ public:
         const int count = static_cast<int>(n);
         const std::size_t length = static_cast<std::size_t>(n);
         std::vector<double> buffCLocal, rbuffLocal;
-        double* buffC = kahan ? workArray(m_compensation, buffCLocal, length, true) : nullptr;
+        double *buffC = kahan ? workArray(m_compensation, buffCLocal, length, true) : nullptr;
         if (nprocess > 1)
         {
             if (myrank == 0)
             {
-                double* rbuff = workArray(m_receive, rbuffLocal, length * static_cast<std::size_t>(nprocess), false);
+                double *rbuff = workArray(m_receive, rbuffLocal, length * static_cast<std::size_t>(nprocess), false);
                 std::vector<MPI_Request> reqRecv(static_cast<std::size_t>(nprocess));
                 for (int irank = 1; irank < nprocess; ++irank)
                 {
@@ -224,7 +224,7 @@ public:
     }
 
     /// ALLREDUCE_binary_sum: binary tree towards rank 0, broadcast. R is overwritten by the sum, R0 gets it.
-    static void binaryTreeSum(MPI_Comm comm, std::int64_t s, double* R, double* R0, bool kahan)
+    static void binaryTreeSum(MPI_Comm comm, std::int64_t s, double *R, double *R0, bool kahan)
     {
         int nprocess = 0, irank = 0;
         MPI_Comm_size(comm, &nprocess);
@@ -233,8 +233,8 @@ public:
 
         const std::size_t length = static_cast<std::size_t>(s);
         std::vector<double> rCLocal, sbuffLocal, rbuffLocal;
-        double* rC = workArray(m_compensation, rCLocal, length, true);
-        double* sbuff = nullptr;
+        double *rC = workArray(m_compensation, rCLocal, length, true);
+        double *sbuff = nullptr;
         if (m_allocatePerCall)
         {
             sbuffLocal.assign(R, R + s);  // std::vector<T> sbuff(R, R + s)
@@ -245,7 +245,7 @@ public:
             sbuff = workArray(m_send, sbuffLocal, length, false);
             std::copy(R, R + s, sbuff);
         }
-        double* rbuff = workArray(m_receive, rbuffLocal, length, false);
+        double *rbuff = workArray(m_receive, rbuffLocal, length, false);
         auto receiveAndAdd = [&](int source)
         {
             MPI_Request req;
@@ -343,7 +343,7 @@ private:
     };
 
     /// Name of an algorithm on the command line and in the output.
-    static const char* nameOf(Algorithm a)
+    static const char *nameOf(Algorithm a)
     {
         switch (a)
         {
@@ -373,7 +373,7 @@ private:
     static bool broadcastsResult(Algorithm a) { return a != Algorithm::Allreduce && a != Algorithm::InPlace; }
 
     /// One reduction of @p n doubles over @p comm with algorithm @p a: buf and wrk both get the sum.
-    static void reduce(Algorithm a, MPI_Comm comm, std::int64_t n, double* buf, double* wrk)
+    static void reduce(Algorithm a, MPI_Comm comm, std::int64_t n, double *buf, double *wrk)
     {
         const int count = static_cast<int>(n);
         switch (a)
@@ -420,7 +420,7 @@ private:
     }
 
     /// Sum of the inputs of all @p p processes for element i, correctly rounded (double-double accumulation).
-    static double exactSum(int p, std::int64_t i, double& absSum)
+    static double exactSum(int p, std::int64_t i, double &absSum)
     {
         double hi = 0.0, lo = 0.0;
         absSum = 0.0;
@@ -462,7 +462,7 @@ private:
     }
 
     /// The options from the command line; ends the job (Log::fail, error code 2) on a wrong one.
-    static Options parse(int argc, char** argv)
+    static Options parse(int argc, char **argv)
     {
         Options o;
         o.sizes = defaultSizes();
@@ -489,7 +489,7 @@ private:
             else if (arg == "--sizes" && hasValue)
             {
                 o.sizes.clear();
-                for (const std::string& item : CommandLine::splitList(argv[++i]))
+                for (const std::string &item : CommandLine::splitList(argv[++i]))
                 {
                     const long long n = std::strtoll(item.c_str(), nullptr, 10);
                     if (n < 1 || n > std::numeric_limits<int>::max())
@@ -506,7 +506,7 @@ private:
             else if (arg == "--algorithms" && hasValue)
             {
                 o.algorithms.clear();
-                for (const std::string& item : CommandLine::splitList(argv[++i]))
+                for (const std::string &item : CommandLine::splitList(argv[++i]))
                 {
                     const auto found = std::find_if(kAllAlgorithms.begin(), kAllAlgorithms.end(),
                                                     [&](Algorithm a) { return item == nameOf(a); });
@@ -547,7 +547,7 @@ private:
      * communicators are split from MPI_COMM_WORLD here, so that --cbwr alone
      * decides about I_MPI_CBWR.
      */
-    static MPI_Comm makeCommunicator(const Options& o, int& groups)
+    static MPI_Comm makeCommunicator(const Options &o, int &groups)
     {
         const ProcessGrid grid(MPI_COMM_WORLD, ProcessGrid::orderFromLetter(o.order));
         MPI_Comm comm = MPI_COMM_NULL;
@@ -600,7 +600,7 @@ private:
      * are correctly rounded, and whether it has the same bits on all processes
      * of @p comm.
      */
-    static void checkResult(MPI_Comm comm, std::int64_t n, const double* result, Measurement& m)
+    static void checkResult(MPI_Comm comm, std::int64_t n, const double *result, Measurement &m)
     {
         int p = 0;
         MPI_Comm_size(comm, &p);
@@ -631,8 +631,8 @@ private:
     }
 
     /// One timed call: restore the input, barrier, reduce; returns the seconds this process spent.
-    static double timedCall(const Options& o, Algorithm a, MPI_Comm comm, std::int64_t n,
-                            const std::vector<double>& input, std::vector<double>& buf, std::vector<double>& wrk)
+    static double timedCall(const Options &o, Algorithm a, MPI_Comm comm, std::int64_t n,
+                            const std::vector<double> &input, std::vector<double> &buf, std::vector<double> &wrk)
     {
         std::copy(input.begin(), input.end(), buf.begin());
         double seconds = 0.0;
@@ -665,7 +665,7 @@ private:
     }
 
     /// Accuracy check and timed calls of all algorithms for vectors of @p n doubles.
-    static std::vector<Measurement> measure(const Options& o, MPI_Comm comm, std::int64_t n)
+    static std::vector<Measurement> measure(const Options &o, MPI_Comm comm, std::int64_t n)
     {
         int rankInComm = 0;
         MPI_Comm_rank(comm, &rankInComm);
@@ -727,7 +727,7 @@ public:
     ReductionBenchmark() = delete;
 
     /// Runs the benchmark; returns the exit code (1 if a result was wrong).
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -765,7 +765,7 @@ public:
             if (rank == 0)
             {
                 std::printf("%9lld", static_cast<long long>(n));
-                for (const Measurement& m : all.back())
+                for (const Measurement &m : all.back())
                 {
                     std::printf(" %13.2f", m.medianUs);
                 }
@@ -785,7 +785,7 @@ public:
                 bool identical = true;
                 for (std::size_t s = 0; s < o.sizes.size(); ++s)
                 {
-                    const Measurement& m = all[s][k];
+                    const Measurement &m = all[s][k];
                     error = std::max(error, m.error);
                     rounded += m.rounded * static_cast<double>(o.sizes[s]);
                     elements += static_cast<double>(o.sizes[s]);
@@ -798,7 +798,7 @@ public:
             {
                 for (std::size_t k = 0; k < o.algorithms.size(); ++k)
                 {
-                    const Measurement& m = all[s][k];
+                    const Measurement &m = all[s][k];
                     const Algorithm a = o.algorithms[k];
                     std::printf("RESULT comm=%s p=%d groups=%d threads=%d omp_region=%d cbwr=%d allocate=%d n=%lld "
                                 "algo=%s median_us=%.3f min_us=%.3f error=%.3f rounded=%.4f identical=%d\n",
@@ -824,7 +824,7 @@ public:
 
 }  // namespace EigenExa::Benchmarks
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Benchmarks::ReductionBenchmark::run(argc, argv);
 }

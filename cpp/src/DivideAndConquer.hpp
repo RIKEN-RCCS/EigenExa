@@ -61,12 +61,12 @@ protected:
     static Index blockSizeFor(Index n) { return std::min(kLeafSize, n); }
 
     /// Leading dimension of Q: ceil(n / rows) rounded up to a multiple of the block size (lddz).
-    static Index qLeadingDimension(const ProcessGrid& grid, Index n);
+    static Index qLeadingDimension(const ProcessGrid &grid, Index n);
 
     /// Storage columns of Q: ceil(n / cols) rounded up to a multiple of the block size (lddw).
-    static Index qColumnCount(const ProcessGrid& grid, Index n);
+    static Index qColumnCount(const ProcessGrid &grid, Index n);
 
-    const ProcessGrid& m_grid;
+    const ProcessGrid &m_grid;
     Index m_n = 0;
 
     /// Leading dimension of Z (element-cyclic, the caller's).
@@ -193,7 +193,7 @@ protected:
      * where it is empty (m = lda = 0): LAPACK rejects that call ("parameter
      * number 9 had an illegal value") and changes nothing; here it is skipped.
      */
-    double scaleT(double* d, double* e, Index lde) const;
+    double scaleT(double *d, double *e, Index lde) const;
 
     /**
      * @brief The SVD of T's coupling block at a leaf boundary (my_pdlaed0):
@@ -205,7 +205,7 @@ protected:
      * @param boundary  Global row (0-based) where the lower block starts.
      * @return dgesvd's info.
      */
-    Lapack::Int splitCoupling(const double* e, Index lde, Index boundary, double (&u)[4], double (&vt)[4]) const;
+    Lapack::Int splitCoupling(const double *e, Index lde, Index boundary, double (&u)[4], double (&vt)[4]) const;
 
     /**
      * @brief Tears T into its leaves (my_pdlaed0): at every leaf boundary
@@ -214,7 +214,7 @@ protected:
      *        diagonal entries and first subdiagonal entry of the block above
      *        and from the first of the block below, in the reference's order.
      */
-    void tear(double* d, double* e, Index lde) const;
+    void tear(double *d, double *e, Index lde) const;
 
     /**
      * @brief The leaves' eigensystems (my_pdlaed0, lapack_eigen2): the
@@ -227,7 +227,7 @@ protected:
      * @param q  Q's local array (leading dimension m_ldq); only the leaves'
      *           diagonal blocks are written.
      */
-    void solveLeaves(double* d, const double* e, Index lde, double* q);
+    void solveLeaves(double *d, const double *e, Index lde, double *q);
 
     /**
      * @brief The vectors of a merge's rank-one updates (my_pdlaed0): the
@@ -239,7 +239,7 @@ protected:
      * @param boundary  Global row (0-based) where the merge's second half starts.
      * @return dgesvd's info (the merge's info starts from it, as the reference's IINFO).
      */
-    Lapack::Int mergeVectors(const double* e, Index lde, Index boundary, double (&v)[8]) const;
+    Lapack::Int mergeVectors(const double *e, Index lde, Index boundary, double (&v)[8]) const;
 
     /**
      * @brief The vector z of one rank-one update of a merge (my_pdlaedz):
@@ -262,15 +262,15 @@ protected:
      * @param q  Q's local array.
      * @param z  Output: size entries, on every process.
      */
-    void formZ(Index stage, Index first, Index size, Index firstHalf, const double* q, const double* v,
-               double* z) const;
+    void formZ(Index stage, Index first, Index size, Index firstHalf, const double *q, const double *v,
+               double *z) const;
 
     /**
      * @brief z := z / |z| (dnrm2, dscal as my_pdlaed0); returns rho = |z|^2,
      *        or 0 with z unchanged if |z| = 0 (the reference then skips the
      *        update).
      */
-    static double normaliseZ(Index size, double* z);
+    static double normaliseZ(Index size, double *z);
 
     /**
      * @brief Deflation of one rank-one update (my_pdlaed2), on the merged
@@ -310,8 +310,8 @@ protected:
      * @param q2     Output: the subproblem's local rows and columns of Q,
      *               regrouped (if k > 0).
      */
-    void deflate(Index first, Index size, Index firstHalf, double* d, double* q, double& rho, double* z,
-                 double* dlamda, double* w, double* q2, Index ldq2);
+    void deflate(Index first, Index size, Index firstHalf, double *d, double *q, double &rho, double *z,
+                 double *dlamda, double *w, double *q2, Index ldq2);
 
     /// Tag of deflate's column exchanges along a grid row.
     static constexpr int kExchangeTag = 1;
@@ -327,7 +327,7 @@ protected:
      * @param qSub  The subproblem's first local row and column of Q.
      * @param np    The subproblem's local rows.
      */
-    void rotateColumns(const BlockCyclic& cols, Index p, Index j, double c, double s, double* qSub, Index np);
+    void rotateColumns(const BlockCyclic &cols, Index p, Index j, double c, double s, double *qSub, Index np);
 
     /**
      * @brief deflate's grouping of the columns (my_pdlaed2): counts and
@@ -336,7 +336,7 @@ protected:
      *        local column of its type on its grid column), and the copy of
      *        the own columns of Q into q2 (OpenMP over the columns).
      */
-    void groupColumns(const BlockCyclic& cols, Index n, const double* qSub, Index np, double* q2, Index ldq2);
+    void groupColumns(const BlockCyclic &cols, Index n, const double *qSub, Index np, double *q2, Index ldq2);
 
     /// The first position of each type in m_deflation.grouped (the reference's PTT, 0-based), from counts.
     void typeStarts(Index (&starts)[Deflation::kTypes]) const;
@@ -381,8 +381,8 @@ protected:
      * @return The largest (1-based) index of a root whose dlaed4 failed
      *         among this process's (as the reference's INFO), or 0.
      */
-    Index solveSecular(Index first, Index size, double* d, double rho, double* dlamda, const double* w, double* z,
-                       double* u, Index ldu);
+    Index solveSecular(Index first, Index size, double *d, double rho, double *dlamda, const double *w, double *z,
+                       double *u, Index ldu);
 
     /**
      * @brief solveSecular's roots firstRoot .. firstRoot + roots - 1
@@ -391,8 +391,8 @@ protected:
      *        of a parallel region as the reference (see solveSecular).
      * @return The largest failing root (1-based), or 0.
      */
-    Index loewnerFactors(Index k, Index firstRoot, Index roots, double rho, const double* dlamda, const double* w,
-                         double* eigenvalues, double* z) const;
+    Index loewnerFactors(Index k, Index firstRoot, Index roots, double rho, const double *dlamda, const double *w,
+                         double *eigenvalues, double *z) const;
 
     /**
      * @brief solveSecular's eigenvectors of the rank-one problem: for the
@@ -400,9 +400,9 @@ protected:
      *        the rows @p rows (those whose row of U is local), on the
      *        threads of a parallel region.
      */
-    void rankOneVectors(Index k, const BlockCyclic& rowDistribution, const BlockCyclic& colDistribution,
-                        const std::vector<Index>& columns, const std::vector<Index>& rows, double rho,
-                        const double* dlamda, const double* w, const double* z, double* u, Index ldu) const;
+    void rankOneVectors(Index k, const BlockCyclic &rowDistribution, const BlockCyclic &colDistribution,
+                        const std::vector<Index> &columns, const std::vector<Index> &rows, double rho,
+                        const double *dlamda, const double *w, const double *z, double *u, Index ldu) const;
 
     /**
      * @brief One rank-one update of a merge (my_pdlaed1), on the merged
@@ -424,8 +424,8 @@ protected:
      * @param z      normaliseZ's z (size entries); destroyed.
      * @return solveSecular's info (0 if k = 0).
      */
-    Index rankOneUpdate(Index stage, Index first, Index size, Index firstHalf, double* d, double* q, double rho,
-                        double* z);
+    Index rankOneUpdate(Index stage, Index first, Index size, Index firstHalf, double *d, double *q, double rho,
+                        double *z);
 
     /**
      * @brief The merges of my_pdlaed0, after tear and solveLeaves: the
@@ -446,7 +446,7 @@ protected:
      *         first column (1-based), where a merge's info is dgesvd's,
      *         overwritten by each update that is not skipped; 0 if none.
      */
-    Index mergeSubproblems(double* d, const double* e, Index lde, double* q);
+    Index mergeSubproblems(double *d, const double *e, Index lde, double *q);
 
     /**
      * @brief The eigenpairs sorted by ascending eigenvalue (my_pdlasrt):
@@ -460,7 +460,7 @@ protected:
      * @param d  The eigenvalues (n), sorted on return.
      * @param q  Q's local array; on return its columns permuted alike.
      */
-    void sortEigenpairs(double* d, double* q);
+    void sortEigenpairs(double *d, double *q);
 
     /**
      * @brief The eigenpairs of T in Q (my_pdsxedc): for n = 1 Q(0, 0) := 1
@@ -475,7 +475,7 @@ protected:
      *         INFO is overwritten by my_pdlasrt and the unscaling, so it
      *         always returns 0 here; the port keeps the merges' info).
      */
-    Index solveBlockCyclic(double* d, double* e, Index lde, double* q);
+    Index solveBlockCyclic(double *d, double *e, Index lde, double *q);
 
     /**
      * @brief Q, in the memory of Z, to the element-cyclic Z (eigen_dcx's
@@ -498,7 +498,7 @@ protected:
      *    below n of a column whose global column is n or more.)
      * @param z  Z's local array (leading dimension m_ldz), holding Q.
      */
-    void redistribute(double* z);
+    void redistribute(double *z);
 
 public:
     /**
@@ -507,10 +507,10 @@ public:
      * @param n     Matrix size, n >= 1.
      * @param ldz   Leading dimension of the element-cyclic Z (LocalLayout::ld()).
      */
-    DivideAndConquer(const ProcessGrid& grid, Index n, Index ldz);
+    DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz);
 
-    DivideAndConquer(const DivideAndConquer&) = delete;
-    DivideAndConquer& operator=(const DivideAndConquer&) = delete;
+    DivideAndConquer(const DivideAndConquer &) = delete;
+    DivideAndConquer &operator=(const DivideAndConquer &) = delete;
 
     /**
      * @brief Fails (Log::fail) where the divide-and-conquer for n x n
@@ -524,7 +524,7 @@ public:
      *        the solve starts, so that an LP64 build fails at once instead
      *        of after the reduction (step 6.4). Collective over the grid.
      */
-    static void checkIntegerLimits(const ProcessGrid& grid, Index n);
+    static void checkIntegerLimits(const ProcessGrid &grid, Index n);
 
     /// Doubles of Z's memory that Q occupies during the stage: m_ldq m_qColumns (at most ld() colCapacity()).
     Index qSize() const { return m_ldq * m_qColumns; }
@@ -543,7 +543,7 @@ public:
      *           eigenvectors, element-cyclic.
      * @return The merges' info on this process (D29), 0 on success.
      */
-    Index solve(double* d, double* e, Index lde, double* z);
+    Index solve(double *d, double *e, Index lde, double *z);
 };
 
 }  // namespace EigenExa

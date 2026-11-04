@@ -19,7 +19,7 @@ namespace EigenExa::Testing
 
 // ---- Verification::CyclicDescriptor ----------------------------------------
 
-Verification::CyclicDescriptor::CyclicDescriptor(const ProcessGrid& grid, Index n, Index ld)
+Verification::CyclicDescriptor::CyclicDescriptor(const ProcessGrid &grid, Index n, Index ld)
 {
     const Lapack::Int m = n;
     const Lapack::Int one = 1;
@@ -37,7 +37,7 @@ Verification::CyclicDescriptor::CyclicDescriptor(const ProcessGrid& grid, Index 
 
 // ---- Verification -----------------------------------------------------------
 
-double Verification::frobeniusNorm(Index n, const double* a, const CyclicDescriptor& desc)
+double Verification::frobeniusNorm(Index n, const double *a, const CyclicDescriptor &desc)
 {
     const Lapack::Int m = n;
     const Lapack::Int one = 1;
@@ -45,8 +45,8 @@ double Verification::frobeniusNorm(Index n, const double* a, const CyclicDescrip
     return pdlange_("F", &m, &m, a, &one, &one, desc.data(), &work, 1);
 }
 
-double Verification::relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
-                                      const double* w, const double* z, Index ldz)
+double Verification::relativeResidual(const ProcessGrid &grid, Index n, const double *a, Index lda,
+                                      const double *w, const double *z, Index ldz)
 {
     if (n == 0)
     {
@@ -84,7 +84,7 @@ double Verification::relativeResidual(const ProcessGrid& grid, Index n, const do
     return normA > 0.0 ? normR / normA : normR;
 }
 
-double Verification::orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz)
+double Verification::orthogonalityError(const ProcessGrid &grid, Index n, const double *z, Index ldz)
 {
     if (n == 0)
     {
@@ -138,8 +138,8 @@ std::vector<double> Verification::randomVectors(Index n, Index samples, std::uin
     return x;
 }
 
-std::vector<double> Verification::multiply(const ProcessGrid& grid, Index n, const double* m, Index ld,
-                                           bool transposed, const std::vector<double>& x, Index samples)
+std::vector<double> Verification::multiply(const ProcessGrid &grid, Index n, const double *m, Index ld,
+                                           bool transposed, const std::vector<double> &x, Index samples)
 {
     const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
     const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
@@ -159,11 +159,11 @@ std::vector<double> Verification::multiply(const ProcessGrid& grid, Index n, con
             const Index last = std::min(first + kChunk, localRows);
             for (Index j = 0; j < localCols; ++j)
             {
-                const double* column = m + j * ld;
+                const double *column = m + j * ld;
                 for (Index s = 0; s < samples; ++s)
                 {
                     const double xj = x[static_cast<std::size_t>(s * n + globalCol(j))];
-                    double* out = local.data() + s * localRows;
+                    double *out = local.data() + s * localRows;
                     for (Index i = first; i < last; ++i)
                     {
                         out[i] += column[i] * xj;
@@ -194,10 +194,10 @@ std::vector<double> Verification::multiply(const ProcessGrid& grid, Index n, con
 #pragma omp parallel for schedule(static)
         for (Index j = 0; j < localCols; ++j)
         {
-            const double* column = m + j * ld;
+            const double *column = m + j * ld;
             for (Index s = 0; s < samples; ++s)
             {
-                const double* in = xRows.data() + s * localRows;
+                const double *in = xRows.data() + s * localRows;
                 double dot = 0.0;
                 for (Index i = 0; i < localRows; ++i)
                 {
@@ -211,7 +211,7 @@ std::vector<double> Verification::multiply(const ProcessGrid& grid, Index n, con
     return y;
 }
 
-double Verification::sampledNorm(const std::vector<double>& v, Index samples)
+double Verification::sampledNorm(const std::vector<double> &v, Index samples)
 {
     double sum = 0.0;
     for (const double x : v)
@@ -221,8 +221,8 @@ double Verification::sampledNorm(const std::vector<double>& v, Index samples)
     return std::sqrt(sum / static_cast<double>(samples));
 }
 
-double Verification::sampledResidual(const ProcessGrid& grid, Index n, const double* a, Index lda, const double* w,
-                                     const double* z, Index ldz, Index samples, std::uint64_t seed)
+double Verification::sampledResidual(const ProcessGrid &grid, Index n, const double *a, Index lda, const double *w,
+                                     const double *z, Index ldz, Index samples, std::uint64_t seed)
 {
     if (n == 0)
     {
@@ -259,7 +259,7 @@ double Verification::sampledResidual(const ProcessGrid& grid, Index n, const dou
     return normA > 0.0 ? normR / normA : normR;
 }
 
-double Verification::sampledOrthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz,
+double Verification::sampledOrthogonalityError(const ProcessGrid &grid, Index n, const double *z, Index ldz,
                                                Index samples, std::uint64_t seed)
 {
     if (n == 0)
@@ -276,10 +276,10 @@ double Verification::sampledOrthogonalityError(const ProcessGrid& grid, Index n,
     return sampledNorm(g, samples) / static_cast<double>(n);
 }
 
-Lapack::Int Verification::serialEigensystem(Index n, std::vector<double> a, std::vector<double>& w,
-                                            std::vector<double>* z)
+Lapack::Int Verification::serialEigensystem(Index n, std::vector<double> a, std::vector<double> &w,
+                                            std::vector<double> *z)
 {
-    const char* job = z != nullptr ? "V" : "N";
+    const char *job = z != nullptr ? "V" : "N";
     const Lapack::Int nn = Lapack::toInt(n, "n", MPI_COMM_SELF);
     w.assign(static_cast<std::size_t>(n), 0.0);
     Lapack::Int lwork = -1, liwork = -1, info = 0, iworkQuery = 0;

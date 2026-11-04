@@ -52,14 +52,14 @@ private:
 
     public:
         /// Describes an n x n matrix on @p grid with local leading dimension @p ld.
-        CyclicDescriptor(const ProcessGrid& grid, Index n, Index ld);
+        CyclicDescriptor(const ProcessGrid &grid, Index n, Index ld);
 
         /// The descriptor array, as passed to ScaLAPACK.
-        const Lapack::Int* data() const { return m_desc; }
+        const Lapack::Int *data() const { return m_desc; }
     };
 
     /// Frobenius norm of a distributed n x n matrix.
-    static double frobeniusNorm(Index n, const double* a, const CyclicDescriptor& desc);
+    static double frobeniusNorm(Index n, const double *a, const CyclicDescriptor &desc);
 
     /**
      * @p samples vectors of n standard normal numbers (one after the other),
@@ -74,11 +74,11 @@ private:
      *        @p samples vectors X of length n, the same on every process;
      *        Y likewise, on every process. Collective.
      */
-    static std::vector<double> multiply(const ProcessGrid& grid, Index n, const double* m, Index ld, bool transposed,
-                                        const std::vector<double>& x, Index samples);
+    static std::vector<double> multiply(const ProcessGrid &grid, Index n, const double *m, Index ld, bool transposed,
+                                        const std::vector<double> &x, Index samples);
 
     /// (sum of squares of @p v / @p samples)^{1/2}: the estimate of ||M||_F from M X.
-    static double sampledNorm(const std::vector<double>& v, Index samples);
+    static double sampledNorm(const std::vector<double> &v, Index samples);
 
 public:
     Verification() = delete;
@@ -94,8 +94,8 @@ public:
      * @param ldz  Leading dimension of @p z, at least max(1, local rows).
      * @return The relative residual (0 for n = 0 or A = 0).
      */
-    static double relativeResidual(const ProcessGrid& grid, Index n, const double* a, Index lda,
-                                   const double* w, const double* z, Index ldz);
+    static double relativeResidual(const ProcessGrid &grid, Index n, const double *a, Index lda,
+                                   const double *w, const double *z, Index ldz);
 
     /**
      * @brief Orthogonality error @f$\|Z^T Z - I\|_F / n@f$.
@@ -105,7 +105,7 @@ public:
      * @param ldz  Leading dimension of @p z, at least max(1, local rows).
      * @return The orthogonality error (0 for n = 0).
      */
-    static double orthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz);
+    static double orthogonalityError(const ProcessGrid &grid, Index n, const double *z, Index ldz);
 
     /**
      * @brief Estimate of relativeResidual() from @p samples random vectors
@@ -113,8 +113,8 @@ public:
      * @param seed Seed of the random vectors.
      * Other parameters as relativeResidual().
      */
-    static double sampledResidual(const ProcessGrid& grid, Index n, const double* a, Index lda, const double* w,
-                                  const double* z, Index ldz, Index samples, std::uint64_t seed = 1);
+    static double sampledResidual(const ProcessGrid &grid, Index n, const double *a, Index lda, const double *w,
+                                  const double *z, Index ldz, Index samples, std::uint64_t seed = 1);
 
     /**
      * @brief Estimate of orthogonalityError() from @p samples random vectors
@@ -122,7 +122,7 @@ public:
      * @param seed Seed of the random vectors.
      * Other parameters as orthogonalityError().
      */
-    static double sampledOrthogonalityError(const ProcessGrid& grid, Index n, const double* z, Index ldz,
+    static double sampledOrthogonalityError(const ProcessGrid &grid, Index n, const double *z, Index ldz,
                                             Index samples, std::uint64_t seed = 2);
 
     /**
@@ -135,8 +135,8 @@ public:
      * @param z Output if not null: the eigenvectors, column-major, n x n.
      * @return DSYEVD's info: 0 on success.
      */
-    static Lapack::Int serialEigensystem(Index n, std::vector<double> a, std::vector<double>& w,
-                                         std::vector<double>* z);
+    static Lapack::Int serialEigensystem(Index n, std::vector<double> a, std::vector<double> &w,
+                                         std::vector<double> *z);
 };
 
 }  // namespace EigenExa::Testing

@@ -27,9 +27,9 @@ class DigestTest
 {
 private:
     /// The digest of a string's bytes.
-    static std::uint64_t ofString(const char* text)
+    static std::uint64_t ofString(const char *text)
     {
-        return Digest::ofBytes(reinterpret_cast<const unsigned char*>(text), std::strlen(text));
+        return Digest::ofBytes(reinterpret_cast<const unsigned char *>(text), std::strlen(text));
     }
 
     /// FNV-1a 64 against its published test values, and the doubles' bytes.
@@ -99,7 +99,7 @@ public:
     DigestTest() = delete;
 
     /// Runs all checks; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         MPI_Init(&argc, &argv);
         int rank = 0, size = 1;
@@ -116,7 +116,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::DigestTest::run(argc, argv);
 }

@@ -107,7 +107,7 @@ private:
     };
 
     /// The options from the command line; ends the job (Log::fail, error code 2) on a wrong one.
-    static Options parse(int argc, char** argv)
+    static Options parse(int argc, char **argv)
     {
         Options o;
         for (int i = 1; i < argc; ++i)
@@ -206,7 +206,7 @@ private:
     class Solver
     {
     private:
-        const Options& m_options;
+        const Options &m_options;
         std::unique_ptr<PentaSolver> m_penta;  // null for the reference
         int m_gridRows = 0;
         int m_gridCols = 0;
@@ -216,8 +216,8 @@ private:
         Index m_colCapacity = 0;
 
     public:
-        explicit Solver(const Options& o)
-            : m_options(o)
+        explicit Solver(const Options &o) :
+            m_options(o)
         {
             if (o.impl == "penta")
             {
@@ -263,8 +263,8 @@ private:
 #endif
         }
 
-        Solver(const Solver&) = delete;
-        Solver& operator=(const Solver&) = delete;
+        Solver(const Solver &) = delete;
+        Solver &operator=(const Solver &) = delete;
 
         int gridRows() const { return m_gridRows; }
         int gridCols() const { return m_gridCols; }
@@ -274,7 +274,7 @@ private:
         Index colCapacity() const { return m_colCapacity; }
 
         /// Solves; returns the stage times (all -1 for the reference).
-        PentaSolver::Timings solve(double* a, double* w, double* z)
+        PentaSolver::Timings solve(double *a, double *w, double *z)
         {
             if (m_penta)
             {
@@ -293,7 +293,7 @@ public:
     SolverBenchmark() = delete;
 
     /// Runs the benchmark; returns the exit code (1 if the accuracy check failed).
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -463,7 +463,7 @@ public:
 
 }  // namespace EigenExa::Benchmarks
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Benchmarks::SolverBenchmark::run(argc, argv);
 }

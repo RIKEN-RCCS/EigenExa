@@ -15,12 +15,12 @@
 namespace EigenExa
 {
 
-VectorRedistribution::VectorRedistribution(const ProcessGrid& grid, Index maxLength)
-    : m_grid(grid),
-      m_period(std::lcm(Index{grid.rows()}, Index{grid.cols()})),
-      m_firstShared(static_cast<std::size_t>(grid.rows())),
-      m_counts(static_cast<std::size_t>(grid.rows())),
-      m_displacements(static_cast<std::size_t>(grid.rows()))
+VectorRedistribution::VectorRedistribution(const ProcessGrid &grid, Index maxLength) :
+    m_grid(grid),
+    m_period(std::lcm(Index{grid.rows()}, Index{grid.cols()})),
+    m_firstShared(static_cast<std::size_t>(grid.rows())),
+    m_counts(static_cast<std::size_t>(grid.rows())),
+    m_displacements(static_cast<std::size_t>(grid.rows()))
 {
     int sources = 0;
     for (std::size_t row = 0; row < m_firstShared.size(); ++row)
@@ -47,7 +47,7 @@ Index VectorRedistribution::sharedCount(std::size_t row, Index length) const
     return first >= 0 ? Math::cyclicCount(length, m_period, first) : 0;
 }
 
-void VectorRedistribution::pack(Index length, const double* x0, const double* x1, double* packed) const
+void VectorRedistribution::pack(Index length, const double *x0, const double *x1, double *packed) const
 {
     const Index rows = m_grid.rows();
     const auto myRow = static_cast<std::size_t>(m_grid.myRow());
@@ -61,8 +61,8 @@ void VectorRedistribution::pack(Index length, const double* x0, const double* x1
     }
 }
 
-void VectorRedistribution::rowsToColumns(Index length, const double* x0, const double* x1, double* y0,
-                                         double* y1)
+void VectorRedistribution::rowsToColumns(Index length, const double *x0, const double *x1, double *y0,
+                                         double *y1)
 {
     const std::size_t rows = m_firstShared.size();
     const Index cols = m_grid.cols();
@@ -97,7 +97,7 @@ void VectorRedistribution::rowsToColumns(Index length, const double* x0, const d
     for (std::size_t row = 0; row < rows; ++row)
     {
         const Index count = m_counts[row] / 2;
-        const double* received = m_receive.data() + m_displacements[row];
+        const double *received = m_receive.data() + m_displacements[row];
         for (Index k = 0; k < count; ++k)
         {
             const Index localCol = (m_firstShared[row] + k * m_period) / cols;
@@ -110,13 +110,13 @@ void VectorRedistribution::rowsToColumns(Index length, const double* x0, const d
     padColumns(y1, length);
 }
 
-void VectorRedistribution::padRows(double* x, Index length) const
+void VectorRedistribution::padRows(double *x, Index length) const
 {
     const Index rows = m_grid.rows();
     std::fill(x + Math::cyclicCount(length, rows, m_grid.myRow()), x + Math::ceilDiv(length, rows), 0.0);
 }
 
-void VectorRedistribution::padColumns(double* y, Index length) const
+void VectorRedistribution::padColumns(double *y, Index length) const
 {
     const Index cols = m_grid.cols();
     std::fill(y + Math::cyclicCount(length, cols, m_grid.myCol()), y + Math::ceilDiv(length, cols), 0.0);

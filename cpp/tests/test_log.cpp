@@ -47,7 +47,7 @@ private:
     static std::string captureStderr(Body body)
     {
         std::fflush(stderr);
-        std::FILE* capture = std::tmpfile();
+        std::FILE *capture = std::tmpfile();
         const int saved = dup(fileno(stderr));
         dup2(fileno(capture), fileno(stderr));
 
@@ -68,7 +68,7 @@ private:
         return text;
     }
 
-    static std::vector<std::string> lines(const std::string& text)
+    static std::vector<std::string> lines(const std::string &text)
     {
         std::vector<std::string> result;
         std::size_t start = 0;
@@ -81,14 +81,14 @@ private:
         return result;
     }
 
-    static bool matchesLine(const std::string& line, int rank, int size, const std::string& levelAndMessage)
+    static bool matchesLine(const std::string &line, int rank, int size, const std::string &levelAndMessage)
     {
         const std::regex pattern(R"(^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[EigenExa rank )" +
                                  std::to_string(rank) + "/" + std::to_string(size) + R"(\] )" + levelAndMessage + "$");
         return std::regex_match(line, pattern);
     }
 
-    static void checkLogOn(MPI_Comm comm, const std::string& name)
+    static void checkLogOn(MPI_Comm comm, const std::string &name)
     {
         int rank = 0, size = 0;
         MPI_Comm_rank(comm, &rank);
@@ -134,7 +134,7 @@ public:
      * Runs the test (or, with --fail / --overflow, the mode expected to end
      * the job); returns the exit code.
      */
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -178,7 +178,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::LogTest::run(argc, argv);
 }

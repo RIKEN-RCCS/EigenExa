@@ -47,7 +47,7 @@ private:
     }
 
     /// Local part of a full column-major n x n matrix, with leading dimension ld.
-    static std::vector<double> localPart(const ProcessGrid& grid, Index n, const std::vector<double>& full, Index ld)
+    static std::vector<double> localPart(const ProcessGrid &grid, Index n, const std::vector<double> &full, Index ld)
     {
         const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
         const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
@@ -65,8 +65,8 @@ private:
     }
 
     /// Serial residual and orthogonality on full matrices, by the definitions.
-    static void serialMeasures(Index n, const std::vector<double>& a, const std::vector<double>& w,
-                               const std::vector<double>& z, double& residual, double& orthogonality)
+    static void serialMeasures(Index n, const std::vector<double> &a, const std::vector<double> &w,
+                               const std::vector<double> &z, double &residual, double &orthogonality)
     {
         double sumR = 0.0, sumA = 0.0, sumG = 0.0;
         for (Index j = 0; j < n; ++j)
@@ -177,7 +177,7 @@ public:
     VerificationTest() = delete;
 
     /// Runs all checks; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -195,7 +195,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::VerificationTest::run(argc, argv);
 }

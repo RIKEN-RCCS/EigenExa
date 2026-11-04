@@ -23,7 +23,7 @@ bool Checks::mpiActive()
     return initialised != 0 && finalised == 0;
 }
 
-void Checks::check(bool condition, const std::string& what)
+void Checks::check(bool condition, const std::string &what)
 {
     if (condition)
     {
@@ -59,17 +59,17 @@ bool Checks::sameBits(double x, double y)
     return std::memcmp(&x, &y, sizeof(double)) == 0;
 }
 
-bool Checks::sameBits(const double* x, const double* y, Index count)
+bool Checks::sameBits(const double *x, const double *y, Index count)
 {
     return count <= 0 || std::memcmp(x, y, static_cast<std::size_t>(count) * sizeof(double)) == 0;
 }
 
-bool Checks::sameBits(const std::vector<double>& x, const std::vector<double>& y)
+bool Checks::sameBits(const std::vector<double> &x, const std::vector<double> &y)
 {
     return x.size() == y.size() && sameBits(x.data(), y.data(), static_cast<Index>(x.size()));
 }
 
-bool Checks::sameValues(const double* x, const double* y, Index count)
+bool Checks::sameValues(const double *x, const double *y, Index count)
 {
     for (Index k = 0; k < count; ++k)
     {
@@ -81,12 +81,12 @@ bool Checks::sameValues(const double* x, const double* y, Index count)
     return true;
 }
 
-bool Checks::sameValues(const std::vector<double>& x, const std::vector<double>& y)
+bool Checks::sameValues(const std::vector<double> &x, const std::vector<double> &y)
 {
     return x.size() == y.size() && sameValues(x.data(), y.data(), static_cast<Index>(x.size()));
 }
 
-int Checks::summarise(const std::string& summary)
+int Checks::summarise(const std::string &summary)
 {
     int total = m_failures;
     int rank = 0;

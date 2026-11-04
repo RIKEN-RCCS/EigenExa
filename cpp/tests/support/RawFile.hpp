@@ -21,7 +21,7 @@ public:
      *        all supported platforms) to the file @p path, replacing it.
      * @return Whether the file was written completely.
      */
-    static bool writeDoubles(const std::string& path, const double* data, std::size_t count);
+    static bool writeDoubles(const std::string &path, const double *data, std::size_t count);
 };
 
 }  // namespace EigenExa::Testing

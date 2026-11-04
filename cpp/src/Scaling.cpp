@@ -25,13 +25,13 @@ double Scaling::upperBound()
     return std::min(std::sqrt(bigNumber), 1.0 / std::sqrt(std::sqrt(safeMinimum)));
 }
 
-Index Scaling::upperRows(const ProcessGrid& grid, Index globalCol)
+Index Scaling::upperRows(const ProcessGrid &grid, Index globalCol)
 {
     // Global rows 0 .. globalCol owned by this grid row (eigen_loop_end(i, 'X')).
     return Math::cyclicCount(globalCol + 1, grid.rows(), grid.myRow());
 }
 
-int Scaling::scaleMatrix(const ProcessGrid& grid, Index n, double* a, Index lda)
+int Scaling::scaleMatrix(const ProcessGrid &grid, Index n, double *a, Index lda)
 {
     const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
 
@@ -43,7 +43,7 @@ int Scaling::scaleMatrix(const ProcessGrid& grid, Index n, double* a, Index lda)
     for (Index lj = 0; lj < localCols; ++lj)
     {
         const Index rows = upperRows(grid, lj * grid.cols() + grid.myCol());
-        const double* column = a + lj * lda;
+        const double *column = a + lj * lda;
         for (Index li = 0; li < rows; ++li)
         {
             const double value = column[li];
@@ -81,7 +81,7 @@ int Scaling::scaleMatrix(const ProcessGrid& grid, Index n, double* a, Index lda)
     for (Index lj = 0; lj < localCols; ++lj)
     {
         const Index rows = upperRows(grid, lj * grid.cols() + grid.myCol());
-        double* column = a + lj * lda;
+        double *column = a + lj * lda;
         for (Index li = 0; li < rows; ++li)
         {
             column[li] = std::ldexp(column[li], exponent);
@@ -90,7 +90,7 @@ int Scaling::scaleMatrix(const ProcessGrid& grid, Index n, double* a, Index lda)
     return exponent;
 }
 
-void Scaling::unscaleEigenvalues(int exponent, Index n, double* w)
+void Scaling::unscaleEigenvalues(int exponent, Index n, double *w)
 {
     if (exponent == 0)
     {

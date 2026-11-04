@@ -61,8 +61,8 @@ public:
     /// Releases the BLACS grid and the communicators. Collective; before MPI_Finalize.
     ~ProcessGrid();
 
-    ProcessGrid(const ProcessGrid&) = delete;
-    ProcessGrid& operator=(const ProcessGrid&) = delete;
+    ProcessGrid(const ProcessGrid &) = delete;
+    ProcessGrid &operator=(const ProcessGrid &) = delete;
 
     /// Number of grid rows for @p nProcs processes: largest divisor not above sqrt(nProcs).
     static int rowsFor(int nProcs);

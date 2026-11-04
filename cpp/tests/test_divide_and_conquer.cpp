@@ -170,7 +170,7 @@ private:
     /// The driver's info after the merges, before my_pdlasrt overwrites it (D29).
     int m_mergeInfo = 0;
 
-    std::string at(const std::string& what) const { return m_where + ": " + what; }
+    std::string at(const std::string &what) const { return m_where + ": " + what; }
 
     /// Runs @p part on all threads of a parallel region of its own.
     template <typename Part>
@@ -183,7 +183,7 @@ private:
     }
 
     /// Adds the time since @p start to @p total and returns the current time.
-    static double lap(double start, double& total)
+    static double lap(double start, double &total)
     {
         const double now = MPI_Wtime();
         total += now - start;
@@ -289,7 +289,7 @@ private:
      * leading dimension m_layout.ld()) taken from @p local: what the port's
      * redistribution leaves in Z's local array (D31).
      */
-    std::vector<double> withLocalPart(const double* local, const std::vector<double>& padding) const
+    std::vector<double> withLocalPart(const double *local, const std::vector<double> &padding) const
     {
         std::vector<double> result = padding;
         const Index ld = m_layout.ld();
@@ -307,7 +307,7 @@ private:
      * reference's its own, on the same grid); @p lwork without the
      * reference's term ldz nx (step 6.3).
      */
-    void compareWorkspace(int nb, int np, int nq, int lddz, int lddw, const int* descz, int lwork, int liwork)
+    void compareWorkspace(int nb, int np, int nq, int lddz, int lddw, const int *descz, int lwork, int liwork)
     {
         Checks::check(m_blockSize == nb && m_localRows == np && m_localCols == nq,
                       at("block size, local rows or columns of Q"));
@@ -324,8 +324,8 @@ private:
     }
 
     /// my_pdlaed1 (src/my_pdlaed1.F): one rank-one update of a merge.
-    void pdlaed1(int n, int n1, double* d, int id, double* q, int iq, int jq, const int* descq, double rho,
-                 double* work, int* iwork, double* z, int istage, int& info)
+    void pdlaed1(int n, int n1, double *d, int id, double *q, int iq, int jq, const int *descq, double rho,
+                 double *work, int *iwork, double *z, int istage, int &info)
     {
         constexpr int ctxt = 1, mb = 4, nbIndex = 5, lld = 8;  // 0-based descriptor entries
         info = 0;
@@ -376,7 +376,7 @@ private:
         std::vector<double> dUpdate(d, d + n), qUpdate(q, q + qSize), zUpdate(z, z + n);
         const Index infoUpdate = rankOneUpdate(istage, id - 1, n, n1, dUpdate.data(), qUpdate.data(), rho,
                                                zUpdate.data());
-        const auto compareUpdate = [&](int referenceInfo, const std::string& update)
+        const auto compareUpdate = [&](int referenceInfo, const std::string &update)
         {
             Checks::check(infoUpdate == referenceInfo && Checks::sameValues(dUpdate.data(), d, n) &&
                               Checks::sameValues(qUpdate.data(), q, static_cast<Index>(qSize)),
@@ -418,7 +418,7 @@ private:
             Checks::check(Checks::sameValues(dlamdaPort.data(), WORK(idlmda), k) &&
                               Checks::sameValues(wPort.data(), WORK(iw), k) && sameQ2,
                           at("deflate, " + update + ": dlamda, w or Q2"));
-            const auto sameTable = [](const auto& port, const int* reference, int length, int offset)
+            const auto sameTable = [](const auto &port, const int *reference, int length, int offset)
             {
                 bool same = true;
                 for (int i = 0; i < length; ++i)
@@ -427,7 +427,7 @@ private:
                 }
                 return same;
             };
-            const Deflation& out = m_deflation;
+            const Deflation &out = m_deflation;
             Checks::check(sameTable(out.placed, IWORK(indx), n, 1) && sameTable(out.grouped, IWORK(indxc), n, 1) &&
                               sameTable(out.order, IWORK(indxp), n, 1) && sameTable(out.owners, IWORK(indcol), n, 0) &&
                               sameTable(out.types, IWORK(coltyp), n, 1) &&
@@ -538,8 +538,8 @@ private:
      * The coupling block of T at the boundary after row im1 (1-based): its SVD
      * C = U S V^T, with U := U sqrt(S) and VT := sqrt(S) VT (my_pdlaed0).
      */
-    static void splitCoupling(const double* e, int lde, int n, int im1, double* work, double (&u)[kHbw * kHbw],
-                              double (&vt)[kHbw * kHbw], int& iinfo)
+    static void splitCoupling(const double *e, int lde, int n, int im1, double *work, double (&u)[kHbw * kHbw],
+                              double (&vt)[kHbw * kHbw], int &iinfo)
     {
         const auto E = [e, lde](int i, int j) { return e[(i - 1) + (j - 1) * lde]; };
         double c[kHbw * kHbw] = {0.0, 0.0, 0.0, 0.0};
@@ -569,8 +569,8 @@ private:
     }
 
     /// my_pdlaed0 (src/my_pdlaed0.F): tearing, leaves, merges.
-    void pdlaed0(int n, double* d, double* e, int lde, double* q, int iq, int jq, const int* descq, double* work,
-                 int* iwork, int& info)
+    void pdlaed0(int n, double *d, double *e, int lde, double *q, int iq, int jq, const int *descq, double *work,
+                 int *iwork, int &info)
     {
         constexpr int nbIndex = 5, lld = 8;
         info = 0;
@@ -781,8 +781,8 @@ private:
     }
 
     /// my_pdsxedc (src/my_pdsxedc.F): scaling, my_pdlaed0, my_pdlasrt, unscaling.
-    void pdsxedc(int n, double* d, double* e, int lde, double* q, const int* descq, double* work, int lwork,
-                 int* iwork, int liwork, int& info)
+    void pdsxedc(int n, double *d, double *e, int lde, double *q, const int *descq, double *work, int lwork,
+                 int *iwork, int liwork, int &info)
     {
         info = 0;
         if (n == 0)
@@ -859,7 +859,7 @@ private:
     }
 
     /// eigen_dcx (src/dcx.F) with nvec = n: d := the eigenvalues, z := the eigenvectors of T.
-    int dcx(double* d, double* e, double* z)
+    int dcx(double *d, double *e, double *z)
     {
         const double start = MPI_Wtime();
         const int n = m_n32;
@@ -910,7 +910,7 @@ private:
                 {
                     for (int i = 1; i <= nxv; ++i)
                     {
-                        double* column = z + static_cast<std::size_t>(i - 1) * ldz;
+                        double *column = z + static_cast<std::size_t>(i - 1) * ldz;
                         std::fill(column + lddz, column + ldz, 0.0);
                     }
                 }
@@ -922,7 +922,7 @@ private:
             MPI_Barrier(MPI_COMM_WORLD);
             // The integer work array serves as the redistribution's double
             // work array of liwork / 2 elements, as in the reference.
-            double* wk = reinterpret_cast<double*>(iwork.data());
+            double *wk = reinterpret_cast<double *>(iwork.data());
             eigenexa_reference_dc_redist1(n, nvec, nb, z, work.data(), lddz, wk, liwork / 2);
             eigenexa_reference_dc_redist2(n, nvec, nb, work.data(), lddz, z, ldz, wk, liwork / 2);
             t = lap(t, m_times.redistribution);
@@ -936,7 +936,7 @@ private:
     }
 
 public:
-    static const char* nameOf(Kind kind)
+    static const char *nameOf(Kind kind)
     {
         switch (kind)
         {
@@ -958,14 +958,14 @@ public:
         return "?";
     }
 
-    DivideAndConquerTest(const ProcessGrid& grid, char order, int n, Kind kind)
-        : DivideAndConquer(grid, n, LocalLayout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128).ld()),
-          m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", " + nameOf(kind)),
-          m_n32(n),
-          m_lde(static_cast<int>(Math::roundUp(n, 4))),
-          m_layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128),
-          m_ldz32(static_cast<int>(m_layout.ld())),
-          m_context(eigenexa_reference_blacs_context())
+    DivideAndConquerTest(const ProcessGrid &grid, char order, int n, Kind kind) :
+        DivideAndConquer(grid, n, LocalLayout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128).ld()),
+        m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", " + nameOf(kind)),
+        m_n32(n),
+        m_lde(static_cast<int>(Math::roundUp(n, 4))),
+        m_layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128),
+        m_ldz32(static_cast<int>(m_layout.ld())),
+        m_context(eigenexa_reference_blacs_context())
     {
         blacs_gridinfo_(&m_context, &m_nprow, &m_npcol, &m_myrow, &m_mycol);
         MPI_Comm_rank(MPI_COMM_WORLD, &m_rank);
@@ -1019,7 +1019,7 @@ public:
     };
 
     /// The cases (all, or with "--n N [--kind K]" one, grid order 'C' only).
-    static std::vector<Case> casesFrom(int argc, char** argv, std::string& orders, bool& single)
+    static std::vector<Case> casesFrom(int argc, char **argv, std::string &orders, bool &single)
     {
         const Kind kinds[] = {Kind::Random,    Kind::Tridiagonal, Kind::Split,   Kind::Deflating,
                               Kind::Clustered, Kind::Identity,    Kind::Reduced};
@@ -1075,7 +1075,7 @@ public:
     }
 
     /// Runs all cases; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         static_assert(sizeof(Lapack::Int) == sizeof(int), "the reference's integers are 32-bit");
         int provided = MPI_THREAD_SINGLE;
@@ -1095,7 +1095,7 @@ public:
                 const ProcessGrid grid(MPI_COMM_WORLD, gridOrder);
                 rows = grid.rows();
                 cols = grid.cols();
-                for (const Case& c : cases)
+                for (const Case &c : cases)
                 {
                     double caseTimes[Times::kCount];
                     DivideAndConquerTest(grid, order, c.n, c.kind).check().toArray(caseTimes);
@@ -1114,7 +1114,7 @@ public:
                 << " thread(s): " << orders.size() * cases.size() << " stages, the lockstep driver equal to eigen_dcx";
         if (single)
         {
-            const char* names[Times::kCount] = {"scaling", "tearing", "leaves", "leaf sum", "z", "deflation",
+            const char *names[Times::kCount] = {"scaling", "tearing", "leaves", "leaf sum", "z", "deflation",
                                                 "pdlaset", "secular", "pdgemm", "copies", "sort", "redistribution",
                                                 "broadcast", "total", "eigen_dcx", "port redistribution",
                                                 "port solve"};
@@ -1132,7 +1132,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::DivideAndConquerTest::run(argc, argv);
 }

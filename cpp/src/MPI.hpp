@@ -74,10 +74,10 @@ protected:
     static Path pathFor(Index count);
 
     /// Address of element @p offset of a buffer with elements of @p elementSize bytes.
-    static void* at(void* data, Index offset, std::size_t elementSize);
+    static void *at(void *data, Index offset, std::size_t elementSize);
 
     /// Address of element @p offset of a buffer with elements of @p elementSize bytes.
-    static const void* at(const void* data, Index offset, std::size_t elementSize);
+    static const void *at(const void *data, Index offset, std::size_t elementSize);
 
     /// Calls `body(offset, length)` for consecutive chunks covering [0, count) (MPI.cpp only).
     template <typename Body>
@@ -114,8 +114,8 @@ public:
 
     public:
         Requests() = default;
-        Requests(const Requests&) = delete;
-        Requests& operator=(const Requests&) = delete;
+        Requests(const Requests &) = delete;
+        Requests &operator=(const Requests &) = delete;
 
         /// Waits for anything still pending, so that no buffer is left in use.
         ~Requests() { waitAll(); }
@@ -132,15 +132,15 @@ public:
 
     /// Broadcasts @p count elements from @p root to all processes of @p comm.
     template <typename T>
-    static void bcast(T* data, Index count, int root, MPI_Comm comm);
+    static void bcast(T *data, Index count, int root, MPI_Comm comm);
 
     /// recv := op over all processes of send (elementwise), on every process.
     template <typename T>
-    static void allreduce(const T* send, T* recv, Index count, MPI_Op op, MPI_Comm comm);
+    static void allreduce(const T *send, T *recv, Index count, MPI_Op op, MPI_Comm comm);
 
     /// data := op over all processes of data (elementwise), on every process.
     template <typename T>
-    static void allreduceInPlace(T* data, Index count, MPI_Op op, MPI_Comm comm);
+    static void allreduceInPlace(T *data, Index count, MPI_Op op, MPI_Comm comm);
 
     /**
      * @brief data := op over all processes of data (elementwise), the same
@@ -150,23 +150,23 @@ public:
      *        MPI_Allreduce does not promise identical results.
      */
     template <typename T>
-    static void allreduceIdentical(T* data, Index count, MPI_Op op, MPI_Comm comm);
+    static void allreduceIdentical(T *data, Index count, MPI_Op op, MPI_Comm comm);
 
     /// Blocking send of @p count elements to @p dest.
     template <typename T>
-    static void send(const T* data, Index count, int dest, int tag, MPI_Comm comm);
+    static void send(const T *data, Index count, int dest, int tag, MPI_Comm comm);
 
     /// Blocking receive of exactly @p count elements from @p source.
     template <typename T>
-    static void recv(T* data, Index count, int source, int tag, MPI_Comm comm);
+    static void recv(T *data, Index count, int source, int tag, MPI_Comm comm);
 
     /// Non-blocking send; completes in requests.waitAll().
     template <typename T>
-    static void isend(const T* data, Index count, int dest, int tag, MPI_Comm comm, Requests& requests);
+    static void isend(const T *data, Index count, int dest, int tag, MPI_Comm comm, Requests &requests);
 
     /// Non-blocking receive of exactly @p count elements; completes in requests.waitAll().
     template <typename T>
-    static void irecv(T* data, Index count, int source, int tag, MPI_Comm comm, Requests& requests);
+    static void irecv(T *data, Index count, int source, int tag, MPI_Comm comm, Requests &requests);
 
     /**
      * @brief Every process contributes @p countPerProcess elements; afterwards
@@ -174,7 +174,7 @@ public:
      *        (size * countPerProcess elements, on every process).
      */
     template <typename T>
-    static void allgather(const T* send, Index countPerProcess, T* recv, MPI_Comm comm);
+    static void allgather(const T *send, Index countPerProcess, T *recv, MPI_Comm comm);
 
     /**
      * @brief Process p contributes counts[p] elements (its own from @p send);
@@ -183,7 +183,7 @@ public:
      *        be 0; @p counts and @p displacements have one entry per process.
      */
     template <typename T>
-    static void allgatherv(const T* send, T* recv, const Index* counts, const Index* displacements,
+    static void allgatherv(const T *send, T *recv, const Index *counts, const Index *displacements,
                            MPI_Comm comm);
 
     /**
@@ -197,8 +197,8 @@ public:
      *        of their buffers' extents, so that all take the same.
      */
     template <typename T>
-    static void alltoallv(const T* send, const Index* sendCounts, const Index* sendDisplacements, T* recv,
-                          const Index* recvCounts, const Index* recvDisplacements, MPI_Comm comm);
+    static void alltoallv(const T *send, const Index *sendCounts, const Index *sendDisplacements, T *recv,
+                          const Index *recvCounts, const Index *recvDisplacements, MPI_Comm comm);
 
     /// True if the MPI library provides the MPI-4 large-count functions.
     static bool largeCountAvailable();
@@ -217,26 +217,26 @@ class MPI::Typeless
 public:
     Typeless() = delete;
 
-    static void bcast(void* data, Index count, MPI_Datatype type, std::size_t elementSize, int root,
+    static void bcast(void *data, Index count, MPI_Datatype type, std::size_t elementSize, int root,
                       MPI_Comm comm);
-    static void allreduce(const void* send, void* recv, Index count, MPI_Datatype type,
+    static void allreduce(const void *send, void *recv, Index count, MPI_Datatype type,
                           std::size_t elementSize, MPI_Op op, MPI_Comm comm);
-    static void reduce(const void* send, void* recv, Index count, MPI_Datatype type, std::size_t elementSize,
+    static void reduce(const void *send, void *recv, Index count, MPI_Datatype type, std::size_t elementSize,
                        MPI_Op op, int root, MPI_Comm comm);
-    static void send(const void* data, Index count, MPI_Datatype type, std::size_t elementSize, int dest,
+    static void send(const void *data, Index count, MPI_Datatype type, std::size_t elementSize, int dest,
                      int tag, MPI_Comm comm);
-    static void recv(void* data, Index count, MPI_Datatype type, std::size_t elementSize, int source,
+    static void recv(void *data, Index count, MPI_Datatype type, std::size_t elementSize, int source,
                      int tag, MPI_Comm comm);
-    static void isend(const void* data, Index count, MPI_Datatype type, std::size_t elementSize, int dest,
-                      int tag, MPI_Comm comm, Requests& requests);
-    static void irecv(void* data, Index count, MPI_Datatype type, std::size_t elementSize, int source,
-                      int tag, MPI_Comm comm, Requests& requests);
-    static void alltoallv(const void* send, const Index* sendCounts, const Index* sendDisplacements, void* recv,
-                          const Index* recvCounts, const Index* recvDisplacements, MPI_Datatype type,
+    static void isend(const void *data, Index count, MPI_Datatype type, std::size_t elementSize, int dest,
+                      int tag, MPI_Comm comm, Requests &requests);
+    static void irecv(void *data, Index count, MPI_Datatype type, std::size_t elementSize, int source,
+                      int tag, MPI_Comm comm, Requests &requests);
+    static void alltoallv(const void *send, const Index *sendCounts, const Index *sendDisplacements, void *recv,
+                          const Index *recvCounts, const Index *recvDisplacements, MPI_Datatype type,
                           std::size_t elementSize, MPI_Comm comm);
-    static void allgather(const void* send, Index countPerProcess, void* recv, MPI_Datatype type,
+    static void allgather(const void *send, Index countPerProcess, void *recv, MPI_Datatype type,
                           std::size_t elementSize, MPI_Comm comm);
-    static void allgatherv(const void* send, void* recv, const Index* counts, const Index* displacements,
+    static void allgatherv(const void *send, void *recv, const Index *counts, const Index *displacements,
                            MPI_Datatype type, std::size_t elementSize, MPI_Comm comm);
 };
 
@@ -249,25 +249,25 @@ template <> inline MPI_Datatype MPI::datatypeOf<std::uint8_t>() { return MPI_UIN
 template <> inline MPI_Datatype MPI::datatypeOf<char>() { return MPI_CHAR; }
 
 template <typename T>
-void MPI::bcast(T* data, Index count, int root, MPI_Comm comm)
+void MPI::bcast(T *data, Index count, int root, MPI_Comm comm)
 {
     Typeless::bcast(data, count, datatypeOf<T>(), sizeof(T), root, comm);
 }
 
 template <typename T>
-void MPI::allreduce(const T* send, T* recv, Index count, MPI_Op op, MPI_Comm comm)
+void MPI::allreduce(const T *send, T *recv, Index count, MPI_Op op, MPI_Comm comm)
 {
     Typeless::allreduce(send, recv, count, datatypeOf<T>(), sizeof(T), op, comm);
 }
 
 template <typename T>
-void MPI::allreduceInPlace(T* data, Index count, MPI_Op op, MPI_Comm comm)
+void MPI::allreduceInPlace(T *data, Index count, MPI_Op op, MPI_Comm comm)
 {
     Typeless::allreduce(MPI_IN_PLACE, data, count, datatypeOf<T>(), sizeof(T), op, comm);
 }
 
 template <typename T>
-void MPI::allreduceIdentical(T* data, Index count, MPI_Op op, MPI_Comm comm)
+void MPI::allreduceIdentical(T *data, Index count, MPI_Op op, MPI_Comm comm)
 {
     int rank = 0;
     MPI_Comm_rank(comm, &rank);
@@ -283,44 +283,44 @@ void MPI::allreduceIdentical(T* data, Index count, MPI_Op op, MPI_Comm comm)
 }
 
 template <typename T>
-void MPI::send(const T* data, Index count, int dest, int tag, MPI_Comm comm)
+void MPI::send(const T *data, Index count, int dest, int tag, MPI_Comm comm)
 {
     Typeless::send(data, count, datatypeOf<T>(), sizeof(T), dest, tag, comm);
 }
 
 template <typename T>
-void MPI::recv(T* data, Index count, int source, int tag, MPI_Comm comm)
+void MPI::recv(T *data, Index count, int source, int tag, MPI_Comm comm)
 {
     Typeless::recv(data, count, datatypeOf<T>(), sizeof(T), source, tag, comm);
 }
 
 template <typename T>
-void MPI::isend(const T* data, Index count, int dest, int tag, MPI_Comm comm, Requests& requests)
+void MPI::isend(const T *data, Index count, int dest, int tag, MPI_Comm comm, Requests &requests)
 {
     Typeless::isend(data, count, datatypeOf<T>(), sizeof(T), dest, tag, comm, requests);
 }
 
 template <typename T>
-void MPI::irecv(T* data, Index count, int source, int tag, MPI_Comm comm, Requests& requests)
+void MPI::irecv(T *data, Index count, int source, int tag, MPI_Comm comm, Requests &requests)
 {
     Typeless::irecv(data, count, datatypeOf<T>(), sizeof(T), source, tag, comm, requests);
 }
 
 template <typename T>
-void MPI::allgather(const T* send, Index countPerProcess, T* recv, MPI_Comm comm)
+void MPI::allgather(const T *send, Index countPerProcess, T *recv, MPI_Comm comm)
 {
     Typeless::allgather(send, countPerProcess, recv, datatypeOf<T>(), sizeof(T), comm);
 }
 
 template <typename T>
-void MPI::allgatherv(const T* send, T* recv, const Index* counts, const Index* displacements, MPI_Comm comm)
+void MPI::allgatherv(const T *send, T *recv, const Index *counts, const Index *displacements, MPI_Comm comm)
 {
     Typeless::allgatherv(send, recv, counts, displacements, datatypeOf<T>(), sizeof(T), comm);
 }
 
 template <typename T>
-void MPI::alltoallv(const T* send, const Index* sendCounts, const Index* sendDisplacements, T* recv,
-                    const Index* recvCounts, const Index* recvDisplacements, MPI_Comm comm)
+void MPI::alltoallv(const T *send, const Index *sendCounts, const Index *sendDisplacements, T *recv,
+                    const Index *recvCounts, const Index *recvDisplacements, MPI_Comm comm)
 {
     Typeless::alltoallv(send, sendCounts, sendDisplacements, recv, recvCounts, recvDisplacements, datatypeOf<T>(),
                         sizeof(T), comm);

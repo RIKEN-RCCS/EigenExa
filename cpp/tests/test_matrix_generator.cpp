@@ -64,7 +64,7 @@ private:
             {42, 5, 3, 0x1.55cdc782ca328p-2},        {0, 0, 0, -0x1.71f6290f1c0d2p-1},
             {2026, 123, 456, -0x1.61ad3ab533440p-5},
         };
-        for (const Case& c : cases)
+        for (const Case &c : cases)
         {
             Checks::check(TestMatrix::element(c.seed, c.i, c.j) == c.value,
                           "fixed value seed " + std::to_string(c.seed) + " (" + std::to_string(c.i) + ", " +
@@ -98,7 +98,7 @@ private:
 
         for (const Index n : sizes)
         {
-            for (const auto& grid : grids)
+            for (const auto &grid : grids)
             {
                 const Index gridRows = grid[0];
                 const Index gridCols = grid[1];
@@ -156,7 +156,7 @@ private:
     }
 
     /// Writes @p values to @p path (raw doubles); returns the exit code.
-    static int write(const char* path, const std::vector<double>& values)
+    static int write(const char *path, const std::vector<double> &values)
     {
         if (!RawFile::writeDoubles(path, values.data(), values.size()))
         {
@@ -167,10 +167,10 @@ private:
     }
 
     /// Mode --dump: the full matrix as raw doubles to @p path.
-    static int dump(Index n, std::uint64_t seed, const char* path) { return write(path, TestMatrix::full(n, seed)); }
+    static int dump(Index n, std::uint64_t seed, const char *path) { return write(path, TestMatrix::full(n, seed)); }
 
     /// Mode --eigenvalues: the eigenvalues (LAPACK DSYEVD) as raw doubles to @p path.
-    static int writeEigenvalues(Index n, std::uint64_t seed, const char* path)
+    static int writeEigenvalues(Index n, std::uint64_t seed, const char *path)
     {
         std::vector<double> w;
         const Lapack::Int info = Verification::serialEigensystem(n, TestMatrix::full(n, seed), w, nullptr);
@@ -186,7 +186,7 @@ public:
     MatrixGeneratorTest() = delete;
 
     /// Runs the checks, or one of the modes --dump and --eigenvalues; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         if (argc == 5 && std::strcmp(argv[1], "--dump") == 0)
         {
@@ -212,7 +212,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::MatrixGeneratorTest::run(argc, argv);
 }

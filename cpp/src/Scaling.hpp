@@ -55,7 +55,7 @@ protected:
      * @brief Number of local rows with global row <= @p globalCol: the local
      *        part of column @p globalCol in the upper triangle.
      */
-    static Index upperRows(const ProcessGrid& grid, Index globalCol);
+    static Index upperRows(const ProcessGrid &grid, Index globalCol);
 
 public:
     Scaling() = delete;
@@ -72,7 +72,7 @@ public:
      * @param lda  Leading dimension of @p a.
      * @return The exponent k of the factor 2^k applied (0 if A was not scaled).
      */
-    static int scaleMatrix(const ProcessGrid& grid, Index n, double* a, Index lda);
+    static int scaleMatrix(const ProcessGrid &grid, Index n, double *a, Index lda);
 
     /**
      * @brief Turns the eigenvalues of the scaled matrix into those of A:
@@ -82,7 +82,7 @@ public:
      * @param n        Number of eigenvalues.
      * @param w        The eigenvalues (on every process).
      */
-    static void unscaleEigenvalues(int exponent, Index n, double* w);
+    static void unscaleEigenvalues(int exponent, Index n, double *w);
 };
 
 }  // namespace EigenExa

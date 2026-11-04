@@ -13,7 +13,7 @@ namespace EigenExa
 {
 
 template <typename Combine>
-void TreeReduction::walk(double* data, Index count, MPI_Comm comm, double* received, double* sending, Combine combine)
+void TreeReduction::walk(double *data, Index count, MPI_Comm comm, double *received, double *sending, Combine combine)
 {
     // A translation of ALLREDUCE_binary_sum and ALLREDUCE_binary_prod
     // (src/comm/comm.hpp; their walks are the same), with their names: the
@@ -106,13 +106,13 @@ void TreeReduction::walk(double* data, Index count, MPI_Comm comm, double* recei
     MPI::bcast(data, count, 0, comm);
 }
 
-void TreeReduction::sum(double* data, Index count, MPI_Comm comm)
+void TreeReduction::sum(double *data, Index count, MPI_Comm comm)
 {
     const auto size = static_cast<std::size_t>(count);
     std::vector<double> compensation(size, 0.0);
     std::vector<double> sending(data, data + size);
     std::vector<double> received(size);
-    walk(data, count, comm, received.data(), sending.data(), [&](const double* values)
+    walk(data, count, comm, received.data(), sending.data(), [&](const double *values)
     {
         // Kahan's compensated addition, the compensation kept on this process.
         for (std::size_t k = 0; k < size; ++k)
@@ -126,12 +126,12 @@ void TreeReduction::sum(double* data, Index count, MPI_Comm comm)
     });
 }
 
-void TreeReduction::product(double* data, Index count, MPI_Comm comm)
+void TreeReduction::product(double *data, Index count, MPI_Comm comm)
 {
     const auto size = static_cast<std::size_t>(count);
     std::vector<double> sending(data, data + size);
     std::vector<double> received(size);
-    walk(data, count, comm, received.data(), sending.data(), [&](const double* values)
+    walk(data, count, comm, received.data(), sending.data(), [&](const double *values)
     {
         for (std::size_t k = 0; k < size; ++k)
         {

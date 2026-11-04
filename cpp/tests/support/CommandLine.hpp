@@ -17,7 +17,7 @@ public:
     CommandLine() = delete;
 
     /// The non-empty items of a comma-separated list ("1,5,33" -> {"1", "5", "33"}).
-    static std::vector<std::string> splitList(const std::string& text);
+    static std::vector<std::string> splitList(const std::string &text);
 };
 
 }  // namespace EigenExa::Testing

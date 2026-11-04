@@ -139,13 +139,13 @@ private:
     static constexpr double kMarker = -7.25;
 
     /// Whether all entries of @p values are finite (the markers are).
-    static bool allFinite(const std::vector<double>& values)
+    static bool allFinite(const std::vector<double> &values)
     {
         return std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x); });
     }
 
     /// A copy of from[0 .. size - 1] with the entries offset .. offset + count - 1 := 0.
-    static std::vector<double> withZeros(const double* from, std::size_t size, Index offset, Index count)
+    static std::vector<double> withZeros(const double *from, std::size_t size, Index offset, Index count)
     {
         std::vector<double> values(from, from + size);
         std::fill_n(values.begin() + offset, count, 0.0);
@@ -207,12 +207,12 @@ private:
     // Inputs of the current part, saved for the port; m_aInput keeps A's (the port's padding must stay so).
     std::vector<double> m_aPort, m_dPort, m_ePort, m_aInput;
 
-    double* ux() { return m_uxvx.data(); }
-    double* vx() { return m_uxvx.data() + static_cast<std::size_t>(Index{m_nv} * m_mOrig); }
-    double* uy() { return m_uyvy.data(); }
-    double* vy() { return m_uyvy.data() + static_cast<std::size_t>(Index{m_nv} * m_mOrig); }
+    double *ux() { return m_uxvx.data(); }
+    double *vx() { return m_uxvx.data() + static_cast<std::size_t>(Index{m_nv} * m_mOrig); }
+    double *uy() { return m_uyvy.data(); }
+    double *vy() { return m_uyvy.data() + static_cast<std::size_t>(Index{m_nv} * m_mOrig); }
 
-    std::string at(const std::string& part) const { return m_where + ", " + part; }
+    std::string at(const std::string &part) const { return m_where + ", " + part; }
 
     void saveInputs()
     {
@@ -225,7 +225,7 @@ private:
     /// The port's buffers := the reference's (which have m_mOrig >= the port's columns).
     void copyBuffersToPort()
     {
-        const auto copy = [](const double* from, std::vector<double>& to)
+        const auto copy = [](const double *from, std::vector<double> &to)
         {
             std::copy(from, from + to.size(), to.begin());
         };
@@ -237,13 +237,13 @@ private:
         copy(m_dT.data(), m_diagonal);
     }
 
-    void compareBuffers(const std::string& part) { compareBuffers(part, m_w.data(), ux(), uy(), vx(), vy()); }
+    void compareBuffers(const std::string &part) { compareBuffers(part, m_w.data(), ux(), uy(), vx(), vy()); }
 
     /// The port's buffers against the reference's, with expected values of w, u_x, u_y, v_x and v_y given separately.
-    void compareBuffers(const std::string& part, const double* wExpected, const double* uxExpected,
-                        const double* uyExpected, const double* vxExpected, const double* vyExpected)
+    void compareBuffers(const std::string &part, const double *wExpected, const double *uxExpected,
+                        const double *uyExpected, const double *vxExpected, const double *vyExpected)
     {
-        const auto equal = [](const double* reference, const std::vector<double>& port)
+        const auto equal = [](const double *reference, const std::vector<double> &port)
         {
             return Checks::sameValues(reference, port.data(), static_cast<Index>(port.size()));
         };
@@ -260,7 +260,7 @@ private:
      * @p local and everything else (the padding rows and columns) of
      * @p padding: what the port must leave (D31).
      */
-    std::vector<double> withPadding(const std::vector<double>& local, const std::vector<double>& padding) const
+    std::vector<double> withPadding(const std::vector<double> &local, const std::vector<double> &padding) const
     {
         std::vector<double> result = padding;
         for (Index j = 0; j < m_layout.localCols(); ++j)
@@ -272,7 +272,7 @@ private:
     }
 
     /// The port's A: its local part as the reference's, its padding as before the part (D31).
-    void compareMatrix(const std::string& part)
+    void compareMatrix(const std::string &part)
     {
         Checks::check(Checks::sameValues(withPadding(m_a, m_aInput), m_aPort), at(part + ": A"));
     }
@@ -461,7 +461,7 @@ private:
             ++m_toleranceProducts;
             for (Index k = slot; k <= slot + 1; ++k)
             {
-                const double* reference = vx() + k * m_nv;
+                const double *reference = vx() + k * m_nv;
                 double scale = largestMagnitude(reference, resultRows);
                 MPI_Allreduce(MPI_IN_PLACE, &scale, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
                 compareWithTolerance(reference, m_vx.data() + k * m_nv, resultRows, vxExpected.data() + k * m_nv, scale,
@@ -472,7 +472,7 @@ private:
     }
 
     /// The largest |value| of the @p count values at @p values (0 for none).
-    static double largestMagnitude(const double* values, Index count)
+    static double largestMagnitude(const double *values, Index count)
     {
         double largest = 0.0;
         for (Index r = 0; r < count; ++r)
@@ -489,8 +489,8 @@ private:
      * copies the port's values to @p expected, so that the bitwise
      * comparison of the whole buffer that follows passes there.
      */
-    void compareWithTolerance(const double* reference, const double* port, Index count, double* expected,
-                              double scale, const std::string& what)
+    void compareWithTolerance(const double *reference, const double *port, Index count, double *expected,
+                              double scale, const std::string &what)
     {
         for (Index r = 0; r < count; ++r)
         {
@@ -709,7 +709,7 @@ private:
      * to sqrt(n) ||A||_F) and the squared Frobenius norm (relative to
      * itself), within kInvariantTolerance.
      */
-    void compareWholeStage(const std::vector<double>& a, const std::vector<double>& d, const std::vector<double>& e,
+    void compareWholeStage(const std::vector<double> &a, const std::vector<double> &d, const std::vector<double> &e,
                            bool lockstep)
     {
         std::vector<double> aReference = a, dReference = d, eReference = e;
@@ -756,7 +756,7 @@ private:
     }
 
     /// T as a dense n x n matrix (column-major, lower triangle) from @p d and @p e.
-    std::vector<double> denseT(const std::vector<double>& d, const std::vector<double>& e) const
+    std::vector<double> denseT(const std::vector<double> &d, const std::vector<double> &e) const
     {
         std::vector<double> t(static_cast<std::size_t>(m_n * m_n), 0.0);
         for (Index c = 0; c < m_n; ++c)
@@ -782,8 +782,8 @@ private:
      * n eps ||A||_2, while single entries of T (and the reflectors in A) can
      * differ by far more where rounding differs along the stage.
      */
-    void compareSpectra(const std::vector<double>& dReference, const std::vector<double>& eReference,
-                        const std::vector<double>& dPort, const std::vector<double>& ePort)
+    void compareSpectra(const std::vector<double> &dReference, const std::vector<double> &eReference,
+                        const std::vector<double> &dPort, const std::vector<double> &ePort)
     {
         int rank = 0;
         MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -817,7 +817,7 @@ private:
     }
 
     /// The invariants of compareWholeStage: trace and Frobenius norm of A (initial, @p a) and of T (@p d, @p e).
-    void checkInvariants(const std::vector<double>& a, const std::vector<double>& d, const std::vector<double>& e)
+    void checkInvariants(const std::vector<double> &a, const std::vector<double> &d, const std::vector<double> &e)
     {
         double sums[2] = {0.0, 0.0};  // trace, squared Frobenius norm of A
         for (Index j = 0; j < m_layout.localCols(); ++j)
@@ -863,7 +863,7 @@ public:
         Ones     ///< all elements 1: the columns of every pair are equal, the second reflector vanishes
     };
 
-    static const char* nameOf(Matrix matrix)
+    static const char *nameOf(Matrix matrix)
     {
         switch (matrix)
         {
@@ -879,14 +879,14 @@ public:
         return "?";
     }
 
-    PentadiagonalReductionTest(const ProcessGrid& grid, char order, Index n, Index blockSize, Matrix matrix)
-        : PentadiagonalReduction(grid, n, blockSize),
-          m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " +
-                  std::to_string(blockSize) + ", " + nameOf(matrix) + " matrix"),
-          m_n32(static_cast<int>(n)),
-          m_mOrig(static_cast<int>(blockSize)),
-          m_nm(static_cast<int>(m_layout.ld())),
-          m_lde(static_cast<int>(Math::roundUp(n, 4)))
+    PentadiagonalReductionTest(const ProcessGrid &grid, char order, Index n, Index blockSize, Matrix matrix) :
+        PentadiagonalReduction(grid, n, blockSize),
+        m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " +
+                std::to_string(blockSize) + ", " + nameOf(matrix) + " matrix"),
+        m_n32(static_cast<int>(n)),
+        m_mOrig(static_cast<int>(blockSize)),
+        m_nm(static_cast<int>(m_layout.ld())),
+        m_lde(static_cast<int>(Math::roundUp(n, 4)))
     {
         // A: a symmetric test matrix, markers in the padding; d and e: markers. The
         // local array as PentaSolver::layout(n) has it (back-transformation block size 128).
@@ -896,7 +896,7 @@ public:
         {
             for (Index i = 0; i < layout.localRows(); ++i)
             {
-                double& element = m_a[static_cast<std::size_t>(i + j * layout.ld())];
+                double &element = m_a[static_cast<std::size_t>(i + j * layout.ld())];
                 const Index distance = layout.globalCol(j) - layout.globalRow(i);
                 if (matrix == Matrix::Zero || (matrix == Matrix::Banded && (distance > 2 || distance < -2)))
                 {
@@ -954,7 +954,7 @@ public:
         double largestStageDifference = 0.0;      ///< the largest relative difference of those with tolerance
         double largestInvariantDifference = 0.0;  ///< the largest relative difference of the invariants
 
-        void add(const Summary& other)
+        void add(const Summary &other)
         {
             panels += other.panels;
             d23Applied += other.d23Applied;
@@ -1018,7 +1018,7 @@ public:
      * only the random matrix of that size and block size. Sets @p orders to
      * the grid orders to run ("CR", or "C" for a single case).
      */
-    static std::vector<Case> casesFrom(int argc, char** argv, std::string& orders)
+    static std::vector<Case> casesFrom(int argc, char **argv, std::string &orders)
     {
         Index singleN = 0;
         Index singleBlockSize = 0;
@@ -1084,7 +1084,7 @@ public:
     }
 
     /// Runs all cases; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -1102,7 +1102,7 @@ public:
                 const ProcessGrid grid(MPI_COMM_WORLD, gridOrder);
                 rows = grid.rows();
                 cols = grid.cols();
-                for (const Case& c : cases)
+                for (const Case &c : cases)
                 {
                     summary.add(PentadiagonalReductionTest(grid, order, c.n, c.blockSize, c.matrix).check(c.lockstep));
                 }
@@ -1152,7 +1152,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::PentadiagonalReductionTest::run(argc, argv);
 }

@@ -25,12 +25,12 @@ IntegerWidth::Slot IntegerWidth::holding(Lapack::Int value)
     return slot;
 }
 
-Lapack::Int* IntegerWidth::argument(Slot& slot)
+Lapack::Int *IntegerWidth::argument(Slot &slot)
 {
-    return reinterpret_cast<Lapack::Int*>(slot.bytes);
+    return reinterpret_cast<Lapack::Int *>(slot.bytes);
 }
 
-bool IntegerWidth::written(const Slot& slot, int first, int last)
+bool IntegerWidth::written(const Slot &slot, int first, int last)
 {
     for (int k = first; k < last; ++k)
     {
@@ -64,7 +64,7 @@ int IntegerWidth::scalapackBytes(Lapack::Int context)
     // dimension 1. The descriptor's 9 integers take 36 bytes (4 bytes each)
     // or 72: a 32-bit library leaves the last four slots unwritten.
     Slot descriptor[9];
-    for (Slot& slot : descriptor)
+    for (Slot &slot : descriptor)
     {
         slot = marked();
     }
@@ -74,7 +74,7 @@ int IntegerWidth::scalapackBytes(Lapack::Int context)
     return written(descriptor[8], 0, 8) ? 8 : (written(descriptor[0], 0, 8) ? 4 : 0);
 }
 
-void IntegerWidth::require(int bytes, const std::string& library, MPI_Comm comm)
+void IntegerWidth::require(int bytes, const std::string &library, MPI_Comm comm)
 {
     constexpr int expected = static_cast<int>(sizeof(Lapack::Int));
     if (bytes == 0 || bytes == expected)

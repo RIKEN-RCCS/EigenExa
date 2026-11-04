@@ -35,17 +35,17 @@ public:
     static constexpr std::uint64_t empty() { return kOffsetBasis; }
 
     /// The digest @p state continued over @p count bytes.
-    static std::uint64_t ofBytes(const unsigned char* data, std::size_t count, std::uint64_t state = kOffsetBasis);
+    static std::uint64_t ofBytes(const unsigned char *data, std::size_t count, std::uint64_t state = kOffsetBasis);
 
     /// The digest @p state continued over the bytes of @p count doubles.
-    static std::uint64_t ofDoubles(const double* data, Index count, std::uint64_t state = kOffsetBasis);
+    static std::uint64_t ofDoubles(const double *data, Index count, std::uint64_t state = kOffsetBasis);
 
     /**
      * @brief The digest of a local column-major matrix: @p rows entries of
      *        each of @p cols columns (leading dimension @p ld), column after
      *        column; the padding below the rows is not looked at.
      */
-    static std::uint64_t ofLocalMatrix(const double* a, Index rows, Index cols, Index ld);
+    static std::uint64_t ofLocalMatrix(const double *a, Index rows, Index cols, Index ld);
 
     /**
      * @brief The digest of the processes' digests @p local in rank order of

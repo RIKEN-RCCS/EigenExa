@@ -59,7 +59,7 @@ protected:
     /// Half-bandwidth of T: the reflectors come in pairs (the reference's MBAND).
     static constexpr Index kHalfBandwidth = 2;
 
-    const ProcessGrid& m_grid;
+    const ProcessGrid &m_grid;
     LocalLayout m_layout;
     Index m_n = 0;
 
@@ -122,7 +122,7 @@ protected:
      * @param d   n elements.
      * @param e   Two parts of n elements, the second at e + lde.
      */
-    void initialise(double* a, Index lda, double* d, double* e, Index lde) const;
+    void initialise(double *a, Index lda, double *d, double *e, Index lde) const;
 
     /**
      * @brief Loads the panel of global columns base .. base + width - 1
@@ -134,7 +134,7 @@ protected:
      *        ceil((base + width) / rows)) and of m_uy, m_vy (rows up to
      *        ceil((base + width) / cols)) := 0.
      */
-    void loadPanel(double* a, Index lda, Index base, Index width);
+    void loadPanel(double *a, Index lda, Index base, Index width);
 
     /**
      * @brief Stores the panel back (the reference's eigen_prd_panel_store):
@@ -142,7 +142,7 @@ protected:
      *        of the global rows 0 .. g from m_panel into A; the diagonal of
      *        the global columns 0 .. base - 1 back from m_diagonal.
      */
-    void storePanel(double* a, Index lda, Index base, Index width) const;
+    void storePanel(double *a, Index lda, Index base, Index width) const;
 
     /**
      * @brief After the panels (the reference's eigen_prd_final). Collective
@@ -164,7 +164,7 @@ protected:
      * the reference also sums e(1), e(2), e(lde + 2), which lie beyond n,
      * and so multiplies whatever they hold by the number of processes.)
      */
-    void finalise(double* a, Index lda, double* d, double* e, Index lde) const;
+    void finalise(double *a, Index lda, double *d, double *e, Index lde) const;
 
     /**
      * @brief The pair of Householder reflectors for the global columns
@@ -200,7 +200,7 @@ protected:
      * The reflectors are kept in m_ux, m_uy at the panel slots of the two
      * columns. The arithmetic is the reference's, operation by operation.
      */
-    void computeReflectors(Index base, Index column, double* e, Index lde);
+    void computeReflectors(Index base, Index column, double *e, Index lde);
 
     /**
      * @brief v := A_L u for the pair of reflectors of the global columns
@@ -242,7 +242,7 @@ protected:
      * else of m_vx is written. The arithmetic is the reference's, operation
      * by operation, for the same number of threads.
      */
-    void multiplyMatrix(double* a, Index lda, Index base, Index width, Index column);
+    void multiplyMatrix(double *a, Index lda, Index base, Index width, Index column);
 
     /**
      * @brief The vectors of the rank-2 update for the pair of reflectors of
@@ -320,7 +320,7 @@ protected:
      * the same blocks); the blocks dealt round-robin to the threads in
      * this order, as the reference (which does not change the arithmetic).
      */
-    void updateTrailingMatrix(double* a, Index lda, Index base, Index width);
+    void updateTrailingMatrix(double *a, Index lda, Index base, Index width);
 
 private:
     /**
@@ -384,7 +384,7 @@ private:
     std::vector<double> m_updateProducts;
 
     /// The vectors of thread @p thread in m_threadProducts (kProductsPerThread x m_ldv).
-    double* threadProducts(int thread) { return m_threadProducts.data() + thread * kProductsPerThread * m_ldv; }
+    double *threadProducts(int thread) { return m_threadProducts.data() + thread * kProductsPerThread * m_ldv; }
 
     /**
      * @brief One thread's share of the kernel of multiplyMatrix (step 2; the
@@ -406,7 +406,7 @@ private:
      *
      * @param slot  Panel slot of the pair's first column (u in m_ux, m_uy).
      */
-    void accumulateProducts(const double* a, Index lda, Index slot, Index columnCount, int thread, int threads);
+    void accumulateProducts(const double *a, Index lda, Index slot, Index columnCount, int thread, int threads);
 
     /**
      * @brief The kernel on one chunk of one column a (the reference's loops
@@ -426,9 +426,9 @@ private:
      * @param rows0, rows1  The thread's U u_k at the same rows.
      * @param w0, w1  The thread's U^T u_k at the column.
      */
-    static void accumulateColumn(const double* __restrict a, const double* __restrict u0,
-                                 const double* __restrict u1, double y0, double y1, Index count,
-                                 double* __restrict rows0, double* __restrict rows1, double& w0, double& w1);
+    static void accumulateColumn(const double *__restrict a, const double *__restrict u0,
+                                 const double *__restrict u1, double y0, double y1, Index count,
+                                 double *__restrict rows0, double *__restrict rows1, double &w0, double &w1);
 
     /**
      * @brief The kernel on one chunk of a group of kUnroll columns (the
@@ -441,10 +441,10 @@ private:
      *        accumulateColumn, with the group's columns at a + j lda, and
      *        y_k, w_k one value per column.
      */
-    static void accumulateGroup(const double* __restrict a, Index lda, const double* __restrict u0,
-                                const double* __restrict u1, const double (&y0)[kUnroll],
-                                const double (&y1)[kUnroll], Index count, double* __restrict rows0,
-                                double* __restrict rows1, double (&w0)[kUnroll], double (&w1)[kUnroll]);
+    static void accumulateGroup(const double *__restrict a, Index lda, const double *__restrict u0,
+                                const double *__restrict u1, const double (&y0)[kUnroll],
+                                const double (&y1)[kUnroll], Index count, double *__restrict rows0,
+                                double *__restrict rows1, double (&w0)[kUnroll], double (&w1)[kUnroll]);
 
     /**
      * @brief Sum of the @p threads values p_t = first[t stride] in the
@@ -452,7 +452,7 @@ private:
      *        s = p_0, then s = (s + p_1) + p_2, s = (s + p_3) + p_4, ...;
      *        for an even count s = p_0 + p_1, then s = (s + p_2) + p_3, ...
      */
-    static double sumOverThreads(const double* first, Index stride, int threads);
+    static double sumOverThreads(const double *first, Index stride, int threads);
 
 public:
     /**
@@ -462,10 +462,10 @@ public:
      * @param blockSize  Columns per panel (the reduction block size, m_forward;
      *                   even, D22); capped at n.
      */
-    PentadiagonalReduction(const ProcessGrid& grid, Index n, Index blockSize);
+    PentadiagonalReduction(const ProcessGrid &grid, Index n, Index blockSize);
 
-    PentadiagonalReduction(const PentadiagonalReduction&) = delete;
-    PentadiagonalReduction& operator=(const PentadiagonalReduction&) = delete;
+    PentadiagonalReduction(const PentadiagonalReduction &) = delete;
+    PentadiagonalReduction &operator=(const PentadiagonalReduction &) = delete;
 
     /**
      * @brief Reduces A to pentadiagonal form (the reference's eigen_prd).
@@ -487,7 +487,7 @@ public:
      *             for c = 2 .. n - 1; e(0), e(lde), e(lde + 1) = 0.
      * @param lde  Offset of the second subdiagonal in @p e, >= n.
      */
-    void reduce(double* a, Index lda, double* d, double* e, Index lde);
+    void reduce(double *a, Index lda, double *d, double *e, Index lde);
 };
 
 }  // namespace EigenExa

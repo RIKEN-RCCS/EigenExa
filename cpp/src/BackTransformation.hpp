@@ -88,7 +88,7 @@ protected:
     /// The rows of V per thread in V := V S^-1 are a multiple of this.
     static constexpr Index kSolveRowMultiple = 16;
 
-    const ProcessGrid& m_grid;
+    const ProcessGrid &m_grid;
     LocalLayout m_layout;
     Index m_n = 0;
     Index m_blockSize = 1;
@@ -128,13 +128,13 @@ protected:
      *        halfBandwidth <= i < count (1 where the product is 0); beta_i := 0
      *        for i < halfBandwidth. Collective over the grid.
      */
-    void normalise(const double* a, Index lda, double* beta, Index count) const;
+    void normalise(const double *a, Index lda, double *beta, Index count) const;
 
     /**
      * @brief Part 2 for global column @p column: Z := Z + v (scale Z^T v)^T
      *        with the reflector v of that column. Collective over the grid.
      */
-    void applySingleReflector(Index column, double scale, const double* a, Index lda, double* z, Index ldz);
+    void applySingleReflector(Index column, double scale, const double *a, Index lda, double *z, Index ldz);
 
     /**
      * Leading dimension of a block of reflectors V: the reference's nm
@@ -162,7 +162,7 @@ protected:
      * @param v     Output: the block, blockSize columns.
      * @param ldv   Leading dimension of @p v, at least the local rows.
      */
-    void gatherBlock(Index first, const double* a, Index lda, double* v, Index ldv);
+    void gatherBlock(Index first, const double *a, Index lda, double *v, Index ldv);
 
     /**
      * @brief Part 3, second step: applies the block of reflectors of global
@@ -170,7 +170,7 @@ protected:
      *        (leading dimension @p ldv), to Z (the reference's
      *        eigen_trbakwy_block_body). Collective over the grid column.
      */
-    void applyBlock(Index first, double* z, Index ldz, Index ldv);
+    void applyBlock(Index first, double *z, Index ldz, Index ldv);
 
 public:
     /**
@@ -181,7 +181,7 @@ public:
      *                      [1, 256] as in the reference.
      * @param halfBandwidth Half-bandwidth of T (2 for the pentadiagonal T).
      */
-    BackTransformation(const ProcessGrid& grid, Index n, Index blockSize, Index halfBandwidth);
+    BackTransformation(const ProcessGrid &grid, Index n, Index blockSize, Index halfBandwidth);
 
     /**
      * @brief Z := Q Z. Collective over the grid.
@@ -193,7 +193,7 @@ public:
      * @param z    In: local part of the eigenvectors of T. Out: those of A.
      * @param ldz  Leading dimension of @p z.
      */
-    void apply(const double* a, Index lda, double* beta, double* z, Index ldz);
+    void apply(const double *a, Index lda, double *beta, double *z, Index ldz);
 };
 
 }  // namespace EigenExa

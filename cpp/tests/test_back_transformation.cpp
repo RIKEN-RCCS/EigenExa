@@ -77,7 +77,7 @@ private:
     std::string m_where;
 
     /// Largest absolute value over all processes.
-    static double globalMaxAbs(const std::vector<double>& values)
+    static double globalMaxAbs(const std::vector<double> &values)
     {
         double result = 0.0;
         for (const double value : values)
@@ -90,10 +90,10 @@ private:
 
 public:
     /// The case: n x n matrices on @p grid (grid order @p order), block size @p blockSize.
-    BackTransformationTest(const ProcessGrid& grid, char order, Index n, Index blockSize)
-        : BackTransformation(grid, n, blockSize, kHalfBandwidth),
-          m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " +
-                  std::to_string(blockSize))
+    BackTransformationTest(const ProcessGrid &grid, char order, Index n, Index blockSize) :
+        BackTransformation(grid, n, blockSize, kHalfBandwidth),
+        m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " +
+                std::to_string(blockSize))
     {
         // nop.
     }
@@ -187,8 +187,8 @@ public:
             bool untouched = true;
             for (Index j = 0; j < m; ++j)
             {
-                const double* reference = vReference.data() + j * ldv;
-                const double* port = vPort.data() + j * ldv;
+                const double *reference = vReference.data() + j * ldv;
+                const double *port = vPort.data() + j * ldv;
                 same = same && Checks::sameBits(port, reference, rows);
                 untouched = untouched && std::all_of(port + rows, port + ldv, [](double x) { return x == 0.0; });
             }
@@ -203,7 +203,7 @@ public:
     }
 
     /// Runs all cases; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -260,7 +260,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::BackTransformationTest::run(argc, argv);
 }

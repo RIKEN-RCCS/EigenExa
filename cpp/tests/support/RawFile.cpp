@@ -9,9 +9,9 @@
 namespace EigenExa::Testing
 {
 
-bool RawFile::writeDoubles(const std::string& path, const double* data, std::size_t count)
+bool RawFile::writeDoubles(const std::string &path, const double *data, std::size_t count)
 {
-    std::FILE* file = std::fopen(path.c_str(), "wb");
+    std::FILE *file = std::fopen(path.c_str(), "wb");
     if (file == nullptr)
     {
         return false;

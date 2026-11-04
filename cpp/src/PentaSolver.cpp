@@ -23,13 +23,14 @@
 namespace EigenExa
 {
 
-PentaSolver::PentaSolver(MPI_Comm comm) : PentaSolver(comm, Options{})
+PentaSolver::PentaSolver(MPI_Comm comm) :
+    PentaSolver(comm, Options{})
 {
 }
 
-PentaSolver::PentaSolver(MPI_Comm comm, const Options& options)
-    : m_options(options),
-      m_grid(std::make_unique<ProcessGrid>(comm, options.gridOrder))
+PentaSolver::PentaSolver(MPI_Comm comm, const Options &options) :
+    m_options(options),
+    m_grid(std::make_unique<ProcessGrid>(comm, options.gridOrder))
 {
     const MPI_Comm solverComm = m_grid->comm();
     if (m_options.reductionBlockSize < 1 || m_options.backTransformBlockSize < 1)
@@ -89,7 +90,7 @@ void PentaSolver::logStageTimes(Index n) const
     Log::info(line, m_grid->comm());
 }
 
-void PentaSolver::solve(Index n, double* a, Index lda, double* w, double* z, Index ldz)
+void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Index ldz)
 {
     const double start = MPI_Wtime();
     m_timings = Timings{};

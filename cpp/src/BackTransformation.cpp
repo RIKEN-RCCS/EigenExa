@@ -18,14 +18,14 @@
 namespace EigenExa
 {
 
-BackTransformation::BackTransformation(const ProcessGrid& grid, Index n, Index blockSize, Index halfBandwidth)
-    : m_grid(grid),
-      m_layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), blockSize),
-      m_n(n),
-      m_blockSize(std::clamp<Index>(blockSize, 1, kMaxBlockSize)),
-      m_halfBandwidth(halfBandwidth),
-      m_reflector(static_cast<std::size_t>(std::max<Index>(m_layout.localRows(), 1))),
-      m_products(static_cast<std::size_t>(std::max<Index>(m_layout.localCols(), 1)))
+BackTransformation::BackTransformation(const ProcessGrid &grid, Index n, Index blockSize, Index halfBandwidth) :
+    m_grid(grid),
+    m_layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), blockSize),
+    m_n(n),
+    m_blockSize(std::clamp<Index>(blockSize, 1, kMaxBlockSize)),
+    m_halfBandwidth(halfBandwidth),
+    m_reflector(static_cast<std::size_t>(std::max<Index>(m_layout.localRows(), 1))),
+    m_products(static_cast<std::size_t>(std::max<Index>(m_layout.localCols(), 1)))
 {
     // nop.
 }
@@ -37,7 +37,7 @@ Index BackTransformation::singleReflectorCount() const
     return std::min(((m_n - m_halfBandwidth) % m_blockSize) + m_halfBandwidth, m_n);
 }
 
-void BackTransformation::normalise(const double* a, Index lda, double* beta, Index count) const
+void BackTransformation::normalise(const double *a, Index lda, double *beta, Index count) const
 {
     // The product a(i - halfBandwidth, i) beta_i on its owner, 0 elsewhere;
     // the sum over all processes adds zeros to it, which is exact.
@@ -62,21 +62,21 @@ void BackTransformation::normalise(const double* a, Index lda, double* beta, Ind
     }
 }
 
-void BackTransformation::applySingleReflector(Index column, double scale, const double* a, Index lda, double* z,
+void BackTransformation::applySingleReflector(Index column, double scale, const double *a, Index lda, double *z,
                                               Index ldz)
 {
     const MPI_Comm comm = m_grid.comm();
     const Index rows = m_layout.localRowCount(column - m_halfBandwidth + 1);  // local part of the reflector
     const Index cols = m_layout.localCols();
     const Index remainder = cols % kGroupWidth;  // columns handled one by one, before the groups
-    double* reflector = m_reflector.data();
-    double* products = m_products.data();
+    double *reflector = m_reflector.data();
+    double *products = m_products.data();
 
     // The reflector from the owner of its column to the processes of the grid row.
     const int owner = m_layout.colOwner(column);
     if (owner == m_layout.myGridCol())
     {
-        const double* source = a + m_layout.localCol(column) * lda;
+        const double *source = a + m_layout.localCol(column) * lda;
         std::copy(source, source + rows, reflector);
     }
     MPI::bcast(reflector, rows, owner, m_grid.rowComm());
@@ -142,7 +142,7 @@ Index BackTransformation::blockLeadingDimension() const
     return CachePadding::leadingDimension(m_layout.ld(), 9, 64, 96);
 }
 
-void BackTransformation::gatherBlock(Index first, const double* a, Index lda, double* v, Index ldv)
+void BackTransformation::gatherBlock(Index first, const double *a, Index lda, double *v, Index ldv)
 {
     // Every process packs its columns of the block (at most `slots`, the
     // block's columns being dealt cyclically over the grid row), all packs
@@ -166,7 +166,7 @@ void BackTransformation::gatherBlock(Index first, const double* a, Index lda, do
     {
         if (m_layout.colOwner(first + j) == m_layout.myGridCol())
         {
-            const double* source = a + m_layout.localCol(first + j) * lda;
+            const double *source = a + m_layout.localCol(first + j) * lda;
             std::copy(source, source + rows, m_packed.data() + (j / cols) * rows);
         }
     }
@@ -174,8 +174,8 @@ void BackTransformation::gatherBlock(Index first, const double* a, Index lda, do
 
     for (Index j = 0; j < m_blockSize; ++j)
     {
-        const double* source = m_gathered.data() + (m_layout.colOwner(first + j) * slots + j / cols) * rows;
-        double* column = v + j * ldv;
+        const double *source = m_gathered.data() + (m_layout.colOwner(first + j) * slots + j / cols) * rows;
+        double *column = v + j * ldv;
         std::copy(source, source + rows, column);
         // Rows from global row first + j on are not part of the reflector.
         const Index kept = std::min(m_layout.localRowCount(first + j), rows);
@@ -183,15 +183,15 @@ void BackTransformation::gatherBlock(Index first, const double* a, Index lda, do
     }
 }
 
-void BackTransformation::applyBlock(Index first, double* z, Index ldz, Index ldv)
+void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv)
 {
     const MPI_Comm comm = m_grid.comm();
     const Index m = m_blockSize;
     const Index rows = m_layout.localRowCount(first + m - m_halfBandwidth);  // the block's local rows
     const Index cols = m_layout.localCols();
-    double* v = m_block.data();
-    double* s = m_blockProducts.data();  // S, kSLeadingDimension x kSLeadingDimension
-    double* w = s + kWOffset;            // W, m x cols
+    double *v = m_block.data();
+    double *s = m_blockProducts.data();  // S, kSLeadingDimension x kSLeadingDimension
+    double *w = s + kWOffset;            // W, m x cols
 
     // S and W start from zero: S's upper triangle stays 0, and so does
     // everything on processes without rows of the block (the reference
@@ -253,7 +253,7 @@ void BackTransformation::applyBlock(Index first, double* z, Index ldz, Index ldv
 
     for (Index k = 0; k < m; ++k)
     {
-        double& diagonal = s[k + k * kSLeadingDimension];
+        double &diagonal = s[k + k * kSLeadingDimension];
         diagonal = diagonal == 0.0 ? 1.0 : diagonal * 0.5;
     }
 
@@ -291,7 +291,7 @@ void BackTransformation::applyBlock(Index first, double* z, Index ldz, Index ldv
     }
 }
 
-void BackTransformation::apply(const double* a, Index lda, double* beta, double* z, Index ldz)
+void BackTransformation::apply(const double *a, Index lda, double *beta, double *z, Index ldz)
 {
     // Parts 1 and 2: the first `count` reflectors one by one.
     const Index count = singleReflectorCount();

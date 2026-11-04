@@ -60,7 +60,7 @@ private:
     static constexpr double kPadding = 7.0;
 
     /// magnitude * test matrix in the local layout; the padding holds kPadding.
-    static std::vector<double> scaledTestMatrix(Index n, double magnitude, const LocalLayout& layout)
+    static std::vector<double> scaledTestMatrix(Index n, double magnitude, const LocalLayout &layout)
     {
         return TestMatrix::local(n, 17, layout, layout.ld(), magnitude, kPadding);
     }
@@ -89,7 +89,7 @@ private:
     }
 
     /// Largest absolute element of the upper triangle (all processes).
-    static double upperMaxAbs(const LocalLayout& layout, const std::vector<double>& a)
+    static double upperMaxAbs(const LocalLayout &layout, const std::vector<double> &a)
     {
         double maxAbs = 0.0;
         for (Index j = 0; j < layout.localCols(); ++j)
@@ -104,8 +104,8 @@ private:
     }
 
     /// Scales @p original and checks the result; returns the exponent.
-    static int checkOne(const ProcessGrid& grid, Index n, const LocalLayout& layout,
-                        const std::vector<double>& original, const std::string& where)
+    static int checkOne(const ProcessGrid &grid, Index n, const LocalLayout &layout,
+                        const std::vector<double> &original, const std::string &where)
     {
         std::vector<double> a = original;
         const int exponent = Scaling::scaleMatrix(grid, n, a.data(), layout.ld());
@@ -250,7 +250,7 @@ public:
     ScalingTest() = delete;
 
     /// Runs all checks (or, with --inf, the mode expected to end the job); returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -275,7 +275,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::ScalingTest::run(argc, argv);
 }

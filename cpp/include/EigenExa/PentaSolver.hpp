@@ -90,7 +90,7 @@ public:
      * @param comm    Communicator of the processes that solve together.
      * @param options Tuning parameters.
      */
-    PentaSolver(MPI_Comm comm, const Options& options);
+    PentaSolver(MPI_Comm comm, const Options &options);
 
     /// Same with the default options (those of the reference).
     explicit PentaSolver(MPI_Comm comm);
@@ -98,16 +98,16 @@ public:
     /// Releases the communicators and the process grid. Collective; before MPI_Finalize.
     ~PentaSolver();
 
-    PentaSolver(const PentaSolver&) = delete;
-    PentaSolver& operator=(const PentaSolver&) = delete;
-    PentaSolver(PentaSolver&&) = delete;
-    PentaSolver& operator=(PentaSolver&&) = delete;
+    PentaSolver(const PentaSolver &) = delete;
+    PentaSolver &operator=(const PentaSolver &) = delete;
+    PentaSolver(PentaSolver &&) = delete;
+    PentaSolver &operator=(PentaSolver &&) = delete;
 
     /// The options given at construction.
-    const Options& options() const { return m_options; }
+    const Options &options() const { return m_options; }
 
     /// Stage times of the last solve() on this process (all zero before the first).
-    const Timings& lastTimings() const { return m_timings; }
+    const Timings &lastTimings() const { return m_timings; }
 
     /**
      * @brief Local storage this process provides for an n x n matrix, and the
@@ -132,7 +132,7 @@ public:
      *            same layout as A. At least ldz * layout(n).colCapacity() elements.
      * @param ldz Leading dimension of @p z, at least layout(n).ld().
      */
-    void solve(Index n, double* a, Index lda, double* w, double* z, Index ldz);
+    void solve(Index n, double *a, Index lda, double *w, double *z, Index ldz);
 };
 
 }  // namespace EigenExa

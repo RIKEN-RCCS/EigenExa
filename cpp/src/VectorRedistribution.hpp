@@ -44,7 +44,7 @@ class ProcessGrid;
 class VectorRedistribution
 {
 private:
-    const ProcessGrid& m_grid;
+    const ProcessGrid &m_grid;
 
     /// lcm(rows, cols): the period of the elements shared by two processes.
     Index m_period = 1;
@@ -67,17 +67,17 @@ private:
      * Copies my elements shared with my grid column, g < length, from x0 and
      * x1 to @p packed: first those of x0 in ascending g, then those of x1.
      */
-    void pack(Index length, const double* x0, const double* x1, double* packed) const;
+    void pack(Index length, const double *x0, const double *x1, double *packed) const;
 
 public:
     /**
      * @brief Prepares redistributions of vectors of up to @p maxLength
      *        elements on @p grid (which must outlive this object).
      */
-    VectorRedistribution(const ProcessGrid& grid, Index maxLength);
+    VectorRedistribution(const ProcessGrid &grid, Index maxLength);
 
-    VectorRedistribution(const VectorRedistribution&) = delete;
-    VectorRedistribution& operator=(const VectorRedistribution&) = delete;
+    VectorRedistribution(const VectorRedistribution &) = delete;
+    VectorRedistribution &operator=(const VectorRedistribution &) = delete;
 
     /**
      * @brief y0, y1 := x0, x1 for the global elements 0 .. @p length - 1,
@@ -97,7 +97,7 @@ public:
      * @param y0, y1  Column-distributed output vectors (local length at
      *                least ceil(length / cols)).
      */
-    void rowsToColumns(Index length, const double* x0, const double* x1, double* y0, double* y1);
+    void rowsToColumns(Index length, const double *x0, const double *x1, double *y0, double *y1);
 
     /**
      * @brief Zeroes the padding of a row-distributed vector of global length
@@ -105,14 +105,14 @@ public:
      *        common local length ceil(length / rows) (on the processes that
      *        own fewer elements). The reference's eigen_vector_zeropad_x.
      */
-    void padRows(double* x, Index length) const;
+    void padRows(double *x, Index length) const;
 
     /**
      * @brief Zeroes the padding of a column-distributed vector of global
      *        length @p length: the local entries from localColCount(length)
      *        up to ceil(length / cols). The reference's eigen_vector_zeropad_y.
      */
-    void padColumns(double* y, Index length) const;
+    void padColumns(double *y, Index length) const;
 };
 
 }  // namespace EigenExa

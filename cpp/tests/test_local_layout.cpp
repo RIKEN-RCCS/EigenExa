@@ -118,7 +118,7 @@ public:
     {
         for (const Index n : {1, 2, 3, 7, 64, 65, 100, 257, 1000})
         {
-            for (const auto& grid :
+            for (const auto &grid :
                  {std::pair{1, 1}, std::pair{1, 2}, std::pair{2, 2}, std::pair{2, 3}, std::pair{3, 4}, std::pair{4, 4}})
             {
                 checkMapping(n, grid.first, grid.second);

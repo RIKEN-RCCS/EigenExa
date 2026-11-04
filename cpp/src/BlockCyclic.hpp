@@ -44,8 +44,10 @@ public:
      * @param processes  Number of processes along this dimension, >= 1.
      * @param source     Process that owns block 0, 0 <= source < processes.
      */
-    BlockCyclic(Index blockSize, int processes, int source = 0)
-        : m_blockSize(blockSize), m_processes(processes), m_source(source)
+    BlockCyclic(Index blockSize, int processes, int source = 0) :
+        m_blockSize(blockSize),
+        m_processes(processes),
+        m_source(source)
     {
     }
 

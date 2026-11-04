@@ -30,7 +30,8 @@ int ProcessGrid::rankOf(int row, int col) const
     return m_order == GridOrder::RowMajor ? row * m_cols + col : row + col * m_rows;
 }
 
-ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) : m_order(order)
+ProcessGrid::ProcessGrid(MPI_Comm comm, GridOrder order) :
+    m_order(order)
 {
     if (comm == MPI_COMM_NULL)
     {

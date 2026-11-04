@@ -64,7 +64,7 @@ private:
     static constexpr int kSkipped = 77;
 
     /// Matrix size from the command line ("--n N"), or kDefaultN.
-    static Index matrixSize(int argc, char** argv)
+    static Index matrixSize(int argc, char **argv)
     {
         for (int k = 1; k + 1 < argc; ++k)
         {
@@ -77,7 +77,7 @@ private:
     }
 
     /// The leading dimension: the last local column starts at or beyond kElements.
-    static Index largeLd(const LocalLayout& layout)
+    static Index largeLd(const LocalLayout &layout)
     {
         const Index columns = std::max<Index>(layout.colCapacity() - 1, 1);
         return std::max(layout.ld(), Math::ceilDiv(kElements, columns));
@@ -141,7 +141,7 @@ public:
     LargeLeadingDimensionTest() = delete;
 
     /// Runs the test; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         MPI_Init(&argc, &argv);
         int rank = 0;
@@ -157,7 +157,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::LargeLeadingDimensionTest::run(argc, argv);
 }

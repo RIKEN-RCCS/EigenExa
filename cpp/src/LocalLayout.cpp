@@ -35,14 +35,14 @@ Index LocalLayout::firstDiagonal(int gridRows, int gridCols, int row, int col)
 }
 
 LocalLayout::LocalLayout(Index n, int gridRows, int gridCols, int myGridRow, int myGridCol,
-                         Index backTransformBlockSize)
-    : m_n(n),
-      m_gridRows(gridRows),
-      m_gridCols(gridCols),
-      m_myGridRow(myGridRow),
-      m_myGridCol(myGridCol),
-      m_localRows(Math::cyclicCount(n, gridRows, myGridRow)),
-      m_localCols(Math::cyclicCount(n, gridCols, myGridCol))
+                         Index backTransformBlockSize) :
+    m_n(n),
+    m_gridRows(gridRows),
+    m_gridCols(gridCols),
+    m_myGridRow(myGridRow),
+    m_myGridCol(myGridCol),
+    m_localRows(Math::cyclicCount(n, gridRows, myGridRow)),
+    m_localCols(Math::cyclicCount(n, gridCols, myGridCol))
 {
     // Leading dimension: the maximum number of local rows, padded against
     // cache thrashing (CSTAB_get_optdim(n1, 6, 16*4, 16*4*2) in the reference).

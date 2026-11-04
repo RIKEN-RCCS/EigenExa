@@ -34,7 +34,7 @@ double TestMatrix::element(std::uint64_t seed, Index i, Index j)
 void TestMatrix::fillLocal(Index n, std::uint64_t seed,
                            Index gridRows, Index gridCols,
                            Index myGridRow, Index myGridCol,
-                           double* local, Index ld, double magnitude)
+                           double *local, Index ld, double magnitude)
 {
     const Index localRows = Math::cyclicCount(n, gridRows, myGridRow);
     const Index localCols = Math::cyclicCount(n, gridCols, myGridCol);
@@ -42,7 +42,7 @@ void TestMatrix::fillLocal(Index n, std::uint64_t seed,
     for (Index lj = 0; lj < localCols; ++lj)
     {
         const Index j = lj * gridCols + myGridCol;
-        double* column = local + lj * ld;
+        double *column = local + lj * ld;
         for (Index li = 0; li < localRows; ++li)
         {
             const Index i = li * gridRows + myGridRow;
@@ -51,7 +51,7 @@ void TestMatrix::fillLocal(Index n, std::uint64_t seed,
     }
 }
 
-std::vector<double> TestMatrix::local(Index n, std::uint64_t seed, const LocalLayout& layout, Index ld,
+std::vector<double> TestMatrix::local(Index n, std::uint64_t seed, const LocalLayout &layout, Index ld,
                                       double magnitude, double padding)
 {
     std::vector<double> a(static_cast<std::size_t>(ld * layout.colCapacity()), padding);

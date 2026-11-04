@@ -92,7 +92,7 @@ private:
     }
 
     /// The diagonal enumeration of LocalLayout on the grid (and of the reference's eigen_diag_loop_info).
-    static void checkDiagonals(const ProcessGrid& grid, const std::string& where)
+    static void checkDiagonals(const ProcessGrid &grid, const std::string &where)
     {
         for (Index n = 1; n <= 300; ++n)
         {
@@ -153,8 +153,8 @@ private:
     }
 
     /// rowsToColumns, padRows and padColumns for one length.
-    static void checkLength(const ProcessGrid& grid, VectorRedistribution& redistribution, Index length,
-                            const std::string& where)
+    static void checkLength(const ProcessGrid &grid, VectorRedistribution &redistribution, Index length,
+                            const std::string &where)
     {
         const LocalLayout layout(length, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128);
         const Index rowsCommon = Math::ceilDiv(length, grid.rows());
@@ -242,7 +242,7 @@ public:
     VectorRedistributionTest() = delete;
 
     /// Runs all checks; returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -296,7 +296,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::VectorRedistributionTest::run(argc, argv);
 }

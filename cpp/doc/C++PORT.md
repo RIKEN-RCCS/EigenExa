@@ -186,7 +186,7 @@ public:
         GridOrder gridOrder             = GridOrder::ColumnMajor;  // was 'C' (see D12)
     };
 
-    PentaSolver(MPI_Comm comm, const Options& options);
+    PentaSolver(MPI_Comm comm, const Options &options);
     explicit PentaSolver(MPI_Comm comm);   // default options
     ~PentaSolver();
 
@@ -198,7 +198,7 @@ public:
     // a: in = local part of symmetric A (full storage), out = destroyed.
     // w: all n eigenvalues, ascending, on every rank.
     // z: local part of the eigenvectors.
-    void solve(Index n, double* a, Index lda, double* w, double* z, Index ldz);
+    void solve(Index n, double *a, Index lda, double *w, double *z, Index ldz);
 };
 
 }
@@ -254,6 +254,29 @@ class is complete).
   bodies. `else` starts a new line after `}`. Brace initialisers
   (`const Case cases[] = {`) and one-line bodies of short members
   (`int rows() const { return m_rows; }`) stay as they are.
+- Constructor initialiser lists (Kon, after step 7.2): the colon ends the
+  signature's (last) line, and each initialiser, base classes included,
+  stands on a line of its own, indented 4 more than the signature; also
+  for a single initialiser:
+  ```cpp
+  DivideAndConquer::DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz) :
+      m_grid(grid),
+      m_n(n),
+      ...
+  {
+  ```
+- `*`, `&` and `&&` of a declarator belong to the name, not to the type
+  (Kon, after step 7.2): `double *a`, `const ProcessGrid &grid`,
+  `char **argv`, `PentaSolver(PentaSolver &&other)`, `const auto &x`,
+  `double *const p`, return types `double *data()`, `const Options
+  &options() const`; where no name follows, with a space before the symbol
+  (`static_cast<double *>(p)`, `std::vector<double *>`,
+  `PentaSolver(const PentaSolver &) = delete`). So `int *a, b;` shows that
+  only `a` is a pointer.
+- Namespaces (Kon, after step 7.2): their contents are not indented; `.cpp`
+  files enclose their definitions in the namespace (no `using namespace`),
+  and names from `std` keep their `std::` (no `using namespace std`), so
+  that every name shows where it comes from.
 - Every semantic unit is a class; namespaces only group classes (Kon, step
   1.4 review). A unit without state (`Log`, `MPI`, `Lapack`, `CachePadding`,
   `Math`, `Version`, the test helpers `TestMatrix` and `Verification`) is a class
@@ -3176,6 +3199,16 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
     `INTEGERS=lp64` against the ILP64 install must now stop with D32's
     message.
 
+- Style step after 7.2 (Kon): two conventions applied to the whole code
+  base, recorded in D11: constructor initialiser lists with the colon at
+  the end of the signature and one initialiser per line (12 lists), and
+  `*` / `&` / `&&` with the name (`double *a`; 712 lines in 59 files).
+  Namespaces and `std::` stay as they are (discussed; D11). Done with two
+  scripts that change code only (not comments or strings); every moved
+  symbol follows a type name (checked over all changes). Check: the
+  disassembly of all 92 object files of the builds with and without the
+  reference is identical before and after. The code lines of D9 follow.
+  *(delivered)*
 - 7.3 User documentation: the README for users first (what the library
   is, requirements, build and install without the reference, usage with
   the example, the interface: `PentaSolver`, `Options`, `LocalLayout` and

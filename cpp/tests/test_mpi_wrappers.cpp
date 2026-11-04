@@ -52,7 +52,7 @@ private:
     }
 
     template <typename T>
-    static void checkAll(Index n, const std::string& mode, const std::string& type)
+    static void checkAll(Index n, const std::string &mode, const std::string &type)
     {
         const std::string where = mode + ", " + type + ", n = " + std::to_string(n);
         std::vector<T> buffer(static_cast<std::size_t>(n) + 1);
@@ -287,7 +287,7 @@ private:
         }
     }
 
-    static void runMode(const std::string& mode)
+    static void runMode(const std::string &mode)
     {
         for (const Index n : {0, 1, 7, 8, 100})
         {
@@ -299,7 +299,7 @@ private:
     /// Value of byte i in the large test.
     static std::uint8_t byteValue(Index i, int p) { return static_cast<std::uint8_t>((i * 31 + 7 * p) % 251); }
 
-    static bool sampleMatches(const std::vector<std::uint8_t>& data, int p, std::uint8_t (*f)(Index, int))
+    static bool sampleMatches(const std::vector<std::uint8_t> &data, int p, std::uint8_t (*f)(Index, int))
     {
         const Index n = static_cast<Index>(data.size());
         for (Index i : {Index{0}, Index{1}, (Index{1} << 31) - 1, Index{1} << 31, n - 2, n - 1})
@@ -384,7 +384,7 @@ public:
     MPIWrappersTest() = delete;
 
     /// Runs the checks in all modes (or, with --large, the large messages); returns the exit code.
-    static int run(int argc, char** argv)
+    static int run(int argc, char **argv)
     {
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -421,7 +421,7 @@ public:
 
 }  // namespace EigenExa::Testing
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     return EigenExa::Testing::MPIWrappersTest::run(argc, argv);
 }

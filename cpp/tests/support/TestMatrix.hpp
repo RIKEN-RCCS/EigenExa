@@ -81,7 +81,7 @@ public:
     static void fillLocal(Index n, std::uint64_t seed,
                           Index gridRows, Index gridCols,
                           Index myGridRow, Index myGridCol,
-                          double* local, Index ld, double magnitude = 1.0);
+                          double *local, Index ld, double magnitude = 1.0);
 
     /**
      * @brief This process's part of @p magnitude times the test matrix, in a
@@ -95,7 +95,7 @@ public:
      * @param magnitude Factor applied to the matrix elements.
      * @param padding   Value of the entries outside the local part.
      */
-    static std::vector<double> local(Index n, std::uint64_t seed, const LocalLayout& layout, Index ld,
+    static std::vector<double> local(Index n, std::uint64_t seed, const LocalLayout &layout, Index ld,
                                      double magnitude = 1.0, double padding = 0.0);
 
     /// @brief The full n x n test matrix, column-major (leading dimension n).
