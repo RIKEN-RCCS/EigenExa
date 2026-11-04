@@ -1,8 +1,283 @@
-# EigenExa::PentaSolver (C++ port of `eigen_sx`)
+# EigenExa::PentaSolver
 
-Work in progress. Design decisions and the roadmap: [`doc/C++PORT.md`](../doc/C++PORT.md).
+This is a C++ port of EigenExa's `eigen_sx` (reduction to pentadiagonal form,
+divide-and-conquer, back-transformation). It calculates all eigenvalues and
+eigenvectors of a dense real symmetric matrix that is distributed over the
+processes of an MPI communicator, with MPI between processes and OpenMP within
+them. Every size, index and offset is 64-bit, so the local arrays and the
+matrix are limited only by memory when the library is built for ILP64
+BLAS/LAPACK/ScaLAPACK (with LP64 ones, by their 32-bit integers; section 3.5).
 
-## 1. Build the Fortran reference (once)
+Work in progress. Design decisions and the history of the port:
+[`doc/C++PORT.md`](doc/C++PORT.md).
+
+Contents: for users, sections 1-5 (requirements, build and install, usage,
+linking, performance); for developers, sections 6-10 (the Fortran
+reference, tests, benchmarks, CMake options, tested configurations).
+
+## 1. Requirements
+
+- A C++20 compiler with OpenMP: GCC (13 or newer) or Intel oneAPI `icpx`.
+  Apple clang has no OpenMP of its own; on macOS use Homebrew GCC.
+- MPI (tested: Intel MPI and Open MPI), initialised by the program with at
+  least `MPI_THREAD_FUNNELED` (section 3.4).
+- BLAS, LAPACK and ScaLAPACK: Intel MKL (LP64 or ILP64), or OpenBLAS with
+  ScaLAPACK (LP64).
+- CMake 3.21 or newer.
+- Only for the tests: Python 3 with numpy (or `-DEIGENEXA_PYTHON_TESTS=OFF`),
+  and for the comparisons with the original the Fortran EigenExa of this
+  repository (section 6). Neither is needed to build, install or use the
+  library.
+
+## 2. Build and install
+
+Without the tests and without the reference (`BUILD_TESTING=OFF` builds the
+library and the example program only; leave it out to build and run the
+tests as well):
+
+```sh
+# GNU/Linux, Intel oneAPI, ILP64 MKL:
+source /opt/intel/oneapi/setvars.sh
+CXX=icpx cmake -S cpp -B cpp/build-ilp64 -DMPI_CXX_COMPILER=mpiicpx \
+      -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF -DBUILD_TESTING=OFF
+cmake --build cpp/build-ilp64 -j
+cmake --install cpp/build-ilp64 --prefix cpp/lib
+
+# GNU/Linux, GCC, Open MPI, OpenBLAS and ScaLAPACK (Ubuntu: libopenmpi-dev,
+# libopenblas-dev, libscalapack-openmpi-dev):
+cmake -S cpp -B cpp/build -DEIGENEXA_WITH_REFERENCE=OFF -DBUILD_TESTING=OFF
+cmake --build cpp/build -j
+cmake --install cpp/build --prefix cpp/lib
+
+# macOS, Homebrew (brew install gcc open-mpi openblas scalapack):
+export OMPI_CXX=g++-16          # Open MPI's wrappers call g++ instead of clang
+CC=gcc-16 CXX=g++-16 cmake -S cpp -B cpp/build \
+      -DCMAKE_PREFIX_PATH="$(brew --prefix openblas);$(brew --prefix scalapack)" \
+      -DEIGENEXA_WITH_REFERENCE=OFF -DBUILD_TESTING=OFF
+cmake --build cpp/build -j
+cmake --install cpp/build --prefix cpp/lib
+```
+
+The install puts the static library `lib/libEigenExaPenta.a` (`lib64/` on
+some GNU/Linux distributions) and the public headers `include/EigenExa/*.hpp`
+under the prefix. The MKL backend is chosen when `MKLROOT` is set
+(`EIGENEXA_MATH_BACKEND`, section 9); the configure output names the math
+libraries found and the install prefix. With Xcode 15.0's linker, add
+`-DCMAKE_EXE_LINKER_FLAGS=-Wl,-ld_classic` (section 7.1).
+
+## 3. Usage
+
+### 3.1 A complete program
+
+```cpp
+#include "EigenExa/PentaSolver.hpp"
+
+#include <mpi.h>
+#include <vector>
+
+int main(int argc, char **argv)
+{
+    int provided = 0;
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
+    {
+        const EigenExa::Index n = 10000;
+        EigenExa::PentaSolver solver(MPI_COMM_WORLD);           // collective
+        const EigenExa::LocalLayout layout = solver.layout(n);  // this process's part
+        std::vector<double> a(layout.localSize()), z(layout.localSize()), w(n);
+        for (EigenExa::Index j = 0; j < layout.localCols(); ++j)
+        {
+            for (EigenExa::Index i = 0; i < layout.localRows(); ++i)
+            {
+                // global element (layout.globalRow(i), layout.globalCol(j))
+                a[i + j * layout.ld()] = /* A(globalRow(i), globalCol(j)) */ 0.0;
+            }
+        }
+        solver.solve(n, a.data(), layout.ld(), w.data(), z.data(), layout.ld());  // collective
+        // w: all eigenvalues, ascending, on every process; z: this process's
+        // part of the eigenvectors (column j belongs to w[j]), laid out as A.
+    }   // the solver is released before MPI_Finalize
+    MPI_Finalize();
+}
+```
+
+`examples/example.cpp` is this program in full (a symmetric test matrix,
+the time, and a check of the eigenvalues against the trace and the
+Frobenius norm of A), with a Makefile (section 4).
+
+### 3.2 The interface
+
+`EigenExa::PentaSolver` (`include/EigenExa/PentaSolver.hpp`):
+
+- `PentaSolver(comm)`, `PentaSolver(comm, options)`: collective over
+  `comm`. Duplicates the communicator (the solver's messages never mix with
+  the program's) and arranges its processes in a 2D grid. One solver can
+  solve any number of matrices, of any sizes.
+- `layout(n)`: the `LocalLayout` of this process for an `n x n` matrix
+  (section 3.3).
+- `solve(n, a, lda, w, z, ldz)`: collective.
+  - `a`: in, this process's part of `A`, full storage (both triangles); out,
+    destroyed. At least `lda * layout(n).colCapacity()` doubles.
+  - `lda`, `ldz`: at least `layout(n).ld()` (larger values are allowed;
+    the padding rows of `A` are not touched).
+  - `w`: out, all `n` eigenvalues in ascending order, on every process.
+  - `z`: out, this process's part of the eigenvectors, in the layout of
+    `A`; at least `ldz * layout(n).colCapacity()` doubles. The solver also
+    uses `z` as workspace: its padding holds intermediate values afterwards.
+  - `n = 0` does nothing.
+- `Options`: `reductionBlockSize` (48, even), `backTransformBlockSize`
+  (128), `gridOrder` (`ColumnMajor` or `RowMajor`, how ranks fill the
+  grid), `logTimings` (false; prints the stage times of every solve).
+- `lastTimings()`: wall-clock times of the stages of the last solve on this
+  process (scaling, reduction, divide-and-conquer, back-transformation,
+  total).
+
+`EigenExa::Version::buildInfo()` (`EigenExa/Version.hpp`) describes the
+build, e.g. `EigenExa::PentaSolver 0.1.0 (ILP64)`; worth logging.
+
+### 3.3 The distribution
+
+The grid has `rows x cols` processes, rows the largest divisor of the
+number of processes `p` with `rows^2 <= p` (4 processes: `2 x 2`, 12: `3 x 4`, 2:
+`1 x 2`, a prime `p`: `1 x p`). With `ColumnMajor` (the default) rank `r` sits in
+grid row `r mod rows` and grid column `r div rows`.
+
+The matrix is distributed element by element: global row `i` (0-based)
+belongs to grid row `i mod rows` as local row `i div rows`, global column `j` to
+grid column `j mod cols` as local column `j div cols`. Each process stores its
+part column-major in an array of `ld() * colCapacity()` doubles
+(`localSize()`): `ld()` is at least the number of local rows, padded
+against cache thrashing; `colCapacity()` is at least the number of local
+columns, enlarged because the solver also uses the arrays as workspace.
+`LocalLayout` gives `localRows()`, `localCols()`, `globalRow(i)`,
+`globalCol(j)` and the reverse mapping (`rowOwner`, `colOwner`,
+`localRow`, `localCol`), so a program needs no formulas of its own.
+
+### 3.4 Rules and failures
+
+- All processes of the communicator call each collective function, with
+  the same arguments where they are global (`n`, the options).
+- Every process runs the same number of OpenMP threads (checked).
+- MPI is initialised with at least `MPI_THREAD_FUNNELED`: the solver makes
+  MPI calls only from the thread that calls it, outside its OpenMP parallel
+  regions; with `MPI_THREAD_FUNNELED` that must be the main thread.
+- The solver is destroyed before `MPI_Finalize` (it frees communicators).
+- Errors are fatal: the solver prints one line and calls `MPI_Abort` on the
+  solver's communicator, which ends the whole job. A line looks like
+  `2026-10-08 10:56:12.345 [EigenExa rank 3/256] FAIL: message (code 1)`.
+  Causes: a NaN or infinite element of `A`; `lda` or `ldz` below `ld()`; an
+  odd reduction block size or a block size below 1; different numbers of
+  threads; BLAS/LAPACK/ScaLAPACK of the other integer width than the
+  library's (an ILP64 build with LP64 MKL or the other way round; checked
+  when the solver is created, design D32); with LP64 libraries a size
+  beyond their 32-bit integers (section 3.5); a failure of the
+  divide-and-conquer.
+
+### 3.5 LP64 and ILP64
+
+With LP64 BLAS/LAPACK/ScaLAPACK (32-bit integers), every size passed to
+them must fit into 32 bits, and so must the divide-and-conquer's local
+block of about `n^2 / p` doubles (ScaLAPACK addresses it with 32-bit
+offsets): roughly `n^2 / p < 2^31`, e.g. `n` up to about 46000 on one process
+or 65000 on two. `solve()` checks this before it starts and fails with a
+message naming the size. With ILP64 libraries (`-DEIGENEXA_ILP64=ON`, MKL
+only) only memory limits the size; a program then links the ILP64 MKL
+libraries (section 4). With the same build settings otherwise, both give
+the same results bit for bit (checked up to `n = 33000`).
+
+## 4. Linking a program
+
+A program includes `EigenExa/PentaSolver.hpp` (C++17 or later) and is
+compiled and linked with:
+
+- the same MPI and the same C++ compiler family as the library (its OpenMP
+  runtime: GCC's `libgomp`, Intel's `libiomp5`), through the MPI compiler
+  wrapper;
+- the OpenMP flag also when linking (`-fopenmp`, `-qopenmp` with icpx);
+- after `-lEigenExaPenta`: ScaLAPACK, then BLAS/LAPACK (with MKL:
+  ScaLAPACK, the MKL libraries and MKL's BLACS for the MPI used), with the
+  integer width of the library (LP64, or ILP64 if it was configured with
+  `-DEIGENEXA_ILP64=ON`; `EigenExa::Version::buildInfo()` says which; a
+  mismatch stops the program when the solver is created, section 3.4);
+- optionally `-DOMPI_SKIP_MPICXX -DMPICH_SKIP_MPICXX`, which keep MPI's
+  deprecated C++ bindings (and their warnings) out of `mpi.h`.
+
+Examples, with `EIGENEXA` the install prefix (e.g. `cpp/lib`):
+
+GNU/Linux, Intel oneAPI (icpx, Intel MPI, MKL; dynamic and OpenMP-threaded MKL,
+as the CMake build), ILP64:
+
+```make
+CXXFLAGS = -std=c++20 -O3 -qopenmp -I$(EIGENEXA)/include
+MKL      = -L$(MKLROOT)/lib -lmkl_scalapack_ilp64 -Wl,--no-as-needed \
+           -lmkl_intel_ilp64 -lmkl_intel_thread -lmkl_core -lmkl_blacs_intelmpi_ilp64 \
+           -liomp5 -lpthread -lm -ldl
+main: main.cpp
+	mpiicpx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta $(MKL)
+```
+
+For an LP64 library, `_lp64` instead of `_ilp64` in the three MKL library
+names. Older oneAPI versions keep the libraries in `$(MKLROOT)/lib/intel64`.
+Static MKL works too (`-Wl,--start-group ... -Wl,--end-group` with the `.a`
+files); Intel's link line advisor gives the line for other combinations.
+
+GNU/Linux, GCC, Open MPI, OpenBLAS and ScaLAPACK (Ubuntu's packages):
+
+```make
+CXXFLAGS = -std=c++20 -O3 -fopenmp -I$(EIGENEXA)/include
+main: main.cpp
+	mpicxx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta \
+	       -lscalapack-openmpi -lopenblas
+```
+
+macOS, Homebrew (GCC, Open MPI, OpenBLAS, ScaLAPACK; Open MPI's `mpicxx`
+using Homebrew's `g++`, e.g. `OMPI_CXX=g++-16`; with Xcode 15.0's linker
+also `-Wl,-ld_classic`):
+
+```make
+CXXFLAGS = -std=c++20 -O3 -fopenmp -I$(EIGENEXA)/include
+main: main.cpp
+	mpicxx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta \
+	       -L$(shell brew --prefix scalapack)/lib -lscalapack \
+	       -L$(shell brew --prefix openblas)/lib -lopenblas
+```
+
+The example program comes with a Makefile with these lines:
+`make -C cpp/examples linux-mkl` (ILP64 by default, `INTEGERS=lp64` for an
+LP64 library), `linux-generic` or `macos`, then `make run` (4 processes x
+2 threads, `N=10000`); `EIGENEXA=...` for the install prefix (default
+`../lib`). CMake also builds it in the build tree (`examples/example`).
+
+## 5. Performance and memory
+
+- **Processes and threads.** Use all cores, `processes x threads = cores`,
+  and the same number of threads everywhere. On an 8-core workstation, `4
+  processes x 2 threads` solved `n = 10000` in 42 s, 5 % faster than 4 x 4
+  with hyperthreads. Prefer process counts with a nearly square grid (4,
+  6, 8, 12, ...); a prime count gives a `1 x p` grid.
+- **Time** grows as `n^3`: `n = 33000` took 1465 s on `2 processes x 4
+  threads`, `n = 46500` 3233 s on `1 process x 8` threads (same workstation).
+  The reduction to pentadiagonal form takes 52-63 % of it, the
+  divide-and-conquer 20-34 %, the back-transformation 15-18 %. `Options::logTimings` or `lastTimings()`
+  give the stages of each solve.
+- **Memory** per process: about 4 to 4.3 local blocks of `n^2 / p` doubles,
+  `A` and `Z` included (e.g. 16.7 GiB per process for `n = 33000` on 2
+  processes, 65 GiB for `n = 46500` on one). Pages of the workspace that the
+  solver never touches cost no physical memory.
+- **Accuracy**: relative residual `||A Z - Z diag(w)||_F / ||A||_F` about
+  1e-14 and orthogonality `||Z^T Z - I||_F / n` about 1e-16, up to
+  `n = 46500`.
+- **Compiler flags**: the build is `Release` (`-O3`) by default.
+  Architecture flags (`-DCMAKE_CXX_FLAGS=-march=native`, `-xHost` with
+  icpx) bring FMA and wider vectors but are not measured yet;
+  `EIGENEXA_FP_CONTRACT` (section 9) controls whether `a * b + c` may be
+  fused.
+
+---
+
+The following sections are for developing the port: the comparison with
+the original Fortran EigenExa, the tests and the benchmarks.
+
+## 6. The Fortran reference (developers; build once)
 
 The tests compare the port with the original Fortran EigenExa from `../src`.
 Build only the library (`make -C src`; the old Fortran benchmark programs in
@@ -29,9 +304,9 @@ with MKL). If they are not on the default include path, pass their directory
 as `LAPACK_INC_DIR=...` to `configure` (not via `CFLAGS`, which would replace
 configure's default flags, including `-fopenmp`).
 
-## 2. Configure, build, test
+## 7. Build and test with the reference
 
-### macOS (development)
+### 7.1 macOS
 
 Apple clang has no OpenMP of its own, so on macOS everything is built with
 Homebrew GCC: the Fortran reference, the port and the tests. Open MPI's
@@ -73,7 +348,7 @@ Line Tools, or use the old linker by adding
 `-DCMAKE_EXE_LINKER_FLAGS=-Wl,-ld_classic` (reconfigure with `cmake --fresh`).
 Drop the flag on newer Xcode, which deprecates it.
 
-### Linux (target: Intel oneAPI)
+### 7.2 GNU/Linux (Intel oneAPI)
 
 ```sh
 source /opt/intel/oneapi/setvars.sh
@@ -104,7 +379,7 @@ ILP64 builds have no comparisons with the reference
 (`-DEIGENEXA_WITH_REFERENCE=OFF`); the solver itself and its accuracy tests
 work in every build.
 
-## 3. Benchmarks
+## 8. Benchmarks
 
 `benchmarks/benchmark_solver` runs `PentaSolver` (`--impl penta`, default) or
 the Fortran reference `eigen_sx` (`--impl reference`) on a test matrix and
@@ -123,15 +398,15 @@ python3 cpp/tests/python/eigenexa_check.py eigenvalues --file w.bin --n 2000 --s
 ```
 
 Options: `--impl penta|reference`, `--n` (default 1000), `--seed` (1),
-`--magnitude M` (the test matrix times M, default 1; e.g. to exercise the
+`--magnitude M` (the test matrix times `M`, default 1; e.g. to exercise the
 scaling),
 `--order C|R`, `--mf` / `--mb` (block sizes, 48 / 128), `--repeat`, `--check`,
 `--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`,
 `--check-samples K`, `--digest`.
 `--check` computes the residual and the orthogonality with PDGEMM: about
-twice the solve for n = 10000, far more for large n (more than 2.5 hours
-for n = 33000 on 2 processes). For large runs add `--check-samples 8`: both
-are then estimated from 8 random vectors in O(n^2) (seconds; the estimate
+twice the solve for `n = 10000`, far more for large `n` (more than 2.5 hours
+for `n = 33000` on 2 processes). For large runs add `--check-samples 8`: both
+are then estimated from 8 random vectors in `O(n^2)` (seconds; the estimate
 is within a small factor of the computed value, and any wrong eigenvector
 shows). Compare
 the two solvers on the same machine, in the same session, with the same
@@ -185,10 +460,12 @@ cmake -S cpp -B cpp/build-timer ... -DEIGENEXA_REFERENCE_PREFIX=$HOME/eigenexa-r
 The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 (back-transformation) lines with times in seconds.
 
-## 4. Options
+## 9. CMake options
 
 | Option                               | Default                         | Meaning |
 |--------------------------------------|---------------------------------|---------|
+| `CMAKE_INSTALL_PREFIX`               | `/usr/local`                    | Where `cmake --install` puts the library and headers (or `--prefix`) |
+| `BUILD_TESTING`                      | `ON`                            | Build the tests and benchmarks (CTest); `OFF`: the library and the example only |
 | `EIGENEXA_MATH_BACKEND`              | `MKL` if `MKLROOT` set, else `Generic` | Provider of BLAS/LAPACK/ScaLAPACK |
 | `EIGENEXA_ILP64`                     | `OFF`                           | 64-bit integers in BLAS/LAPACK/ScaLAPACK (MKL only) |
 | `EIGENEXA_WITH_REFERENCE`            | `ON`                            | Build the tests and benchmarks that compare with the Fortran reference (the library itself needs no Fortran) |
@@ -199,20 +476,20 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
 | `EIGENEXA_FP_CONTRACT`               | `AUTO`                          | Fusing `a * b + c` into FMA within an expression: `AUTO` = `OFF` with the reference (bit-for-bit tests), `ON` without it; FMA needs a target that has it, e.g. `-DCMAKE_CXX_FLAGS=-march=native` (`-xHost` for icpx). Never reassociates (doc D18) |
 | `EIGENEXA_REDUCTION_KERNEL`          | `AUTO`                          | Variant of the reduction's matrix-vector kernel: `INTEL` or `GENERIC`, as the reference's `eigen_prd_t2.F` compiled by ifort/ifx or by other compilers (gfortran). `AUTO` = that of the reference's Fortran compiler (bit-for-bit tests), `INTEL` without the reference (doc D20) |
-| `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids 1x1, 1x2, 2x2) |
+| `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids `1x1`, `1x2`, `2x2`) |
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
-| `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above 2^31 elements (about 2.2 GB per process; `ctest -L large`) |
+| `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above `2^31` elements (about 2.2 GB per process; `ctest -L large`) |
 | `Python3_EXECUTABLE`                 | first `python3` found           | Python used by these tests |
 | `EIGENEXA_TEST_OVERSUBSCRIBE`        | `ON` with Open MPI, else `OFF`  | Pass `--oversubscribe` to `mpiexec` in the tests (some run up to 20 processes; only Open MPI needs and accepts the flag) |
 | `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests |
 
 Tests run with `OMP_NUM_THREADS=1` per process. The configure output shows
 whether the MPI library has the MPI-4 large-count functions
-(`MPI large count = 1`); without them, messages above 2^28 elements are sent
+(`MPI large count = 1`); without them, messages above `2^28` elements are sent
 in chunks. The tests `large_leading_dimension.np1`, `.np2` and `.np4` pass leading
-dimensions beyond 2^31 elements per local array: they map two arrays of
+dimensions beyond `2^31` elements per local array: they map two arrays of
 about 16 GiB per process as virtual memory (only a few MiB are touched) and
-are reported as skipped where the system refuses such mappings (Linux with
+are reported as skipped where the system refuses such mappings (GNU/Linux with
 `vm.overcommit_memory = 2`). Tests that compare with
 Python (`tests/python/`) need Python 3 with numpy. CMake uses the first
 `python3` on `PATH` (or the active virtual environment); if that one has no
@@ -220,15 +497,15 @@ numpy, configuring stops with an error. Point CMake to the right Python with
 `-DPython3_EXECUTABLE=$(which python3)`, or switch these tests off with
 `-DEIGENEXA_PYTHON_TESTS=OFF`.
 
-## 5. Tested configurations
+## 10. Tested configurations
 
 | Platform | Compilers | MPI | Math | Status |
 |----------|-----------|-----|------|--------|
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | OpenBLAS + ScaLAPACK 2.2.1 | passes |
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | MKL 2026.1, LP64 and ILP64 | passes |
 | macOS 14, Xcode 15.0 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | passes (with `-Wl,-ld_classic`) |
-| Linux (Kon) | ICPX, ifx (oneAPI) | Intel MPI | MKL 2026.1, LP64 | passes |
-| Linux (Kon) | ICPX (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | passes |
+| Debian 13 (Kon) | ICPX, ifx (oneAPI) | Intel MPI | MKL 2026.1, LP64 | passes |
+| Debian 13 (Kon) | ICPX (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | passes |
 
 The reference's C++ part calls LAPACK's `dlanst`/`slanst` by their C names
 (no trailing underscore), which MKL exports but OpenBLAS does not. CMake
@@ -236,88 +513,3 @@ detects this and then adds two forwarding functions
 (`tests/reference/ReferenceLapackAliases.f90`) to the tests. Likewise, if the
 LAPACK found lacks LAPACKE (e.g. Ubuntu's OpenBLAS), `liblapacke` is added.
 Both concern only the reference, not the port.
-
-## 6. Install and link
-
-```sh
-cmake --install build --prefix lib
-```
-
-installs the static library `lib/libEigenExaPenta.a` (`lib64/` on some Linux
-distributions) and the public headers `include/EigenExa/*.hpp`. The reference
-is not needed for this: a build configured with
-`-DEIGENEXA_WITH_REFERENCE=OFF` installs the same library. The install prefix
-can also be set when configuring (`-DCMAKE_INSTALL_PREFIX=...`; the configure
-output shows it).
-
-A program includes `EigenExa/PentaSolver.hpp` (C++17 or later) and is
-compiled and linked with:
-
-- the same MPI and the same C++ compiler family as the library (its OpenMP
-  runtime: GCC's `libgomp`, Intel's `libiomp5`), through the MPI compiler
-  wrapper;
-- the OpenMP flag also when linking (`-fopenmp`, `-qopenmp` with icpx);
-- after `-lEigenExaPenta`: ScaLAPACK, then BLAS/LAPACK (with MKL: ScaLAPACK,
-  the MKL libraries and MKL's BLACS for the MPI used), with the same
-  integer interface as the library (LP64, or ILP64 if it was configured
-  with `-DEIGENEXA_ILP64=ON`; `EigenExa::Version::buildInfo()` says which);
-- optionally `-DOMPI_SKIP_MPICXX -DMPICH_SKIP_MPICXX`, which keep MPI's
-  deprecated C++ bindings (and their warnings) out of `mpi.h`.
-
-The configure output names the math libraries the build found (`math
-backend`, the ScaLAPACK library or the MKL interface and BLACS). Examples,
-with `EIGENEXA = lib`:
-
-Linux, Intel oneAPI (icpx, Intel MPI, MKL; dynamic MKL as the CMake build,
-OpenMP-threaded MKL):
-
-```make
-CXXFLAGS = -std=c++20 -O3 -qopenmp -I$(EIGENEXA)/include
-MKL      = -L$(MKLROOT)/lib -lmkl_scalapack_lp64 -Wl,--no-as-needed \
-           -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core -lmkl_blacs_intelmpi_lp64 \
-           -liomp5 -lpthread -lm -ldl
-main: main.cpp
-	mpiicpx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta $(MKL)
-```
-
-For an ILP64 build, `_ilp64` instead of `_lp64` in the three MKL library
-names. Older oneAPI versions keep the libraries in `$(MKLROOT)/lib/intel64`.
-Static MKL works too (`-Wl,--start-group ... -Wl,--end-group` with the `.a`
-files); Intel's link line advisor gives the line for other combinations.
-
-Linux, GCC, Open MPI, OpenBLAS and ScaLAPACK (Ubuntu's packages; tested in
-Claude's sandbox):
-
-```make
-CXXFLAGS = -std=c++20 -O3 -fopenmp -I$(EIGENEXA)/include
-main: main.cpp
-	mpicxx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta \
-	       -lscalapack-openmpi -lopenblas
-```
-
-macOS, Homebrew (GCC, Open MPI, OpenBLAS, ScaLAPACK; Open MPI's `mpicxx`
-using Homebrew's `g++`, e.g. `OMPI_CXX=g++-16`):
-
-```make
-CXXFLAGS = -std=c++20 -O3 -fopenmp -I$(EIGENEXA)/include
-main: main.cpp
-	mpicxx $(CXXFLAGS) main.cpp -o main -L$(EIGENEXA)/lib -lEigenExaPenta \
-	       -L$(shell brew --prefix scalapack)/lib -lscalapack \
-	       -L$(shell brew --prefix openblas)/lib -lopenblas
-```
-
-With Xcode 15's linker, `-Wl,-ld_classic` may be needed (section 5).
-
-The example program `examples/example.cpp` (the smallest complete program:
-solver, layout, the local part of a matrix, `solve`, a check of the
-eigenvalues against the trace and the Frobenius norm) comes with a
-`Makefile` with these lines (`make linux-mkl` (ILP64 by default,
-`INTEGERS=lp64` for an LP64 library), `make linux-generic`, `make macos`,
-then `make run`; `EIGENEXA=...` for the install prefix, default `../lib`).
-CMake also builds it in the build tree (`build/examples/example`), and CTest
-runs it (`example.np*`).
-
-A library linked with BLAS/LAPACK/ScaLAPACK of the other integer width (an
-ILP64 build with LP64 MKL, or the other way round) stops when the solver is
-created, with a message naming the library and the fix, instead of crashing
-later (`ProcessGrid` checks LAPACK, BLACS and ScaLAPACK; design D32).

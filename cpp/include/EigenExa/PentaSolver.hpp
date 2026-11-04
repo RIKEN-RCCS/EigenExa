@@ -16,12 +16,19 @@
  *   solver.solve(n, a.data(), layout.ld(), w.data(), z.data(), layout.ld());  // collective
  * @endcode
  *
- * All stages are C++ (since step 5.9; doc/C++PORT.md, D14). With LP64
- * BLAS, LAPACK and ScaLAPACK (32-bit integers), every size passed to them
- * must fit, and so must the divide-and-conquer's local block, which
- * ScaLAPACK addresses with 32-bit offsets (about n^2 / p elements; step
- * 6.0): checked when solve() starts, Log::fail otherwise (step 6.4). With
- * ILP64 libraries only memory limits the size.
+ * Requirements (README, section 3.4): MPI initialised with at least
+ * MPI_THREAD_FUNNELED (the solver calls MPI only from the calling thread,
+ * outside its OpenMP parallel regions); the same number of OpenMP threads
+ * on every process; the solver destroyed before MPI_Finalize. Errors are
+ * fatal: Log::fail prints one line and calls MPI_Abort.
+ *
+ * Sizes: every size, index and offset is 64-bit (Index). With LP64 BLAS,
+ * LAPACK and ScaLAPACK (32-bit integers) every size passed to them must fit,
+ * and so must the divide-and-conquer's local block of about n^2 / p
+ * elements, which ScaLAPACK addresses with 32-bit offsets; solve() checks
+ * this before it starts. With ILP64 libraries (EIGENEXA_ILP64) only memory
+ * limits the size. Libraries of the other integer width than the build's
+ * are detected when the solver is created (doc/C++PORT.md, D32).
  */
 #pragma once
 
@@ -85,7 +92,12 @@ public:
      * @brief Sets up the solver on @p comm. Collective over @p comm.
      *
      * Duplicates @p comm (the solver's messages never mix with the caller's)
-     * and builds the process grid.
+     * and builds the process grid: rows x cols processes, rows the largest
+     * divisor of the number of processes p with rows^2 <= p. Fails
+     * (Log::fail) if the options are invalid (a block size below 1, an odd
+     * reduction block size) or if the linked BLAS/LAPACK/ScaLAPACK use the
+     * other integer width than this build (D32). One solver solves any number
+     * of matrices, of any sizes.
      *
      * @param comm    Communicator of the processes that solve together.
      * @param options Tuning parameters.
@@ -121,15 +133,22 @@ public:
     /**
      * @brief All eigenvalues and eigenvectors of the symmetric matrix A. Collective.
      *
-     * Fails (Log::fail) if A contains a NaN or an infinite element.
+     * Fails (Log::fail) if A contains a NaN or an infinite element, if lda
+     * or ldz is below layout(n).ld(), if the processes run different numbers
+     * of OpenMP threads, if a size exceeds the integers of LP64 libraries,
+     * or if the divide-and-conquer fails.
      *
      * @param n   Matrix size (n >= 0; nothing is done for n = 0).
      * @param a   In: local part of A (full storage: both triangles).
-     *            Out: destroyed. At least lda * layout(n).colCapacity() elements.
+     *            Out: destroyed. At least lda * layout(n).colCapacity() elements;
+     *            the padding rows (local rows layout(n).localRows() .. lda - 1)
+     *            are not touched (D31).
      * @param lda Leading dimension of @p a, at least layout(n).ld().
      * @param w   Out: all n eigenvalues in ascending order, on every process.
      * @param z   Out: local part of the eigenvectors (column j belongs to w[j]),
-     *            same layout as A. At least ldz * layout(n).colCapacity() elements.
+     *            same layout as A. At least ldz * layout(n).colCapacity() elements;
+     *            also used as workspace, so its padding holds intermediate values
+     *            afterwards.
      * @param ldz Leading dimension of @p z, at least layout(n).ld().
      */
     void solve(Index n, double *a, Index lda, double *w, double *z, Index ldz);

@@ -2901,7 +2901,7 @@ Steps:
     port equals `eigen_sx`). On Kon's Linux (ifx) the kernel is Intel in
     both, so an ILP64 build for the comparison needs only
     `-DEIGENEXA_FP_CONTRACT=OFF` (the normal ILP64 build keeps the default).
-    README, section 3, says so.
+    README ("Benchmarks") says so.
   Procedure (Kon): in the LP64 build with the reference and in an ILP64
   build configured with `-DEIGENEXA_FP_CONTRACT=OFF`, the same runs, e.g.
   `OMP_NUM_THREADS=1 mpiexec -n 4 benchmark_solver --n 1000 --digest`,
@@ -3087,7 +3087,7 @@ Steps:
     2 x 4 and 63 % at n = 46500 on 1 x 8.
 
 
-**Phase 7: a library to use** *(in progress: plan agreed, 7.0 and 7.1 done, 7.2 delivered)*
+**Phase 7: a library to use** *(in progress: plan agreed, 7.0 to 7.2 done, 7.3 delivered)*
 ~~Remove the Fortran from the library build~~ (done in step 5.9; the
 reference stays for the tests; the build flag `EIGENEXA_HAVE_FORTRAN_STAGES`
 went in step 6.1, D30). The phase makes the port usable as a library in
@@ -3155,7 +3155,7 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
   `LocalLayout`'s global indices (instead of `intDiv`), `solve()`, the
   time; with a plain Makefile against the install (7.1's link line), and
   also built by CMake in the tree, so that it compiles with every build.
-  *(delivered)*
+  *(done)*
   - `examples/example.cpp` (class `Example`, public headers only): `n`
     from the command line (default 10000, as `benchmark_sorbus`),
     `MPI_Init_thread` with `MPI_THREAD_FUNNELED`, `PentaSolver solver(comm)`,
@@ -3198,6 +3198,8 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
     upper 4 bytes keep the marker). For Kon: the example with
     `INTEGERS=lp64` against the ILP64 install must now stop with D32's
     message.
+  Kon: the check stops the mismatched link with its message, the example
+  runs with the default; all three test series pass.
 
 - Style step after 7.2 (Kon): two conventions applied to the whole code
   base, recorded in D11: constructor initialiser lists with the colon at
@@ -3208,7 +3210,7 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
   symbol follows a type name (checked over all changes). Check: the
   disassembly of all 92 object files of the builds with and without the
   reference is identical before and after. The code lines of D9 follow.
-  *(delivered)*
+  *(done; Kon: review OK, all three test series pass)*
 - 7.3 User documentation: the README for users first (what the library
   is, requirements, build and install without the reference, usage with
   the example, the interface: `PentaSolver`, `Options`, `LocalLayout` and
@@ -3217,6 +3219,42 @@ go to phase 8; Doxygen comments in the headers suffice (no HTML for now).
   ILP64; performance advice: processes times threads), the developer part
   (reference, bit-for-bit tests, benchmarks) second. Doxygen comments of
   the public headers reviewed (no HTML).
+  *(delivered)*
+  - README rewritten, users first. Sections 1-5 for users: requirements
+    (C++20 compiler with OpenMP, MPI with at least `MPI_THREAD_FUNNELED`,
+    MKL or OpenBLAS with ScaLAPACK, CMake; Python and the reference only
+    for the tests), build and install without the reference and without
+    the tests (`-DBUILD_TESTING=OFF`) for Linux with oneAPI (ILP64), Linux
+    with GCC and OpenBLAS, macOS with Homebrew; usage: a complete program,
+    the interface (`PentaSolver`, `layout`, `solve`'s arguments, `Options`,
+    `lastTimings`, `Version::buildInfo`), the distribution (the grid shape,
+    the element-cyclic layout, the local arrays), rules and failures (the
+    collective calls, equal thread counts, the MPI thread level, the order
+    against `MPI_Finalize`, the fatal errors and the log line), LP64 against
+    ILP64 (the limit n^2 / p < 2^31 roughly; equal bits); linking a
+    program (section 6 of 7.1, ILP64 MKL first); performance and memory
+    (processes x threads, grid shapes, times of step 6.4, about 4-4.3
+    local blocks per process, accuracy, compiler flags). Sections 6-10 for
+    developers: the former sections 1-5 (the Fortran reference, build and
+    test with it, benchmarks, CMake options with `CMAKE_INSTALL_PREFIX` and
+    `BUILD_TESTING` added, tested configurations).
+  - The MPI thread level: the solver calls MPI only from the calling
+    thread, outside its parallel regions (D24; the D&C's and
+    `checkThreads`' `omp single` blocks make no MPI calls), so
+    `MPI_THREAD_FUNNELED` from the main thread suffices; the example and
+    the benchmark already initialise with it.
+  - Public headers: `PentaSolver.hpp`'s file comment for users (the
+    requirements, the sizes with LP64 and ILP64, without the port's step
+    history); the constructor's comment names the grid shape and its
+    failures (options, D32), `solve`'s its failures, A's untouched padding
+    (D31) and Z's use as workspace; `LocalLayout.hpp` says which members a
+    program needs.
+  - References to "README, section 6" (CMake comments, the example's
+    `CMakeLists.txt` and `Makefile`) now point to section 4.
+  - Checked in the sandbox: the README's program compiled (C++17,
+    `-Wall -Wextra`) against an install from a build with
+    `-DEIGENEXA_WITH_REFERENCE=OFF -DBUILD_TESTING=OFF` (which builds the
+    library and the example only) and run on 2 processes.
 - 7.4 Closing: the tested configurations, "Work in progress" removed, a
   version number, a review of the public headers with Kon.
 

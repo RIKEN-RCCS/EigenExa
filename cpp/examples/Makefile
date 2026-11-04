@@ -1,5 +1,5 @@
 # The example against an installed EigenExa::PentaSolver (cmake --install;
-# README, section 6). Targets per platform, as the README's link lines:
+# README, section 4). Targets per platform, as the README's link lines:
 #
 #   make linux-mkl       Intel oneAPI: icpx, Intel MPI, MKL (dynamic; ILP64 as the
 #                        library installed by ../Makefile.linux; INTEGERS=lp64 for

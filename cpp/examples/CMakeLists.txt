@@ -1,6 +1,6 @@
 # The example (example.cpp; step 7.2), built with every build so that it
 # always compiles against the current library. Outside the tree it is
-# built with the Makefile against an install (README, section 6).
+# built with the Makefile against an install (README, section 4).
 add_executable(example example.cpp)
 target_link_libraries(example PRIVATE EigenExa::PentaSolver)
 

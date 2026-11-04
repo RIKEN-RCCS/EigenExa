@@ -239,7 +239,7 @@ target_compile_definitions(EigenExaPenta PUBLIC MPICH_SKIP_MPICXX OMPI_SKIP_MPIC
 # ---------------------------------------------------------------------------
 # Install (step 7.1): the static library and the public headers, with the
 # generated Config.hpp. Programs link it with a plain command line (README,
-# section 6); no CMake package configuration for now.
+# section 4); no CMake package configuration for now.
 # ---------------------------------------------------------------------------
 
 include(GNUInstallDirs)

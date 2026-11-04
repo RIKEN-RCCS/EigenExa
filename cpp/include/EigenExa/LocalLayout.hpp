@@ -13,6 +13,10 @@
  * least the number of local columns, chosen so that the array is also large
  * enough for the solver's internal use of it as workspace.
  *
+ * A program needs localSize() (the doubles of each array), ld(),
+ * localRows(), localCols() and globalRow() / globalCol() to fill its part
+ * of A (README, section 3); the other members serve the solver.
+ *
  * Replaces eigen_get_matdims0 in mode 'O' (src/eigen_libs0.F), the layout
  * eigen_sx requires: ld() = nx, colCapacity() = ny. (The public
  * eigen_get_matdims additionally takes the maximum with the requirement of
