@@ -197,6 +197,7 @@
 !
       l_array_1 = MAX(MAX(m_orig,2)*ny, nx+4*m_orig+6)
       l_array_2 = MAX(MAX(m_orig,2)*nz, nx+4*m_orig+6)
+      l_array_2 = MAX(l_array_2, int(2*nv,8))
 
       allocate(
      &     w(1:nm*m_orig+n_columns),

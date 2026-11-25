@@ -197,6 +197,7 @@
 !
       l_array_1 = MAX(MAX(m,2)*ny, nx+4*m+8)
       l_array_2 = MAX(MAX(m,2)*nz, nx+4*m+8)
+      l_array_2 = MAX(l_array_2, int(2*nv,8))
 
 #if BOOST_BY_CACHE_ALIGNMENT
       allocate(
