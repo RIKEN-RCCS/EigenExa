@@ -150,4 +150,59 @@ void InverseIteration::bisect(const PentadiagonalBand &band)
     MPI::allgatherv(upper.data(), m_upper.data(), counts.data(), displacements.data(), comm);
 }
 
+double InverseIteration::shiftDistance(double low, double high, double norm)
+{
+    return std::max(4.0 * (high - low), 16.0 * kEps * norm);
+}
+
+std::vector<InverseIteration::Run> InverseIteration::findGroups(const double *lower, const double *upper, Index n,
+                                                                double norm)
+{
+    // Rule 1: the runs of neighbours at most kGroupGap eps ||T|| apart.
+    std::vector<Run> close;
+    const double gap = kGroupGap * kEps * norm;
+    Index first = 0;
+    for (Index i = 1; i <= n; ++i)
+    {
+        if (i == n || !(lower[i] - upper[i - 1] <= gap))
+        {
+            close.push_back({first, i});
+            first = i;
+        }
+    }
+
+    // Rule 2, in one pass: `settled` holds the runs left of `current` (a
+    // stack, the last one adjacent to it), close[next ..] those right of it,
+    // untouched by rule 2 so far.
+    std::vector<Run> settled;
+    std::size_t next = 0;
+    while (next < close.size())
+    {
+        Run current = close[next++];
+        while (current.size() > 1)
+        {
+            const double need = kGroupSeparation * shiftDistance(lower[current.first], upper[current.end - 1], norm);
+            if (!settled.empty() && lower[current.first] - upper[current.first - 1] < need)
+            {
+                current.first = settled.back().first;  // absorb the left neighbour ...
+                settled.pop_back();
+                continue;                              // ... and look at the larger group again
+            }
+            if (next < close.size() && lower[current.end] - upper[current.end - 1] < need)
+            {
+                current.end = close[next++].end;  // absorb the right neighbour
+                continue;
+            }
+            break;
+        }
+        settled.push_back(current);
+    }
+    return settled;
+}
+
+void InverseIteration::group()
+{
+    m_runs = findGroups(m_lower.data(), m_upper.data(), m_n, m_norm);
+}
+
 }  // namespace EigenExa

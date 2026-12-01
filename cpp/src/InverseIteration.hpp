@@ -6,8 +6,8 @@
  *
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
  * (decision L1). Built step by step (optimisation.md, 6.4.5): so far the
- * bisection (step S3); the grouping, the vectors and their distribution
- * follow.
+ * bisection (step S3) and the grouping (S4); the vectors and their
+ * distribution follow.
  *
  * Bisection (S3). Eigenvalue i of T (0-based, ascending) gets a bracket
  * [lower_i, upper_i) with
@@ -45,6 +45,27 @@
  * once i goes down and j up, they never meet again. This holds even if the
  * computed count is not monotone in x. The grouping (step S4) relies on it.
  *
+ * Grouping (S4), the prototype's find_groups (optimisation.md, B3.5). The
+ * indices 0 .. n-1 are split into runs of consecutive indices: a run of one
+ * index is a separated eigenvalue, whose vector is computed on its own; a
+ * run of two or more is a group, whose vectors are computed together and
+ * orthonormalised (steps S5, S6). Two rules (L12):
+ *  1. Neighbours i, i+1 are in the same run if their brackets are at most
+ *     kGroupGap eps ||T|| apart (lower_{i+1} - upper_i, negative for
+ *     identical brackets): such eigenvalues are too close for vectors
+ *     computed independently to be orthogonal.
+ *  2. A group must be well separated for its block iteration: while a
+ *     neighbouring run is closer than kGroupSeparation times the group's
+ *     shift distance (max(4 width, 16 eps ||T||), width = upper of its last
+ *     index - lower of its first), the group absorbs it, and is looked at
+ *     again. Clusters inside clusters thus end up as one group.
+ * The prototype applied rule 2 by a loop over a list from which it deleted
+ * absorbed runs: O(n^2) when many runs merge. Here it is one pass from left
+ * to right with the settled runs on a stack, which does the same merges in
+ * the same order (each step looks at the left neighbour first, then the
+ * right one), in O(n). All processes have the same brackets (L5), so they
+ * get the same runs.
+ *
  * OpenMP: as DivideAndConquer (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
  * open their own regions.
@@ -69,6 +90,30 @@ class InverseIteration
 protected:
     /// The machine epsilon of double, 2^-52.
     static constexpr double kEps = std::numeric_limits<double>::epsilon();
+
+    /**
+     * Rule 1 of the grouping, in units of eps ||T|| (L12): from the bound
+     * eps_dd ||T|| C / gap on the angle of a vector computed in
+     * double-double (optimisation.md, 6.2.2), with a factor of about 100 for
+     * the constant C of the band solve.
+     */
+    static constexpr double kGroupGap = 64.0;
+
+    /**
+     * Rule 2 of the grouping, in units of the group's shift distance (L12):
+     * gives a convergence ratio of at most 1.25e-3 for the group's block
+     * iteration, so at most 7 steps.
+     */
+    static constexpr double kGroupSeparation = 1000.0;
+
+    /// A run of consecutive indices first .. end - 1: a separated eigenvalue (size 1) or a group.
+    struct Run
+    {
+        Index first = 0;
+        Index end = 0;
+
+        Index size() const { return end - first; }
+    };
 
     /// The interval in which every bracket starts, and the norm that all thresholds use.
     struct Interval
@@ -117,6 +162,25 @@ protected:
      */
     void bisect(const PentadiagonalBand &band);
 
+    /**
+     * @brief How far below a group [low, high] its shift is placed (the
+     *        prototype's shift_distance): beyond the group's width and
+     *        beyond the brackets' uncertainty, max(4 (high - low),
+     *        16 eps ||T||).
+     */
+    static double shiftDistance(double low, double high, double norm);
+
+    /**
+     * @brief The runs of the grouping (see the file comment) for the
+     *        brackets [lower[i], upper[i]), i = 0 .. n-1, in the order of
+     *        bisect's result.
+     * @return The runs in ascending order; together they cover 0 .. n-1.
+     */
+    static std::vector<Run> findGroups(const double *lower, const double *upper, Index n, double norm);
+
+    /// m_runs := findGroups of m_lower, m_upper, m_norm (after bisect). Local: every process gets the same.
+    void group();
+
     const ProcessGrid &m_grid;
     Index m_n = 0;
 
@@ -129,6 +193,9 @@ protected:
 
     /// The counts this process did in bisect (bisectRange's result).
     Index m_bisectionCounts = 0;
+
+    /// The runs of all indices (after group; the same on every process).
+    std::vector<Run> m_runs;
 
 public:
     /**
