@@ -24,8 +24,32 @@
  * bias, relative standard deviation at most (2 / k)^{1/2}); any error in Z
  * shows with probability 1. The products are local loops and one
  * MPI_Allreduce each, no ScaLAPACK.
- * Collective over the grid's communicator; the results are returned on all
- * processes.
+ *
+ * Both are averages over all n vectors: one bad eigenvector, or one pair of
+ * vectors that are not orthogonal, changes them by only about 1/sqrt(n) to
+ * 1/n of its own size. Errors in clusters of eigenvalues are of this kind.
+ * So there are also the worst cases (optimisation.md, 5.1, P1):
+ * @f[
+ *   \mathrm{worst\ residual} = \max_j \frac{\| A z_j - w_j z_j \|_2}{\| A \|_F},
+ *   \qquad
+ *   \mathrm{worst\ pair} = \max_{i,j} \big| (Z^T Z - I)_{ij} \big|,
+ * @f]
+ * computed from the same products, O(n^3). The worst pair includes the
+ * diagonal, i.e. the normalisation of each vector. For large n, sampled
+ * versions take the maximum over k columns of Z chosen at random (all of
+ * them for k >= n): A z_j and Z^T z_j for those columns, O(k n^2). They see
+ * a single bad vector only if it is among the k (or, for the worst pair, if
+ * its partner is), so they are lower bounds of the true worst cases.
+ *
+ * Two plain checks complete the set: whether the eigenvalues are in
+ * ascending order, and their largest error against known eigenvalues,
+ * max_i |w_i - lambda_i| / max_i |lambda_i| (D8).
+ *
+ * NaN in A, Z or w gives NaN in every measure that sees it (never a small
+ * number).
+ *
+ * The distributed measures are collective over the grid's communicator; the
+ * results are returned on all processes.
  */
 #pragma once
 
@@ -79,6 +103,47 @@ private:
 
     /// (sum of squares of @p v / @p samples)^{1/2}: the estimate of ||M||_F from M X.
     static double sampledNorm(const std::vector<double> &v, Index samples);
+
+    /**
+     * @brief This process's part of R := A Z - Z diag(w), leading dimension
+     *        @p ldr (set here: max(1, local rows)). Collective (PDGEMM).
+     */
+    static std::vector<double> residualMatrix(const ProcessGrid &grid, Index n, const double *a, Index lda,
+                                              const double *w, const double *z, Index ldz, Index &ldr);
+
+    /**
+     * @brief This process's part of G := Z^T Z - I, leading dimension @p ldg
+     *        (set here: max(1, local rows)). Collective (PDGEMM).
+     */
+    static std::vector<double> gramMatrix(const ProcessGrid &grid, Index n, const double *z, Index ldz, Index &ldg);
+
+    /// ||A||_F from the local parts: sums of squares, one MPI_Allreduce. Collective.
+    static double frobeniusNormOfLocal(const ProcessGrid &grid, Index n, const double *a, Index lda);
+
+    /**
+     * @brief The largest of the values @p local of all processes; NaN if any
+     *        of them is NaN (MPI_MAX alone leaves the NaN case to the MPI
+     *        library). Collective.
+     */
+    static double maximumOverProcesses(double local, MPI_Comm comm);
+
+    /// The larger of @p worst and @p value, NaN once either is NaN.
+    static double maxWithNaN(double worst, double value);
+
+    /**
+     * @brief min(count, n) distinct column indices in [0, n), ascending, the
+     *        same on every process: all of them if count >= n, otherwise a
+     *        random choice determined by @p seed (Fisher-Yates with
+     *        TestMatrix::splitMix64).
+     */
+    static std::vector<Index> chooseColumns(Index n, Index count, std::uint64_t seed);
+
+    /**
+     * @brief The columns @p columns of the element-cyclic Z, one after the
+     *        other (n doubles each), on every process. Collective.
+     */
+    static std::vector<double> gatherColumns(const ProcessGrid &grid, Index n, const double *z, Index ldz,
+                                             const std::vector<Index> &columns);
 
 public:
     Verification() = delete;
@@ -135,6 +200,57 @@ public:
      * @param z Output if not null: the eigenvectors, column-major, n x n.
      * @return DSYEVD's info: 0 on success.
      */
+    /**
+     * @brief Worst residual @f$\max_j \|A z_j - w_j z_j\|_2 / \|A\|_F@f$.
+     * Parameters as relativeResidual(). O(n^3), PDGEMM.
+     * @return The worst residual (0 for n = 0; not divided for A = 0).
+     */
+    static double worstResidual(const ProcessGrid &grid, Index n, const double *a, Index lda, const double *w,
+                                const double *z, Index ldz);
+
+    /**
+     * @brief Worst pair @f$\max_{i,j} |(Z^T Z - I)_{ij}|@f$, the diagonal included.
+     * Parameters as orthogonalityError(). O(n^3), PDGEMM.
+     * @return The worst pair (0 for n = 0).
+     */
+    static double worstPair(const ProcessGrid &grid, Index n, const double *z, Index ldz);
+
+    /**
+     * @brief worstResidual() over @p count columns of Z chosen at random
+     *        (chooseColumns; all of them for count >= n), O(count n^2).
+     * @param seed Seed of the choice.
+     * Other parameters as relativeResidual().
+     */
+    static double sampledWorstResidual(const ProcessGrid &grid, Index n, const double *a, Index lda,
+                                       const double *w, const double *z, Index ldz, Index count,
+                                       std::uint64_t seed = 3);
+
+    /**
+     * @brief worstPair() over the rows and columns of Z^T Z - I that belong to
+     *        @p count columns of Z chosen at random (all pairs (i, j) with j
+     *        among them), O(count n^2).
+     * @param seed Seed of the choice.
+     * Other parameters as orthogonalityError().
+     */
+    static double sampledWorstPair(const ProcessGrid &grid, Index n, const double *z, Index ldz, Index count,
+                                   std::uint64_t seed = 4);
+
+    /**
+     * @brief Whether w_0 <= w_1 <= ... <= w_{n-1}; false if any of them is NaN.
+     * @param w The n eigenvalues (on this process; no communication).
+     */
+    static bool ascending(const double *w, Index n);
+
+    /**
+     * @brief Largest error against known eigenvalues,
+     *        @f$\max_i |w_i - \lambda_i| / \max_i |\lambda_i|@f$ (D8): both in
+     *        the same order, not sorted here. Not divided if all
+     *        lambda_i are 0; NaN if any w_i or lambda_i is NaN.
+     * @param w      The n computed eigenvalues.
+     * @param lambda The n known eigenvalues.
+     */
+    static double eigenvalueError(const double *w, const double *lambda, Index n);
+
     static Lapack::Int serialEigensystem(Index n, std::vector<double> a, std::vector<double> &w,
                                          std::vector<double> *z);
 };

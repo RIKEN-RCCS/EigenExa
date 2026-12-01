@@ -13,6 +13,25 @@
  * The sampled estimates (sampledResidual, sampledOrthogonalityError, with
  * kSamples random vectors) in both cases: within a factor of 2 of the
  * computed measures in case 1, at the level of rounding errors in case 2.
+ *
+ * The worst cases (worstResidual, worstPair, and their sampled versions):
+ *  - in case 1, the distributed values agree with the serial ones (relative
+ *    difference below 1e-12); the sampled versions over all n columns agree
+ *    with them as well, and over a third of the columns they are at most as
+ *    large;
+ *  - in case 2, they are at the level of rounding errors;
+ *  3. Spoilt (n >= 7): in the LAPACK eigenvectors, z_5 := z_5 + 1e-6 z_6.
+ *     Then (Z^T Z - I)_{56} = 1e-6 and A z_5 - w_5 z_5 = 1e-6 (w_6 - w_5)
+ *     z_6, up to rounding errors: the worst pair must be 1e-6 and the worst
+ *     residual 1e-6 |w_6 - w_5| / ||A||_F, each within a relative 1e-6, while
+ *     the Frobenius measures see only a fraction of it (printed for n = 100);
+ *     the sampled versions over all columns find the same;
+ *  4. NaN (n >= 7): one NaN in Z makes the worst residual and the worst pair
+ *     NaN, also in their sampled versions over all columns.
+ * ascending and eigenvalueError, without MPI: LAPACK's eigenvalues are
+ * ascending, with two of them exchanged or a NaN they are not; the error of
+ * eigenvalues shifted by 2^-30 at one index is exactly 2^-30 / max |lambda|;
+ * NaN gives NaN.
  * Returns 0 on every rank if all checks pass.
  */
 #include "Checks.hpp"
@@ -27,7 +46,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace EigenExa::Testing
@@ -64,13 +85,17 @@ private:
         return local;
     }
 
-    /// Serial residual and orthogonality on full matrices, by the definitions.
+    /// Serial residual, orthogonality and their worst cases on full matrices, by the definitions.
     static void serialMeasures(Index n, const std::vector<double> &a, const std::vector<double> &w,
-                               const std::vector<double> &z, double &residual, double &orthogonality)
+                               const std::vector<double> &z, double &residual, double &orthogonality,
+                               double &worstResidual, double &worstPair)
     {
         double sumR = 0.0, sumA = 0.0, sumG = 0.0;
+        worstResidual = 0.0;
+        worstPair = 0.0;
         for (Index j = 0; j < n; ++j)
         {
+            double sumColumn = 0.0;  // ||A z_j - w_j z_j||^2
             for (Index i = 0; i < n; ++i)
             {
                 double az = 0.0, ztz = 0.0;
@@ -85,10 +110,62 @@ private:
                 sumR += rij * rij;
                 sumG += gij * gij;
                 sumA += aij * aij;
+                sumColumn += rij * rij;
+                worstPair = std::max(worstPair, std::abs(gij));
             }
+            worstResidual = std::max(worstResidual, std::sqrt(sumColumn));
         }
         residual = std::sqrt(sumR) / std::sqrt(sumA);
         orthogonality = std::sqrt(sumG) / static_cast<double>(n);
+        worstResidual /= std::sqrt(sumA);
+    }
+
+    /// Whether @p value is within a relative @p tolerance of @p expected.
+    static bool close(double value, double expected, double tolerance)
+    {
+        return std::abs(value - expected) <= tolerance * std::abs(expected);
+    }
+
+    /// "<name> <value> vs <expected>", for the failure lines.
+    static std::string versus(const std::string &name, double value, double expected)
+    {
+        char text[160];
+        std::snprintf(text, sizeof(text), "%s %.6e vs %.6e", name.c_str(), value, expected);
+        return text;
+    }
+
+    /// ascending and eigenvalueError, on this process (no MPI involved).
+    static void runPlainChecks()
+    {
+        const Index n = 37;
+        std::vector<double> lambda, w;
+        Checks::check(Verification::serialEigensystem(n, TestMatrix::full(n, 31), lambda, nullptr) == 0,
+                      "plain checks: DSYEVD failed");
+        Checks::check(Verification::ascending(lambda.data(), n), "ascending: LAPACK's eigenvalues are not");
+        Checks::check(Verification::ascending(lambda.data(), 0) && Verification::ascending(lambda.data(), 1),
+                      "ascending: n = 0 or 1 must be ascending");
+        w = lambda;
+        std::swap(w[3], w[4]);
+        Checks::check(!Verification::ascending(w.data(), n), "ascending: two exchanged eigenvalues not found");
+        w = lambda;
+        w[n - 1] = std::numeric_limits<double>::quiet_NaN();
+        Checks::check(!Verification::ascending(w.data(), n), "ascending: a NaN not found");
+
+        Checks::check(Verification::eigenvalueError(lambda.data(), lambda.data(), n) == 0.0,
+                      "eigenvalueError: not 0 for equal eigenvalues");
+        double scale = 0.0;
+        for (const double value : lambda)
+        {
+            scale = std::max(scale, std::abs(value));
+        }
+        const double shift = std::ldexp(1.0, -30);  // lambda_2 + 2^-30 is exact for |lambda_2| < 2^22
+        w = lambda;
+        w[2] += shift;
+        const double error = Verification::eigenvalueError(w.data(), lambda.data(), n);
+        Checks::check(error == shift / scale, versus("eigenvalueError:", error, shift / scale));
+        w[2] = std::numeric_limits<double>::quiet_NaN();
+        Checks::check(std::isnan(Verification::eigenvalueError(w.data(), lambda.data(), n)),
+                      "eigenvalueError: NaN not propagated");
     }
 
     /// Both checks for one grid order and several matrix sizes.
@@ -113,8 +190,10 @@ private:
                 {
                     w[static_cast<std::size_t>(j)] = 0.25 * static_cast<double>(j) - 1.0;
                 }
-                double serialResidual = 0.0, serialOrthogonality = 0.0;
-                serialMeasures(n, a, w, z, serialResidual, serialOrthogonality);
+                double serialResidual = 0.0, serialOrthogonality = 0.0, serialWorstResidual = 0.0,
+                       serialWorstPair = 0.0;
+                serialMeasures(n, a, w, z, serialResidual, serialOrthogonality, serialWorstResidual,
+                               serialWorstPair);
 
                 const std::vector<double> aLocal = localPart(grid, n, a, ld);
                 const std::vector<double> zLocal = localPart(grid, n, z, ld);
@@ -139,6 +218,31 @@ private:
                 Checks::check(withinFactorTwo(sampledOrthogonality, orthogonality),
                               where + ": sampled orthogonality " + std::to_string(sampledOrthogonality) + " vs " +
                                   std::to_string(orthogonality));
+
+                const double worstResidual =
+                    Verification::worstResidual(grid, n, aLocal.data(), ld, w.data(), zLocal.data(), ld);
+                const double worstPair = Verification::worstPair(grid, n, zLocal.data(), ld);
+                Checks::check(close(worstResidual, serialWorstResidual, 1e-12),
+                              where + versus(": worst residual", worstResidual, serialWorstResidual));
+                Checks::check(close(worstPair, serialWorstPair, 1e-12),
+                              where + versus(": worst pair", worstPair, serialWorstPair));
+
+                const double allResidual =
+                    Verification::sampledWorstResidual(grid, n, aLocal.data(), ld, w.data(), zLocal.data(), ld, n);
+                const double allPair = Verification::sampledWorstPair(grid, n, zLocal.data(), ld, n);
+                Checks::check(close(allResidual, worstResidual, 1e-12),
+                              where + versus(": sampled worst residual, all columns,", allResidual, worstResidual));
+                Checks::check(close(allPair, worstPair, 1e-12),
+                              where + versus(": sampled worst pair, all columns,", allPair, worstPair));
+
+                const Index third = std::max<Index>(n / 3, 1);
+                const double partResidual = Verification::sampledWorstResidual(grid, n, aLocal.data(), ld, w.data(),
+                                                                               zLocal.data(), ld, third);
+                const double partPair = Verification::sampledWorstPair(grid, n, zLocal.data(), ld, third);
+                Checks::check(partResidual > 0.0 && partResidual <= worstResidual * (1.0 + 1e-12),
+                              where + versus(": sampled worst residual, a third,", partResidual, worstResidual));
+                Checks::check(partPair > 0.0 && partPair <= worstPair * (1.0 + 1e-12),
+                              where + versus(": sampled worst pair, a third,", partPair, worstPair));
             }
 
             // 2. Exact eigendecomposition from LAPACK.
@@ -164,11 +268,78 @@ private:
                               where + ": LAPACK sampled residual " + std::to_string(sampledResidual));
                 Checks::check(sampledOrthogonality < 1e-14,
                               where + ": LAPACK sampled orthogonality " + std::to_string(sampledOrthogonality));
+                const double worstResidual =
+                    Verification::worstResidual(grid, n, aLocal.data(), ld, w.data(), zLocal.data(), ld);
+                const double worstPair = Verification::worstPair(grid, n, zLocal.data(), ld);
+                Checks::check(worstResidual < 1e-13, where + ": LAPACK worst residual " + std::to_string(worstResidual));
+                Checks::check(worstPair < 1e-13, where + ": LAPACK worst pair " + std::to_string(worstPair));
                 if (rank == 0 && n == 100)
                 {
-                    std::printf("%s: DSYEVD residual %.2e, orthogonality %.2e (sampled %.2e, %.2e)\n", where.c_str(),
-                                residual, orthogonality, sampledResidual, sampledOrthogonality);
+                    std::printf("%s: DSYEVD residual %.2e, orthogonality %.2e (sampled %.2e, %.2e); "
+                                "worst residual %.2e, worst pair %.2e\n",
+                                where.c_str(), residual, orthogonality, sampledResidual, sampledOrthogonality,
+                                worstResidual, worstPair);
                 }
+
+                if (n < 7)
+                {
+                    continue;
+                }
+
+                // 3. Spoilt: z_5 := z_5 + 1e-6 z_6.
+                constexpr double kSpoil = 1e-6;
+                std::vector<double> spoilt = z;
+                for (Index i = 0; i < n; ++i)
+                {
+                    spoilt[static_cast<std::size_t>(i + 5 * n)] += kSpoil * z[static_cast<std::size_t>(i + 6 * n)];
+                }
+                const std::vector<double> sLocal = localPart(grid, n, spoilt, ld);
+                double sumA = 0.0;
+                for (const double value : a)
+                {
+                    sumA += value * value;
+                }
+                const double expectedResidual = kSpoil * std::abs(w[6] - w[5]) / std::sqrt(sumA);
+
+                const double spoiltResidual =
+                    Verification::worstResidual(grid, n, aLocal.data(), ld, w.data(), sLocal.data(), ld);
+                const double spoiltPair = Verification::worstPair(grid, n, sLocal.data(), ld);
+                Checks::check(close(spoiltPair, kSpoil, 1e-6), where + versus(": spoilt worst pair", spoiltPair, kSpoil));
+                Checks::check(close(spoiltResidual, expectedResidual, 1e-6),
+                              where + versus(": spoilt worst residual", spoiltResidual, expectedResidual));
+                const double allResidual =
+                    Verification::sampledWorstResidual(grid, n, aLocal.data(), ld, w.data(), sLocal.data(), ld, n);
+                const double allPair = Verification::sampledWorstPair(grid, n, sLocal.data(), ld, n);
+                Checks::check(close(allPair, kSpoil, 1e-6),
+                              where + versus(": spoilt sampled worst pair, all columns,", allPair, kSpoil));
+                Checks::check(close(allResidual, expectedResidual, 1e-6),
+                              where + versus(": spoilt sampled worst residual, all columns,", allResidual,
+                                             expectedResidual));
+                // Collective: on every process, printed by rank 0.
+                const double spoiltOrthogonality = Verification::orthogonalityError(grid, n, sLocal.data(), ld);
+                const double spoiltFrobenius =
+                    Verification::relativeResidual(grid, n, aLocal.data(), ld, w.data(), sLocal.data(), ld);
+                if (rank == 0 && n == 100)
+                {
+                    std::printf("%s: z_5 += 1e-6 z_6: worst pair %.2e, orthogonality %.2e; worst residual %.2e, "
+                                "residual %.2e\n",
+                                where.c_str(), spoiltPair, spoiltOrthogonality, spoiltResidual, spoiltFrobenius);
+                }
+
+                // 4. A NaN in Z.
+                std::vector<double> withNaN = z;
+                withNaN[static_cast<std::size_t>(2 + 3 * n)] = std::numeric_limits<double>::quiet_NaN();
+                const std::vector<double> nLocal = localPart(grid, n, withNaN, ld);
+                Checks::check(std::isnan(Verification::worstResidual(grid, n, aLocal.data(), ld, w.data(),
+                                                                      nLocal.data(), ld)),
+                              where + ": NaN in Z, worst residual not NaN");
+                Checks::check(std::isnan(Verification::worstPair(grid, n, nLocal.data(), ld)),
+                              where + ": NaN in Z, worst pair not NaN");
+                Checks::check(std::isnan(Verification::sampledWorstResidual(grid, n, aLocal.data(), ld, w.data(),
+                                                                             nLocal.data(), ld, n)),
+                              where + ": NaN in Z, sampled worst residual not NaN");
+                Checks::check(std::isnan(Verification::sampledWorstPair(grid, n, nLocal.data(), ld, n)),
+                              where + ": NaN in Z, sampled worst pair not NaN");
             }
         }
     }
@@ -184,6 +355,7 @@ public:
         int rank = 0;
         MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
+        runPlainChecks();
         runCases(GridOrder::ColumnMajor, rank);
         runCases(GridOrder::RowMajor, rank);
 

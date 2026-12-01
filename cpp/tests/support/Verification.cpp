@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -45,16 +46,12 @@ double Verification::frobeniusNorm(Index n, const double *a, const CyclicDescrip
     return pdlange_("F", &m, &m, a, &one, &one, desc.data(), &work, 1);
 }
 
-double Verification::relativeResidual(const ProcessGrid &grid, Index n, const double *a, Index lda,
-                                      const double *w, const double *z, Index ldz)
+std::vector<double> Verification::residualMatrix(const ProcessGrid &grid, Index n, const double *a, Index lda,
+                                                 const double *w, const double *z, Index ldz, Index &ldr)
 {
-    if (n == 0)
-    {
-        return 0.0;
-    }
     const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
     const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
-    const Index ldr = std::max<Index>(localRows, 1);
+    ldr = std::max<Index>(localRows, 1);
     std::vector<double> r(static_cast<std::size_t>(ldr * std::max<Index>(localCols, 1)), 0.0);
 
     const CyclicDescriptor descA(grid, n, lda);
@@ -78,21 +75,15 @@ double Verification::relativeResidual(const ProcessGrid &grid, Index n, const do
             r[static_cast<std::size_t>(li + lj * ldr)] -= z[li + lj * ldz] * w[j];
         }
     }
-
-    const double normA = frobeniusNorm(n, a, descA);
-    const double normR = frobeniusNorm(n, r.data(), descR);
-    return normA > 0.0 ? normR / normA : normR;
+    return r;
 }
 
-double Verification::orthogonalityError(const ProcessGrid &grid, Index n, const double *z, Index ldz)
+std::vector<double> Verification::gramMatrix(const ProcessGrid &grid, Index n, const double *z, Index ldz,
+                                             Index &ldg)
 {
-    if (n == 0)
-    {
-        return 0.0;
-    }
     const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
     const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
-    const Index ldg = std::max<Index>(localRows, 1);
+    ldg = std::max<Index>(localRows, 1);
     std::vector<double> g(static_cast<std::size_t>(ldg * std::max<Index>(localCols, 1)), 0.0);
 
     const CyclicDescriptor descZ(grid, n, ldz);
@@ -118,8 +109,243 @@ double Verification::orthogonalityError(const ProcessGrid &grid, Index n, const 
             }
         }
     }
+    return g;
+}
 
-    return frobeniusNorm(n, g.data(), descG) / static_cast<double>(n);
+double Verification::relativeResidual(const ProcessGrid &grid, Index n, const double *a, Index lda,
+                                      const double *w, const double *z, Index ldz)
+{
+    if (n == 0)
+    {
+        return 0.0;
+    }
+    Index ldr = 1;
+    const std::vector<double> r = residualMatrix(grid, n, a, lda, w, z, ldz, ldr);
+    const double normA = frobeniusNorm(n, a, CyclicDescriptor(grid, n, lda));
+    const double normR = frobeniusNorm(n, r.data(), CyclicDescriptor(grid, n, ldr));
+    return normA > 0.0 ? normR / normA : normR;
+}
+
+double Verification::orthogonalityError(const ProcessGrid &grid, Index n, const double *z, Index ldz)
+{
+    if (n == 0)
+    {
+        return 0.0;
+    }
+    Index ldg = 1;
+    const std::vector<double> g = gramMatrix(grid, n, z, ldz, ldg);
+    return frobeniusNorm(n, g.data(), CyclicDescriptor(grid, n, ldg)) / static_cast<double>(n);
+}
+
+double Verification::maxWithNaN(double worst, double value)
+{
+    return std::isnan(worst) || std::isnan(value) ? std::numeric_limits<double>::quiet_NaN()
+                                                  : std::max(worst, value);
+}
+
+double Verification::maximumOverProcesses(double local, MPI_Comm comm)
+{
+    double values[2] = {std::isnan(local) ? 0.0 : local, std::isnan(local) ? 1.0 : 0.0};
+    MPI::allreduceInPlace(values, 2, MPI_MAX, comm);
+    return values[1] > 0.0 ? std::numeric_limits<double>::quiet_NaN() : values[0];
+}
+
+double Verification::frobeniusNormOfLocal(const ProcessGrid &grid, Index n, const double *a, Index lda)
+{
+    const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
+    const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
+    double sum = 0.0;
+    for (Index j = 0; j < localCols; ++j)
+    {
+        for (Index i = 0; i < localRows; ++i)
+        {
+            sum += a[i + j * lda] * a[i + j * lda];
+        }
+    }
+    MPI::allreduceInPlace(&sum, 1, MPI_SUM, grid.comm());
+    return std::sqrt(sum);
+}
+
+double Verification::worstResidual(const ProcessGrid &grid, Index n, const double *a, Index lda, const double *w,
+                                   const double *z, Index ldz)
+{
+    if (n == 0)
+    {
+        return 0.0;
+    }
+    Index ldr = 1;
+    const std::vector<double> r = residualMatrix(grid, n, a, lda, w, z, ldz, ldr);
+
+    // Squared norms of the columns of R: the local rows of each local column,
+    // summed over the processes (every column of R in one vector of length n).
+    const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
+    const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
+    std::vector<double> squares(static_cast<std::size_t>(n), 0.0);
+    for (Index lj = 0; lj < localCols; ++lj)
+    {
+        double sum = 0.0;
+        for (Index li = 0; li < localRows; ++li)
+        {
+            const double value = r[static_cast<std::size_t>(li + lj * ldr)];
+            sum += value * value;
+        }
+        squares[static_cast<std::size_t>(lj * grid.cols() + grid.myCol())] = sum;
+    }
+    MPI::allreduceInPlace(squares.data(), n, MPI_SUM, grid.comm());
+
+    double worst = 0.0;
+    for (const double square : squares)
+    {
+        worst = maxWithNaN(worst, std::sqrt(square));
+    }
+    const double normA = frobeniusNormOfLocal(grid, n, a, lda);
+    return normA > 0.0 ? worst / normA : worst;
+}
+
+double Verification::worstPair(const ProcessGrid &grid, Index n, const double *z, Index ldz)
+{
+    if (n == 0)
+    {
+        return 0.0;
+    }
+    Index ldg = 1;
+    const std::vector<double> g = gramMatrix(grid, n, z, ldz, ldg);
+    const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
+    const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
+    double worst = 0.0;
+    for (Index lj = 0; lj < localCols; ++lj)
+    {
+        for (Index li = 0; li < localRows; ++li)
+        {
+            worst = maxWithNaN(worst, std::abs(g[static_cast<std::size_t>(li + lj * ldg)]));
+        }
+    }
+    return maximumOverProcesses(worst, grid.comm());
+}
+
+std::vector<Index> Verification::chooseColumns(Index n, Index count, std::uint64_t seed)
+{
+    std::vector<Index> all(static_cast<std::size_t>(n));
+    for (Index j = 0; j < n; ++j)
+    {
+        all[static_cast<std::size_t>(j)] = j;
+    }
+    if (count >= n)
+    {
+        return all;
+    }
+    // Partial Fisher-Yates: position k gets a random one of positions k .. n-1.
+    for (Index k = 0; k < count; ++k)
+    {
+        const std::uint64_t h = TestMatrix::splitMix64(seed ^ TestMatrix::splitMix64(static_cast<std::uint64_t>(k)));
+        const Index pick = k + static_cast<Index>(h % static_cast<std::uint64_t>(n - k));
+        std::swap(all[static_cast<std::size_t>(k)], all[static_cast<std::size_t>(pick)]);
+    }
+    all.resize(static_cast<std::size_t>(std::max<Index>(count, 0)));
+    std::sort(all.begin(), all.end());
+    return all;
+}
+
+std::vector<double> Verification::gatherColumns(const ProcessGrid &grid, Index n, const double *z, Index ldz,
+                                                const std::vector<Index> &columns)
+{
+    const Index count = static_cast<Index>(columns.size());
+    const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
+    std::vector<double> x(static_cast<std::size_t>(n * count), 0.0);
+    for (Index s = 0; s < count; ++s)
+    {
+        const Index j = columns[static_cast<std::size_t>(s)];
+        if (j % grid.cols() != grid.myCol())
+        {
+            continue;
+        }
+        const double *column = z + (j / grid.cols()) * ldz;
+        for (Index li = 0; li < localRows; ++li)
+        {
+            x[static_cast<std::size_t>(s * n + li * grid.rows() + grid.myRow())] = column[li];
+        }
+    }
+    // Every element has exactly one owner; the others contribute zeros.
+    MPI::allreduceInPlace(x.data(), n * count, MPI_SUM, grid.comm());
+    return x;
+}
+
+double Verification::sampledWorstResidual(const ProcessGrid &grid, Index n, const double *a, Index lda,
+                                          const double *w, const double *z, Index ldz, Index count,
+                                          std::uint64_t seed)
+{
+    if (n == 0 || count <= 0)
+    {
+        return 0.0;
+    }
+    const std::vector<Index> columns = chooseColumns(n, count, seed);
+    const Index k = static_cast<Index>(columns.size());
+    const std::vector<double> x = gatherColumns(grid, n, z, ldz, columns);
+    const std::vector<double> ax = multiply(grid, n, a, lda, false, x, k);
+    double worst = 0.0;
+    for (Index s = 0; s < k; ++s)
+    {
+        const double lambda = w[columns[static_cast<std::size_t>(s)]];
+        double sum = 0.0;
+        for (Index i = 0; i < n; ++i)
+        {
+            const std::size_t at = static_cast<std::size_t>(s * n + i);
+            const double value = ax[at] - lambda * x[at];
+            sum += value * value;
+        }
+        worst = maxWithNaN(worst, std::sqrt(sum));
+    }
+    const double normA = frobeniusNormOfLocal(grid, n, a, lda);
+    return normA > 0.0 ? worst / normA : worst;
+}
+
+double Verification::sampledWorstPair(const ProcessGrid &grid, Index n, const double *z, Index ldz, Index count,
+                                      std::uint64_t seed)
+{
+    if (n == 0 || count <= 0)
+    {
+        return 0.0;
+    }
+    const std::vector<Index> columns = chooseColumns(n, count, seed);
+    const Index k = static_cast<Index>(columns.size());
+    const std::vector<double> x = gatherColumns(grid, n, z, ldz, columns);
+    // Column s of Z^T X holds z_i^T z_j for all i, with j = columns[s].
+    const std::vector<double> g = multiply(grid, n, z, ldz, true, x, k);
+    double worst = 0.0;
+    for (Index s = 0; s < k; ++s)
+    {
+        const Index j = columns[static_cast<std::size_t>(s)];
+        for (Index i = 0; i < n; ++i)
+        {
+            const double value = g[static_cast<std::size_t>(s * n + i)] - (i == j ? 1.0 : 0.0);
+            worst = maxWithNaN(worst, std::abs(value));
+        }
+    }
+    return worst;
+}
+
+bool Verification::ascending(const double *w, Index n)
+{
+    for (Index i = 0; i < n; ++i)
+    {
+        if (std::isnan(w[i]) || (i > 0 && w[i] < w[i - 1]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+double Verification::eigenvalueError(const double *w, const double *lambda, Index n)
+{
+    double difference = 0.0;
+    double scale = 0.0;
+    for (Index i = 0; i < n; ++i)
+    {
+        difference = maxWithNaN(difference, std::abs(w[i] - lambda[i]));
+        scale = maxWithNaN(scale, std::abs(lambda[i]));
+    }
+    return scale > 0.0 ? difference / scale : difference;
 }
 
 std::vector<double> Verification::randomVectors(Index n, Index samples, std::uint64_t seed)
@@ -242,19 +468,7 @@ double Verification::sampledResidual(const ProcessGrid &grid, Index n, const dou
         r[k] = az[k] - r[k];
     }
 
-    // ||A||_F: every element once, on its owner.
-    const Index localRows = Math::cyclicCount(n, grid.rows(), grid.myRow());
-    const Index localCols = Math::cyclicCount(n, grid.cols(), grid.myCol());
-    double sumA = 0.0;
-    for (Index j = 0; j < localCols; ++j)
-    {
-        for (Index i = 0; i < localRows; ++i)
-        {
-            sumA += a[i + j * lda] * a[i + j * lda];
-        }
-    }
-    MPI::allreduceInPlace(&sumA, 1, MPI_SUM, grid.comm());
-    const double normA = std::sqrt(sumA);
+    const double normA = frobeniusNormOfLocal(grid, n, a, lda);
     const double normR = sampledNorm(r, samples);
     return normA > 0.0 ? normR / normA : normR;
 }
