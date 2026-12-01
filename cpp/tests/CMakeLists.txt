@@ -142,6 +142,19 @@ add_executable(test_known_spectrum test_known_spectrum.cpp)
 target_link_libraries(test_known_spectrum PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(known_spectrum test_known_spectrum)
 
+# --- Eigensolvers for the pentadiagonal T, checked by mathematics alone
+# (optimisation.md, 5.1, step A0.1e): the divide-and-conquer on reduced
+# matrices of known spectrum and on directly generated T. Also on a 2 x 3
+# grid with 2 threads per process (other paths of the D&C's distribution).
+add_executable(test_band_eigensolver test_band_eigensolver.cpp)
+target_link_libraries(test_band_eigensolver PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(band_eigensolver test_band_eigensolver)
+add_test(NAME band_eigensolver.np6.threads2
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_band_eigensolver> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(band_eigensolver.np6.threads2 PROPERTIES
+    PROCESSORS 12 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 600)
+
 # --- Digests of results, to compare builds bit for bit (support/Digest.hpp; step 6.2).
 # --- The integer width of the linked libraries (src/IntegerWidth.hpp; D32).
 add_executable(test_integer_width test_integer_width.cpp)
