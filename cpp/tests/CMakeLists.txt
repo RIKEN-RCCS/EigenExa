@@ -28,7 +28,8 @@ endfunction()
 
 # --- Test support, used by every test and benchmark: pass/fail bookkeeping
 # (support/Checks.hpp), deterministic test matrices (support/TestMatrix.hpp),
-# matrices with known eigenvalues (support/KnownSpectrum.hpp),
+# matrices with known eigenvalues (support/KnownSpectrum.hpp), pentadiagonal
+# test matrices (support/TestBands.hpp),
 # accuracy measures (support/Verification.hpp), command lines and raw files
 # (support/CommandLine.hpp, support/RawFile.hpp), where the reference sums by
 # hand (support/ReferenceSums.hpp), digests of results (support/Digest.hpp),
@@ -43,6 +44,7 @@ add_library(eigenexa_test_support STATIC
     support/KnownSpectrum.cpp
     support/LargeArray.cpp
     support/RawFile.cpp
+    support/TestBands.cpp
     support/ReferenceSums.cpp
     support/ResidentMemory.cpp
     support/TestMatrix.cpp
@@ -85,6 +87,16 @@ add_test(NAME math COMMAND test_math)
 add_executable(test_double_double test_double_double.cpp)
 target_link_libraries(test_double_double PRIVATE eigenexa_test_support)
 add_test(NAME double_double COMMAND test_double_double)
+
+# --- The kernels of route P on the pentadiagonal T (src/PentadiagonalKernels.hpp;
+# optimisation.md, 6.4, S2): against LAPACK (DSYEVD, DGBTRF, DGBTRS), in double
+# and double-double. One process (the reduction of the test matrices needs MPI).
+add_executable(test_pentadiagonal_kernels test_pentadiagonal_kernels.cpp)
+target_link_libraries(test_pentadiagonal_kernels PRIVATE eigenexa_test_support)
+add_test(NAME pentadiagonal_kernels
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+                 $<TARGET_FILE:test_pentadiagonal_kernels> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(pentadiagonal_kernels PROPERTIES PROCESSORS 1 ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 600)
 
 # --- One dimension of a block-cyclic distribution (src/BlockCyclic.hpp;
 # roadmap step 5.1), against ScaLAPACK's index tools.

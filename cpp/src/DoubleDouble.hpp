@@ -28,9 +28,10 @@
  * statements, and the one inexact sum of products, the cross term of the
  * multiplication, is written in separate statements too. So every
  * operation gives the same bits with contraction off and on (the library's
- * two settings), and with and without an FMA instruction (checked: one
- * checksum of 100000 random operations for -O2, and for -O2 -march=native
- * -ffp-contract=on). Not with -ffp-contract=fast, which GCC applies across
+ * two settings), with and without an FMA instruction, and with GCC and
+ * icpx (checked: one checksum of 100000 random operations for g++ -O2,
+ * g++ -O2 -march=native -ffp-contract=on and icpx -O2 -fp-model=precise;
+ * optimisation.md, 6.4.7, S1). Not with -ffp-contract=fast, which GCC applies across
  * statements: the bits then differ, the accuracy does not (the test passes
  * there too). arithmeticIntact() checks a few results that a broken model
  * (-ffast-math) changes; the stage that uses the type checks it before it

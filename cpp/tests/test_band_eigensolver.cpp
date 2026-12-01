@@ -9,21 +9,9 @@
  * the element-cyclic Z on return. solvers() lists them; so far the
  * divide-and-conquer (route P's stage joins in step S5).
  *
- * The matrices T:
- *  - reduced: A of a known spectrum (KnownSpectrumMatrix, every family of
- *    Spectrum::families(), and MinMatrix), and the random test matrix
- *    (TestMatrix, seed 1), reduced to T by PentadiagonalReduction as in
- *    PentaSolver::solve. The eigenvalues of T are those of A up to the
- *    rounding errors of the reduction: the prescribed ones, or for the
- *    random matrix LAPACK's DSYEVD of A;
- *  - direct: T generated band by band (random entries from TestMatrix, seed
- *    2): random; tridiagonal (second subdiagonal 0); split (the couplings
- *    of the D&C's leaves of 64 rows 0); deflating (diagonal 1, couplings
- *    1e-15); clustered (diagonal -1, 0 or 1, couplings 1e-10); glued
- *    (blocks of 21 rows with diagonal |10 - position| and couplings 1,
- *    glued by 1e-8: the glued Wilkinson-type matrix of the prototype,
- *    6.3); identity; zero diagonal with couplings 1. Their eigenvalues:
- *    DSYEVD of the dense T.
+ * The matrices T: TestBands::all (support/TestBands.hpp), the reduced ones
+ * (every family of known spectrum, MinMatrix, the random test matrix) and
+ * the eight kinds generated band by band, with their reference eigenvalues.
  *
  * The measures (support/Verification.hpp) with T in place of A: worst
  * residual, worst pair, residual and orthogonality (Frobenius), w
@@ -59,12 +47,10 @@
  */
 #include "Checks.hpp"
 #include "DivideAndConquer.hpp"
-#include "KnownSpectrum.hpp"
 #include "Math.hpp"
-#include "PentadiagonalReduction.hpp"
 #include "ProcessGrid.hpp"
 #include "RawFile.hpp"
-#include "TestMatrix.hpp"
+#include "TestBands.hpp"
 #include "Verification.hpp"
 
 #include "EigenExa/LocalLayout.hpp"
@@ -96,19 +82,8 @@ private:
     static constexpr double kWorstPairTolerance = 5e-14;
     static constexpr double kResidualTolerance = 2e-14;
     static constexpr double kOrthogonalityTolerance = 5e-15;
-    static constexpr Index kReductionBlockSize = 48;       ///< PentaSolver's default.
-    static constexpr Index kBackTransformBlockSize = 128;  ///< PentaSolver's default (enters LocalLayout).
 
     static int m_rank;
-
-    /// A pentadiagonal T with the eigenvalues to compare with.
-    struct Band
-    {
-        std::vector<double> d;       ///< n
-        std::vector<double> e;       ///< 2 lde: e[i] = T(i, i+1), e[lde + i] = T(i, i+2), zero-padded
-        Index lde = 0;
-        std::vector<double> lambda;  ///< The reference eigenvalues, ascending
-    };
 
     /// An eigensolver for T with the interface of DivideAndConquer::solve.
     struct Solver
@@ -162,193 +137,24 @@ private:
         return text;
     }
 
-    // ---- The matrices ----------------------------------------------------------
-
-    /// The dense n x n T of @p band, column-major.
-    static std::vector<double> dense(Index n, const Band &band)
-    {
-        std::vector<double> t(static_cast<std::size_t>(n * n), 0.0);
-        const auto at = [&t, n](Index i, Index j) -> double & { return t[static_cast<std::size_t>(i + j * n)]; };
-        for (Index i = 0; i < n; ++i)
-        {
-            at(i, i) = band.d[static_cast<std::size_t>(i)];
-            if (i + 1 < n)
-            {
-                at(i, i + 1) = at(i + 1, i) = band.e[static_cast<std::size_t>(i)];
-            }
-            if (i + 2 < n)
-            {
-                at(i, i + 2) = at(i + 2, i) = band.e[static_cast<std::size_t>(band.lde + i)];
-            }
-        }
-        return t;
-    }
-
-    /// The reference eigenvalues of @p band by DSYEVD of the dense T.
-    static std::vector<double> eigenvaluesOf(Index n, const Band &band)
-    {
-        std::vector<double> w;
-        Checks::check(Verification::serialEigensystem(n, dense(n, band), w, nullptr) == 0, "DSYEVD failed");
-        return w;
-    }
-
-    /**
-     * @brief T of the symmetric A, whose local part @p a (layout of @p grid,
-     *        leading dimension ld) is overwritten: PentadiagonalReduction, then
-     *        the subdiagonals shifted as PentaSolver::solve does.
-     */
-    static Band reduce(const ProcessGrid &grid, Index n, std::vector<double> &a, Index ld)
-    {
-        Band band;
-        band.lde = Math::roundUp(n, 4);
-        band.d.assign(static_cast<std::size_t>(n), 0.0);
-        std::vector<double> e(static_cast<std::size_t>(2 * band.lde), 0.0);
-        {
-            PentadiagonalReduction reduction(grid, n, kReductionBlockSize);
-            reduction.reduce(a.data(), ld, band.d.data(), e.data(), band.lde);
-        }
-        // As PentaSolver::solve: e[i] = T(i, i+1) = e(i+1), e[lde + i] = T(i, i+2) = e(lde + i + 2).
-        band.e.assign(static_cast<std::size_t>(2 * band.lde), 0.0);
-        for (Index i = 0; i + 1 < n; ++i)
-        {
-            band.e[static_cast<std::size_t>(i)] = e[static_cast<std::size_t>(i + 1)];
-        }
-        for (Index i = 0; i + 2 < n; ++i)
-        {
-            band.e[static_cast<std::size_t>(band.lde + i)] = e[static_cast<std::size_t>(band.lde + i + 2)];
-        }
-        return band;
-    }
-
-    /// The direct kinds, generated band by band.
-    static std::vector<std::string> directKinds()
-    {
-        return {"random", "tridiagonal", "split", "deflating", "clustered", "glued", "identity", "zero diagonal"};
-    }
-
-    static Band direct(const std::string &kind, Index n)
-    {
-        constexpr std::uint64_t kSeed = 2;
-        constexpr Index kLeaf = 64;   // the D&C's leaf size
-        constexpr Index kGlued = 21;  // block of the glued kind
-        Band band;
-        band.lde = Math::roundUp(n, 4);
-        band.d.assign(static_cast<std::size_t>(n), 0.0);
-        band.e.assign(static_cast<std::size_t>(2 * band.lde), 0.0);
-        for (Index i = 0; i < n; ++i)
-        {
-            double d = TestMatrix::element(kSeed, i, i);
-            double first = i + 1 < n ? TestMatrix::element(kSeed, i, i + 1) : 0.0;
-            double second = i + 2 < n ? TestMatrix::element(kSeed, i, i + 2) : 0.0;
-            if (kind == "tridiagonal")
-            {
-                second = 0.0;
-            }
-            else if (kind == "split")
-            {
-                if ((i + 1) % kLeaf == 0)
-                {
-                    first = second = 0.0;
-                }
-                if ((i + 2) % kLeaf == 0)
-                {
-                    second = 0.0;
-                }
-            }
-            else if (kind == "deflating")
-            {
-                d = 1.0;
-                first *= 1e-15;
-                second *= 1e-15;
-            }
-            else if (kind == "clustered")
-            {
-                d = std::floor(1.5 * d + 0.5);  // -1, 0 or 1
-                first *= 1e-10;
-                second *= 1e-10;
-            }
-            else if (kind == "glued")
-            {
-                const Index position = i % kGlued;
-                d = static_cast<double>(std::abs(kGlued / 2 - position));
-                first = position == kGlued - 1 ? 1e-8 : 1.0;
-                second = position >= kGlued - 2 ? 1e-8 : 1.0;
-            }
-            else if (kind == "identity")
-            {
-                d = 1.0;
-                first = second = 0.0;
-            }
-            else if (kind == "zero diagonal")
-            {
-                d = 0.0;
-                first = second = 1.0;
-            }
-            band.d[static_cast<std::size_t>(i)] = d;
-            if (i + 1 < n)
-            {
-                band.e[static_cast<std::size_t>(i)] = first;
-            }
-            if (i + 2 < n)
-            {
-                band.e[static_cast<std::size_t>(band.lde + i)] = second;
-            }
-        }
-        band.lambda = eigenvaluesOf(n, band);
-        return band;
-    }
-
-    /// Every matrix for one size: name and T.
-    static std::vector<std::pair<std::string, Band>> matrices(const ProcessGrid &grid, Index n)
-    {
-        std::vector<std::pair<std::string, Band>> result;
-        const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), kBackTransformBlockSize);
-        const Index ld = layout.ld();
-
-        for (const Spectrum &family : Spectrum::families())
-        {
-            const KnownSpectrumMatrix matrix(family.values(n), 3);
-            std::vector<double> a = matrix.local(layout, ld);
-            Band band = reduce(grid, n, a, ld);
-            band.lambda = matrix.eigenvalues();
-            result.emplace_back("reduced " + family.name(), std::move(band));
-        }
-        {
-            std::vector<double> a(static_cast<std::size_t>(ld * layout.colCapacity()), 0.0);
-            MinMatrix::fillLocal(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), a.data(), ld);
-            Band band = reduce(grid, n, a, ld);
-            band.lambda = MinMatrix::eigenvalues(n);
-            result.emplace_back("reduced min(i, j) + 1", std::move(band));
-        }
-        {
-            std::vector<double> a = TestMatrix::local(n, 1, layout, ld);
-            Band band = reduce(grid, n, a, ld);
-            Checks::check(Verification::serialEigensystem(n, TestMatrix::full(n, 1), band.lambda, nullptr) == 0,
-                          "DSYEVD of the test matrix failed");
-            result.emplace_back("reduced random", std::move(band));
-        }
-        for (const std::string &kind : directKinds())
-        {
-            result.emplace_back(kind, direct(kind, n));
-        }
-        return result;
-    }
-
     // ---- One solve and its measures ----------------------------------------------
 
-    static Measures solveAndMeasure(const Solver &solver, const ProcessGrid &grid, Index n, const Band &band)
+    static Measures solveAndMeasure(const Solver &solver, const ProcessGrid &grid, const TestBands::Band &band)
     {
-        const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), kBackTransformBlockSize);
+        const Index n = band.n;
+        const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(),
+                                 TestBands::kBackTransformBlockSize);
         const Index ld = layout.ld();
+        const Index lde = Math::roundUp(n, 4);
         std::vector<double> w = band.d;
-        std::vector<double> e = band.e;
+        std::vector<double> e = band.subdiagonals(lde);
         std::vector<double> z(static_cast<std::size_t>(ld * layout.colCapacity()), 0.0);
 
         Measures m;
-        m.info = solver.solve(grid, n, ld, w.data(), e.data(), band.lde, z.data());
+        m.info = solver.solve(grid, n, ld, w.data(), e.data(), lde, z.data());
 
         // T as a dense element-cyclic matrix, for the measures.
-        const std::vector<double> full = dense(n, band);
+        const std::vector<double> full = TestBands::dense(band);
         std::vector<double> t(static_cast<std::size_t>(ld * layout.colCapacity()), 0.0);
         for (Index lj = 0; lj < layout.localCols(); ++lj)
         {
@@ -413,17 +219,18 @@ private:
         return directory + "/" + name + "_n" + std::to_string(n) + ".bin";
     }
 
-    static void exportBand(const std::string &directory, const std::string &matrix, Index n, const Band &band)
+    static void exportBand(const std::string &directory, const TestBands::Band &band)
     {
+        const Index n = band.n;
         std::vector<double> data(static_cast<std::size_t>(4 * n));
         for (Index i = 0; i < n; ++i)
         {
             data[static_cast<std::size_t>(i)] = band.d[static_cast<std::size_t>(i)];
             data[static_cast<std::size_t>(n + i)] = band.e[static_cast<std::size_t>(i)];
-            data[static_cast<std::size_t>(2 * n + i)] = band.e[static_cast<std::size_t>(band.lde + i)];
+            data[static_cast<std::size_t>(2 * n + i)] = band.f[static_cast<std::size_t>(i)];
             data[static_cast<std::size_t>(3 * n + i)] = band.lambda[static_cast<std::size_t>(i)];
         }
-        const std::string path = exportName(directory, matrix, n);
+        const std::string path = exportName(directory, band.name, n);
         Checks::check(RawFile::writeDoubles(path, data.data(), data.size()), "cannot write " + path);
     }
 
@@ -460,19 +267,19 @@ public:
                 std::printf("n = %lld, grid %d x %d\n", static_cast<long long>(onlyN), grid.rows(), grid.cols());
                 printHeader();
             }
-            for (const auto &[matrix, band] : matrices(grid, onlyN))
+            for (const TestBands::Band &band : TestBands::all(grid, onlyN))
             {
                 if (m_rank == 0 && !exportDirectory.empty())
                 {
-                    exportBand(exportDirectory, matrix, onlyN, band);
+                    exportBand(exportDirectory, band);
                 }
                 for (const Solver &solver : solvers())
                 {
-                    const Measures m = solveAndMeasure(solver, grid, onlyN, band);
-                    check(m, onlyN, solver.name + ", " + matrix + ", n = " + std::to_string(onlyN));
+                    const Measures m = solveAndMeasure(solver, grid, band);
+                    check(m, onlyN, solver.name + ", " + band.name + ", n = " + std::to_string(onlyN));
                     if (m_rank == 0)
                     {
-                        printLine(solver.name, matrix, m);
+                        printLine(solver.name, band.name, m);
                     }
                 }
             }
@@ -487,19 +294,19 @@ public:
                 const ProcessGrid grid(MPI_COMM_WORLD, gridOrder);
                 for (const Index n : {1, 2, 3, 7, 63, 64, 65, 130, 200})
                 {
-                    for (const auto &[matrix, band] : matrices(grid, n))
+                    for (const TestBands::Band &band : TestBands::all(grid, n))
                     {
-                        if (std::find(order.begin(), order.end(), matrix) == order.end())
+                        if (std::find(order.begin(), order.end(), band.name) == order.end())
                         {
-                            order.push_back(matrix);
+                            order.push_back(band.name);
                         }
                         for (const Solver &solver : solvers())
                         {
-                            const Measures m = solveAndMeasure(solver, grid, n, band);
+                            const Measures m = solveAndMeasure(solver, grid, band);
                             check(m, n,
-                                  solver.name + ", " + matrix + ", order " + ProcessGrid::orderLetter(gridOrder) +
-                                      ", n = " + std::to_string(n));
-                            worst[solver.name + "\t" + matrix].include(m);
+                                  solver.name + ", " + band.name + ", order " +
+                                      ProcessGrid::orderLetter(gridOrder) + ", n = " + std::to_string(n));
+                            worst[solver.name + "\t" + band.name].include(m);
                         }
                     }
                 }

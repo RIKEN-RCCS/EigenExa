@@ -19,7 +19,8 @@
  * 113-bit mantissa), which must pass a sanity check first (otherwise the
  * comparisons are skipped, with a message):
  *  5. For kOperands random double-doubles (full 106-bit values, magnitudes
- *     2^-30 .. 2^30): the error-free transformations are exact; +, -, *, /
+ *     2^-30 .. 2^31, from the raw output of mt19937_64: the same operands with
+ *     every compiler): the error-free transformations are exact; +, -, *, /
  *     of two double-doubles and of a double-double and a double, and sqrt,
  *     within these relative errors, in units of u_dd (prototype/dd.py
  *     measured 1.8, 3.5, 2.3 and 6.1 for sum, product, quotient and square
@@ -33,6 +34,7 @@
 
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <random>
 #include <string>
@@ -78,13 +80,23 @@ private:
         return x.hi == 0.0 ? x.lo == 0.0 : std::abs(x.lo) <= 0.5 * ulp(x.hi);
     }
 
-    /// A random double-double: a full 106-bit value, magnitude 2^-30 .. 2^30, random sign.
+    /// A number in [0, 1) from the top 53 bits of the generator's raw output.
+    static double unit(std::mt19937_64 &generator) { return static_cast<double>(generator() >> 11) * 0x1p-53; }
+
+    /**
+     * A random double-double: a full 106-bit value, magnitude 2^-30 .. 2^31,
+     * random sign. From the raw output of mt19937_64 only, which the C++
+     * standard fixes, so the operands (and the printed worst values) are the
+     * same with every compiler and standard library; the standard
+     * distributions are not specified bit for bit (6.4.7, S1).
+     */
     static DoubleDouble randomValue(std::mt19937_64 &generator)
     {
-        std::uniform_real_distribution<double> mantissa(1.0, 2.0), small(-1.0, 1.0);
-        std::uniform_int_distribution<int> exponent(-30, 30), sign(0, 1);
-        const double hi = (sign(generator) != 0 ? -1.0 : 1.0) * std::ldexp(mantissa(generator), exponent(generator));
-        return DoubleDouble::normalised(hi, hi * small(generator) * 0x1p-53);
+        const std::uint64_t bits = generator();
+        const int exponent = static_cast<int>(bits % 61) - 30;  // -30 .. 30
+        const double sign = ((bits >> 32) & 1) != 0 ? -1.0 : 1.0;
+        const double hi = sign * std::ldexp(1.0 + unit(generator), exponent);
+        return DoubleDouble::normalised(hi, hi * (2.0 * unit(generator) - 1.0) * 0x1p-53);
     }
 
     // ---- 1. Known answers -----------------------------------------------------------
