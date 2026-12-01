@@ -28,6 +28,7 @@ endfunction()
 
 # --- Test support, used by every test and benchmark: pass/fail bookkeeping
 # (support/Checks.hpp), deterministic test matrices (support/TestMatrix.hpp),
+# matrices with known eigenvalues (support/KnownSpectrum.hpp),
 # accuracy measures (support/Verification.hpp), command lines and raw files
 # (support/CommandLine.hpp, support/RawFile.hpp), where the reference sums by
 # hand (support/ReferenceSums.hpp), digests of results (support/Digest.hpp),
@@ -39,6 +40,7 @@ add_library(eigenexa_test_support STATIC
     support/Checks.cpp
     support/CommandLine.cpp
     support/Digest.cpp
+    support/KnownSpectrum.cpp
     support/LargeArray.cpp
     support/RawFile.cpp
     support/ReferenceSums.cpp
@@ -133,6 +135,12 @@ add_test(NAME matrix_generator COMMAND test_matrix_generator)
 add_executable(test_verification test_verification.cpp)
 target_link_libraries(test_verification PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(verification test_verification)
+
+# --- Matrices with known eigenvalues (support/KnownSpectrum.hpp;
+# optimisation.md, 5.1, step A0.1b).
+add_executable(test_known_spectrum test_known_spectrum.cpp)
+target_link_libraries(test_known_spectrum PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(known_spectrum test_known_spectrum)
 
 # --- Digests of results, to compare builds bit for bit (support/Digest.hpp; step 6.2).
 # --- The integer width of the linked libraries (src/IntegerWidth.hpp; D32).
