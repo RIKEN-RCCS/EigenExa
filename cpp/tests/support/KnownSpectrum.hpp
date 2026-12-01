@@ -83,6 +83,9 @@ private:
 
     Spectrum(Kind kind, double parameter) : m_kind(kind), m_parameter(parameter) {}
 
+    /// Value i of count values equally spaced in [a, b] (the midpoint for count = 1).
+    static double equallySpaced(Index i, Index count, double a, double b);
+
 public:
     static Spectrum uniform() { return {Kind::Uniform, 0.0}; }
     static Spectrum geometric(double kappa) { return {Kind::Geometric, kappa}; }

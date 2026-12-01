@@ -50,6 +50,12 @@ public:
     static std::uint64_t splitMix64(std::uint64_t x);
 
     /**
+     * @brief The hash value of the file comment, not symmetric in a, b.
+     * @return value(seed, a, b), in [-1, 1).
+     */
+    static double value(std::uint64_t seed, std::uint64_t a, std::uint64_t b);
+
+    /**
      * @brief One element of the test matrix.
      * @param seed Seed selecting the matrix.
      * @param i    Global row index (0-based).

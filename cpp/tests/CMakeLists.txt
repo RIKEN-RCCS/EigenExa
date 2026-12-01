@@ -98,6 +98,23 @@ add_test(NAME pentadiagonal_kernels
                  $<TARGET_FILE:test_pentadiagonal_kernels> ${MPIEXEC_POSTFLAGS})
 set_tests_properties(pentadiagonal_kernels PROPERTIES PROCESSORS 1 ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 600)
 
+# --- Route P's stage (src/InverseIteration.hpp; optimisation.md, 6.4), part
+# by part: so far the bisection (S3). Also with 3 threads on one process and
+# 2 threads on each of 6 processes (the brackets must not change).
+add_executable(test_inverse_iteration test_inverse_iteration.cpp)
+target_link_libraries(test_inverse_iteration PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(inverse_iteration test_inverse_iteration)
+add_test(NAME inverse_iteration.np1.threads3
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_inverse_iteration> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(inverse_iteration.np1.threads3 PROPERTIES
+    PROCESSORS 3 ENVIRONMENT "OMP_NUM_THREADS=3;OMP_WAIT_POLICY=passive" TIMEOUT 300)
+add_test(NAME inverse_iteration.np6.threads2
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_inverse_iteration> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(inverse_iteration.np6.threads2 PROPERTIES
+    PROCESSORS 12 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 600)
+
 # --- One dimension of a block-cyclic distribution (src/BlockCyclic.hpp;
 # roadmap step 5.1), against ScaLAPACK's index tools.
 add_executable(test_block_cyclic test_block_cyclic.cpp)

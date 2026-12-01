@@ -26,6 +26,7 @@ namespace EigenExa
 PentaSolver::PentaSolver(MPI_Comm comm) :
     PentaSolver(comm, Options{})
 {
+    // nop.
 }
 
 PentaSolver::PentaSolver(MPI_Comm comm, const Options &options) :

@@ -19,16 +19,19 @@ std::uint64_t TestMatrix::splitMix64(std::uint64_t x)
     return x ^ (x >> 31);
 }
 
-double TestMatrix::element(std::uint64_t seed, Index i, Index j)
+double TestMatrix::value(std::uint64_t seed, std::uint64_t a, std::uint64_t b)
 {
-    const auto lo = static_cast<std::uint64_t>(std::min(i, j));
-    const auto hi = static_cast<std::uint64_t>(std::max(i, j));
-    const std::uint64_t h = splitMix64(splitMix64(splitMix64(seed) ^ lo) ^ hi);
+    const std::uint64_t h = splitMix64(splitMix64(splitMix64(seed) ^ a) ^ b);
 
     // The 53 high bits as an integer in [0, 2^53), shifted to [-2^52, 2^52)
     // and scaled by 2^-52: exact, giving a value in [-1, 1).
     const Index mantissa = static_cast<Index>(h >> 11) - (Index{1} << 52);
     return static_cast<double>(mantissa) * 0x1p-52;
+}
+
+double TestMatrix::element(std::uint64_t seed, Index i, Index j)
+{
+    return value(seed, static_cast<std::uint64_t>(std::min(i, j)), static_cast<std::uint64_t>(std::max(i, j)));
 }
 
 void TestMatrix::fillLocal(Index n, std::uint64_t seed,

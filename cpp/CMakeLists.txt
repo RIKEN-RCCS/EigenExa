@@ -241,6 +241,7 @@ add_library(EigenExaPenta
     src/CachePadding.cpp
     src/DivideAndConquer.cpp
     src/IntegerWidth.cpp
+    src/InverseIteration.cpp
     src/LocalLayout.cpp
     src/Log.cpp
     src/MPI.cpp

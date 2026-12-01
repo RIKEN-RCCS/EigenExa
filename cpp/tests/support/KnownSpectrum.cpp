@@ -13,18 +13,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <utility>
 
 namespace EigenExa::Testing
 {
 
-namespace
-{
+// ---- Spectrum ----------------------------------------------------------------
 
-constexpr double kPi = 3.14159265358979323846;
-
-/// Value i of count values equally spaced in [a, b] (the midpoint for count = 1).
-double equallySpaced(Index i, Index count, double a, double b)
+double Spectrum::equallySpaced(Index i, Index count, double a, double b)
 {
     if (count <= 1)
     {
@@ -32,18 +29,6 @@ double equallySpaced(Index i, Index count, double a, double b)
     }
     return a + (b - a) * static_cast<double>(i) / static_cast<double>(count - 1);
 }
-
-/// A value in [-1, 1) from a hash of (seed, a, b), as TestMatrix::element but not symmetric in a, b.
-double hashValue(std::uint64_t seed, std::uint64_t a, std::uint64_t b)
-{
-    const std::uint64_t h = TestMatrix::splitMix64(TestMatrix::splitMix64(TestMatrix::splitMix64(seed) ^ a) ^ b);
-    const Index mantissa = static_cast<Index>(h >> 11) - (Index{1} << 52);
-    return static_cast<double>(mantissa) * 0x1p-52;
-}
-
-}  // namespace
-
-// ---- Spectrum ----------------------------------------------------------------
 
 std::vector<Spectrum> Spectrum::families()
 {
@@ -155,7 +140,7 @@ std::vector<double> Spectrum::values(Index n) const
         for (Index i = 0; i < n; ++i)
         {
             at(i) = sum;
-            const double u = 9.0 * (hashValue(11, 0, static_cast<std::uint64_t>(i)) + 1.0);  // in [0, 18)
+            const double u = 9.0 * (TestMatrix::value(11, 0, static_cast<std::uint64_t>(i)) + 1.0);  // in [0, 18)
             sum += std::pow(10.0, -u);
         }
         const double last = n > 1 ? at(n - 1) : 1.0;
@@ -192,7 +177,7 @@ KnownSpectrumMatrix::KnownSpectrumMatrix(std::vector<double> lambda, std::uint64
         double norm = 0.0;
         for (Index i = 0; i < n; ++i)
         {
-            u(i, r) = hashValue(seed, static_cast<std::uint64_t>(r), static_cast<std::uint64_t>(i));
+            u(i, r) = TestMatrix::value(seed, static_cast<std::uint64_t>(r), static_cast<std::uint64_t>(i));
             norm += u(i, r) * u(i, r);
         }
         norm = std::sqrt(norm);
@@ -275,7 +260,7 @@ double KnownSpectrumMatrix::sine(Index n, Index i, Index k)
         m = big - m;
     }
     return sign * std::sqrt(2.0 / static_cast<double>(big)) *
-           std::sin(kPi * static_cast<double>(m) / static_cast<double>(big));
+           std::sin(std::numbers::pi * static_cast<double>(m) / static_cast<double>(big));
 }
 
 double KnownSpectrumMatrix::q(Index i, Index k) const
@@ -381,7 +366,7 @@ std::vector<double> MinMatrix::eigenvalues(Index n)
     std::vector<double> lambda(static_cast<std::size_t>(std::max<Index>(n, 0)));
     for (Index k = 1; k <= n; ++k)
     {
-        const double s = std::sin(static_cast<double>(2 * k - 1) * kPi / static_cast<double>(4 * n + 2));
+        const double s = std::sin(static_cast<double>(2 * k - 1) * std::numbers::pi / static_cast<double>(4 * n + 2));
         lambda[static_cast<std::size_t>(k - 1)] = 1.0 / (4.0 * s * s);
     }
     std::sort(lambda.begin(), lambda.end());
