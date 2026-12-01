@@ -189,11 +189,12 @@ private:
     static std::vector<double> lapackSolve(const Band &band, double x, std::vector<double> b)
     {
         const Index n = band.n;
-        const Lapack::Int nn = static_cast<Lapack::Int>(n), kl = 2, ku = 2, ldab = 2 * kl + ku + 1, one = 1;
+        constexpr Lapack::Int kl = 2, ku = 2, ldab = 2 * kl + ku + 1;
+        const Lapack::Int nn = static_cast<Lapack::Int>(n), one = 1;
         std::vector<double> ab(static_cast<std::size_t>(ldab * n), 0.0);
         // AB(kl + ku + i - j, j) = A(i, j), 0-based, for |i - j| <= 2.
-        const auto at = [&ab, ldab](Index i, Index j) -> double & {
-            return ab[static_cast<std::size_t>((2 + 2 + i - j) + j * ldab)];
+        const auto at = [&ab](Index i, Index j) -> double & {
+            return ab[static_cast<std::size_t>((kl + ku + i - j) + j * ldab)];
         };
         for (Index j = 0; j < n; ++j)
         {
