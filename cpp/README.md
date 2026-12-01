@@ -486,9 +486,11 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above `2^31` elements (about 2.2 GB per process; `ctest -L large`) |
 | `Python3_EXECUTABLE`                 | first `python3` found           | Python used by these tests |
 | `EIGENEXA_TEST_OVERSUBSCRIBE`        | `ON` with Open MPI, else `OFF`  | Pass `--oversubscribe` to `mpiexec` in the tests (some run up to 20 processes; only Open MPI needs and accepts the flag) |
+| `EIGENEXA_TEST_MKL_CBWR`             | `COMPATIBLE`                    | `MKL_CBWR` in the environment of every test (empty: not set). MKL's reproducible mode: without it the bit-for-bit comparisons with the reference can fail by rounding-level differences, depending on MKL's version and the alignment of the arrays. Tests only; other BLAS libraries ignore it |
 | `MPIEXEC_PREFLAGS`                   | empty                           | Extra `mpiexec` flags for tests |
 
-Tests run with `OMP_NUM_THREADS=1` per process. The configure output shows
+Tests run with `OMP_NUM_THREADS=1` per process, and with
+`MKL_CBWR=COMPATIBLE` (`EIGENEXA_TEST_MKL_CBWR`). The configure output shows
 whether the MPI library has the MPI-4 large-count functions
 (`MPI large count = 1`); without them, messages above `2^28` elements are sent
 in chunks. The tests `large_leading_dimension.np1`, `.np2` and `.np4` pass leading

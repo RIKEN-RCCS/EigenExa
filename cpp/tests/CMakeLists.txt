@@ -381,3 +381,6 @@ if(EIGENEXA_WITH_REFERENCE)
             PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
     endforeach()
 endif()
+
+# MKL_CBWR for every test of this directory (EIGENEXA_TEST_MKL_CBWR); last.
+eigenexa_set_test_environment()

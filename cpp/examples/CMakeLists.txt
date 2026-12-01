@@ -18,4 +18,5 @@ if(BUILD_TESTING)
             PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 120
             PASS_REGULAR_EXPRESSION "Check: .*: ok")
     endforeach()
+    eigenexa_set_test_environment()   # MKL_CBWR (EIGENEXA_TEST_MKL_CBWR); last
 endif()

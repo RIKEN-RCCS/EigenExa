@@ -47,6 +47,35 @@ set(EIGENEXA_REFERENCE_PREFIX "${PROJECT_SOURCE_DIR}/.." CACHE PATH
 set(EIGENEXA_TEST_NPROCS "1;2;4" CACHE STRING
     "Numbers of MPI processes each MPI test is run with")
 
+# MKL's conditional numerical reproducibility in the tests. Without it, MKL
+# may take other code paths for the same call depending on the alignment of
+# the arrays and its version; the port and the reference pass arrays at
+# different addresses, so the bit-for-bit comparisons with the reference
+# then fail by rounding-level differences (found with oneAPI 2026.2: the
+# whole-solver comparison and the D&C's lockstep test on 20 processes;
+# optimisation.md, section 5.1). Set for the CTest runs only: the library and
+# the benchmarks run as configured by the user's environment. Other BLAS
+# libraries ignore the variable; empty: not set.
+set(EIGENEXA_TEST_MKL_CBWR COMPATIBLE CACHE STRING
+    "Value of MKL_CBWR in the environment of every CTest test (empty: not set)")
+
+#[[
+eigenexa_set_test_environment()
+
+Adds MKL_CBWR=${EIGENEXA_TEST_MKL_CBWR} to the environment of every test
+registered so far in the calling directory. Call it at the end of each
+CMakeLists.txt that registers tests (set_tests_properties(... ENVIRONMENT)
+after it would replace the variable).
+]]
+function(eigenexa_set_test_environment)
+    if(NOT EIGENEXA_TEST_MKL_CBWR STREQUAL "")
+        get_property(_tests DIRECTORY PROPERTY TESTS)
+        if(_tests)
+            set_property(TEST ${_tests} APPEND PROPERTY ENVIRONMENT "MKL_CBWR=${EIGENEXA_TEST_MKL_CBWR}")
+        endif()
+    endif()
+endfunction()
+
 option(EIGENEXA_LARGE_TESTS
     "Also run tests with messages above 2^31 elements (about 2.2 GB per process)" OFF)
 

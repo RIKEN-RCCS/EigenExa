@@ -66,3 +66,6 @@ foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
         PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300
         PASS_REGULAR_EXPRESSION ": ok \\(estimated from 8 random vectors")
 endforeach()
+
+# MKL_CBWR for every test of this directory (EIGENEXA_TEST_MKL_CBWR); last.
+eigenexa_set_test_environment()
