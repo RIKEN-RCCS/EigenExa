@@ -81,6 +81,11 @@ add_executable(test_math test_math.cpp)
 target_link_libraries(test_math PRIVATE eigenexa_test_support)
 add_test(NAME math COMMAND test_math)
 
+# --- Double-double numbers (src/DoubleDouble.hpp; optimisation.md, 6.4, S1).
+add_executable(test_double_double test_double_double.cpp)
+target_link_libraries(test_double_double PRIVATE eigenexa_test_support)
+add_test(NAME double_double COMMAND test_double_double)
+
 # --- One dimension of a block-cyclic distribution (src/BlockCyclic.hpp;
 # roadmap step 5.1), against ScaLAPACK's index tools.
 add_executable(test_block_cyclic test_block_cyclic.cpp)
