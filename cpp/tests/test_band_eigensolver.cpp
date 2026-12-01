@@ -30,10 +30,21 @@
  * ascending, and the eigenvalue error against the eigenvalues above; and
  * the solver's info, which must be 0.
  *
- * The tolerances are provisional (step A0.1f replaces them by 10 times the
- * measured worst values, optimisation.md 5.1 P5): the four vector measures
- * below 1e-13, the eigenvalue error below 2 n eps (at least 32 eps; the
- * reduction adds its own rounding errors to the reduced matrices).
+ * Tolerances (step A0.1f; optimisation.md 5.1, P5 and Q4): 10 times the
+ * worst value of each measure that the divide-and-conquer reached over all
+ * matrices, sizes and grid orders of the default run, on Claude's sandbox
+ * (Netlib LAPACK) and on Kon's workstation (MKL), rounded up:
+ *
+ *     measure                      worst measured   tolerance
+ *     worst residual               7.9e-16          8e-15
+ *     worst pair                   5.2e-15          5e-14
+ *     residual (Frobenius)         2.1e-15          2e-14
+ *     orthogonality (Frobenius)    4.5e-16          5e-15
+ *     eigenvalue error             0.14 n eps       2 n eps, at least 32 eps
+ *
+ * One tolerance per measure for all matrices: per matrix they differ by at
+ * most a factor of 3. The worst pair grows with n (Kon, n = 2000: 9.2e-15);
+ * far beyond n = 2000 its tolerance would have to grow too.
  *
  * Runs, both grid orders:
  *  - default: n = 1, 2, 3, 7, 63, 64, 65, 130, 200, every matrix; rank 0
@@ -80,7 +91,11 @@ class BandEigensolverTest
 {
 private:
     static constexpr double kEps = std::numeric_limits<double>::epsilon();
-    static constexpr double kVectorTolerance = 1e-13;      ///< Provisional (A0.1f).
+    // Tolerances of the measures (A0.1f; see the file comment).
+    static constexpr double kWorstResidualTolerance = 8e-15;
+    static constexpr double kWorstPairTolerance = 5e-14;
+    static constexpr double kResidualTolerance = 2e-14;
+    static constexpr double kOrthogonalityTolerance = 5e-15;
     static constexpr Index kReductionBlockSize = 48;       ///< PentaSolver's default.
     static constexpr Index kBackTransformBlockSize = 128;  ///< PentaSolver's default (enters LocalLayout).
 
@@ -357,10 +372,16 @@ private:
     {
         Checks::check(m.info == 0, where + ": info " + std::to_string(m.info));
         Checks::check(m.ascending, where + ": eigenvalues not ascending");
-        Checks::check(m.worstResidual <= kVectorTolerance, where + format(": worst residual %.2e", m.worstResidual));
-        Checks::check(m.worstPair <= kVectorTolerance, where + format(": worst pair %.2e", m.worstPair));
-        Checks::check(m.residual <= kVectorTolerance, where + format(": residual %.2e", m.residual));
-        Checks::check(m.orthogonality <= kVectorTolerance, where + format(": orthogonality %.2e", m.orthogonality));
+        Checks::check(m.worstResidual <= kWorstResidualTolerance,
+                      where + format(": worst residual %.2e", m.worstResidual) +
+                          format(", tolerance %.0e", kWorstResidualTolerance));
+        Checks::check(m.worstPair <= kWorstPairTolerance, where + format(": worst pair %.2e", m.worstPair) +
+                                                              format(", tolerance %.0e", kWorstPairTolerance));
+        Checks::check(m.residual <= kResidualTolerance, where + format(": residual %.2e", m.residual) +
+                                                            format(", tolerance %.0e", kResidualTolerance));
+        Checks::check(m.orthogonality <= kOrthogonalityTolerance,
+                      where + format(": orthogonality %.2e", m.orthogonality) +
+                          format(", tolerance %.0e", kOrthogonalityTolerance));
         Checks::check(m.eigenvalueError <= eigenvalueTolerance(n),
                       where + format(": eigenvalue error %.2e", m.eigenvalueError) +
                           format(", tolerance %.2e", eigenvalueTolerance(n)));
@@ -485,7 +506,10 @@ public:
             }
             if (m_rank == 0)
             {
-                std::printf("worst values over n = 1 .. 200 and both grid orders:\n");
+                std::printf("worst values over n = 1 .. 200 and both grid orders "
+                            "(tolerances %.0e, %.0e, %.0e, %.0e, 2 n eps):\n",
+                            kWorstResidualTolerance, kWorstPairTolerance, kResidualTolerance,
+                            kOrthogonalityTolerance);
                 printHeader();
                 for (const Solver &solver : solvers())
                 {
