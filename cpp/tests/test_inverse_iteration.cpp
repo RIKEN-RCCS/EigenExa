@@ -1,8 +1,8 @@
 /**
  * @file test_inverse_iteration.cpp
  * @brief Tests of route P's stage (src/InverseIteration.hpp; optimisation.md,
- *        6.4), part by part as the stage is built: so far the bisection
- *        (step S3) and the grouping (S4).
+ *        6.4), part by part as the stage is built: so far the splitting,
+ *        the bisection and the grouping (steps S3 to S5).
  *
  * The test class derives from InverseIteration: the stage's parts and
  * buffers are its protected members.
@@ -13,43 +13,48 @@
  * so all processes have the same bits; the stage runs on MPI_COMM_WORLD in
  * both grid orders.
  *
- * Bisection (S3), with ||T|| = m_norm, eps = 2^-52:
- *  1. certified: count(lower_i) <= i < count(upper_i) by the kernel, with
- *     the bisection's pivmin;
- *  2. narrow: upper_i - lower_i at most 2 eps ||T|| (or no double strictly
+ * Splitting (S5), with tau = eps ||T||, ||T|| = m_norm:
+ *  - the blocks cover 0 .. n-1 in order, and a block ends after row i < n-1
+ *    exactly where |e_i|, |f_i| and |f_{i-1}| are at most tau (recomputed
+ *    here);
+ *  - the split copy equals T but for e_i, f_i, f_{i-1} at the cuts, which
+ *    are zero, so every block is zero-padded;
+ *  - constructed T: the identity and T = 0 (blocks of one row), couplings
+ *    of exactly eps ||T|| (cut) and of twice that (no cut), a coupling by f
+ *    alone across a zero e (no cut, on both sides).
+ *
+ * Bisection (S3), per block B of the split T, ||B|| = the block's norm:
+ *  1. certified: count(lower_i) <= i < count(upper_i) by the kernel on B,
+ *     with the bisection's pivmin;
+ *  2. narrow: upper_i - lower_i at most 2 eps ||B|| (or no double strictly
  *     between the ends), and lower_i < upper_i;
- *  3. in order: brackets identical or disjoint, upper_{i-1} <= lower_i;
- *  4. close to T's exact eigenvalue: the bracket widened by delta on both
+ *  3. in order within the block: brackets identical or disjoint,
+ *     upper_{i-1} <= lower_i;
+ *  4. close to B's exact eigenvalue: the bracket widened by delta on both
  *     sides is certified by counts in double-double (exact for a matrix
- *     within about u_dd ||T|| of T, u_dd = 2^-106), for some delta of 0,
- *     1/8, 1/4, 1/2, 1, 2 eps ||T||; at most 2 eps ||T|| (the counts in
- *     double are exact for a matrix within a few eps ||T||);
- *  5. LAPACK's eigenvalue lambda_i (DSYEVD) lies within 64 eps ||T|| of
- *     the bracket: a loose check, because DSYEVD is less accurate than the
- *     bisection (21 eps ||T|| at n = 200, where the double-double counts
- *     put lambda_i on the wrong side of a bracket end);
- *  6. the same bits as the brackets of all indices computed on this
+ *     within about u_dd ||B|| of B, u_dd = 2^-106), for some delta of 0,
+ *     1/8, 1/4, 1/2, 1, 2 eps ||B||; at most 2 eps ||B||;
+ *  5. LAPACK's eigenvalues of the unsplit T (DSYEVD), ascending, against
+ *     the brackets of all blocks in the order of their midpoints: each
+ *     within 64 eps ||T|| of its bracket. A loose check: DSYEVD is less
+ *     accurate than the bisection (21 eps ||T|| at n = 200), and the
+ *     splitting changes T by about 2 eps ||T||;
+ *  6. the same bits as the brackets of all positions computed on this
  *     process alone with one thread (bisectRange): the brackets do not
  *     depend on the numbers of processes and threads (L5).
  *
- * Grouping (S4), findGroups:
- *  - on constructed brackets (||T|| = 1, brackets 2 eps wide unless said
- *    otherwise), the expected run sizes: no group; one tight group; a group
- *    next to a single at the distance of its own width (the glued case:
- *    absorbed by rule 2); nested clusters to the right and to the left of a
- *    double eigenvalue (absorbed one after the other, each absorption
- *    widening the group); a left neighbour absorbed only after a right one
- *    widened the group; two groups that absorb each other; all brackets
- *    identical (T = 0); n = 0 and 1;
- *  - on 2000 sets of random brackets (n up to 60, gaps of random scale from
- *    1e-17 to 1, some brackets identical, widths up to 4 eps), and on the
- *    brackets of every T above: the same runs as a literal port of the
- *    prototype's loop (penta.py, find_groups), and the properties of the
- *    result: the runs cover 0 .. n-1 in order; neighbouring runs are more
- *    than kGroupGap eps ||T|| apart (rule 1); every group is at least
- *    kGroupSeparation shift distances from its neighbours (rule 2).
- * Rank 0 prints the worst values, the counts per eigenvalue, and the groups
- * of the T at n = 200. Returns 0 if all checks pass.
+ * Grouping (S4, S5: rule 1 alone), on the brackets of every T above, on
+ * constructed brackets (no group; one tight group; the glued case, a group
+ * with a single next to it at the distance of its own width; nested
+ * clusters; a chain of neighbours each 60 eps apart; all identical, T = 0;
+ * n = 0 and 1) with the expected run sizes, and on 2000 sets of random
+ * brackets (n up to 60, gaps of random scale from 1e-17 to 1, some brackets
+ * identical, widths up to 4 eps): the runs cover the block in order, and
+ * neighbours i, i+1 are in the same run exactly when their brackets are at
+ * most kGroupGap eps ||B|| apart.
+ *
+ * Rank 0 prints the worst values, the counts per eigenvalue, and the blocks
+ * and groups of the T at n = 200. Returns 0 if all checks pass.
  */
 #include "Checks.hpp"
 #include "DoubleDouble.hpp"
@@ -100,6 +105,7 @@ private:
     /// The groups of one T (S4), for the summary.
     struct Groups
     {
+        Index blocks = 0;   ///< blocks of the splitting
         Index groups = 0;   ///< runs of two or more
         Index grouped = 0;  ///< indices in groups
         Index largest = 0;  ///< size of the largest group
@@ -134,15 +140,104 @@ public:
         // nop.
     }
 
-    // ---- S3. Bisection, and S4 on its brackets ------------------------------------------
+    // ---- S5. Splitting ---------------------------------------------------------------
 
-    /// The checks 1 to 6 of the bisection for one T on @p grid, then those of the grouping on its brackets.
+    /// The checks of the splitting (see the file comment) on the stage's blocks and split copy of @p band.
+    static void checkSplit(const InverseIterationTest &stage, const PentadiagonalBand &band, const std::string &where)
+    {
+        const Index n = band.n;
+        const double tau = kEps * stage.m_norm;
+        Checks::check(stage.m_norm == startInterval(band).norm, where + ": ||T|| differs from startInterval's");
+        Index next = 0;
+        bool covering = true;
+        for (const Block &block : stage.m_blocks)
+        {
+            covering = covering && block.first == next && block.end > block.first;
+            next = block.end;
+        }
+        Checks::check(covering && next == n, where + ": the blocks do not cover 0 .. n-1 in order");
+        if (!(covering && next == n))
+        {
+            return;
+        }
+        std::vector<bool> cut(static_cast<std::size_t>(std::max<Index>(n, 1)), false);  // a block ends after row i
+        for (const Block &block : stage.m_blocks)
+        {
+            cut[static_cast<std::size_t>(block.end - 1)] = true;
+        }
+        int wrong = 0, altered = 0;
+        for (Index i = 0; i < n; ++i)
+        {
+            const auto k = static_cast<std::size_t>(i);
+            if (i + 1 < n)
+            {
+                const bool small = std::fabs(band.e[i]) <= tau && std::fabs(band.f[i]) <= tau &&
+                                   (i == 0 || std::fabs(band.f[i - 1]) <= tau);
+                if (small != cut[k])
+                {
+                    ++wrong;
+                }
+            }
+            // The copy: e_i, f_i zero after a cut, and f_i zero before one (as f_{i-1} of the next row's cut).
+            const bool cutAfter = cut[k];
+            const bool cutBehind = i + 1 < n && cut[k + 1] && i + 1 < n - 1;
+            const double e = cutAfter ? 0.0 : band.e[i];
+            const double f = (cutAfter || cutBehind) ? 0.0 : band.f[i];
+            if (!Checks::sameBits(stage.m_d[k], band.d[i]) || !Checks::sameBits(stage.m_e[k], e) ||
+                !Checks::sameBits(stage.m_f[k], f))
+            {
+                ++altered;
+            }
+        }
+        Checks::check(wrong == 0, where + ": " + std::to_string(wrong) + " cuts where the couplings are not small, "
+                      "or the reverse");
+        Checks::check(altered == 0, where + ": the split copy differs from T in " + std::to_string(altered) + " rows");
+    }
+
+    /// One constructed T (rows of d, e, f; zero-padded): split gives blocks of the sizes @p expected.
+    static void checkSplitCase(const std::string &name, const std::vector<double> &d, const std::vector<double> &e,
+                               const std::vector<double> &f, const std::string &expected)
+    {
+        const ProcessGrid alone(MPI_COMM_SELF, GridOrder::ColumnMajor);
+        const Index n = static_cast<Index>(d.size());
+        InverseIterationTest stage(alone, n);
+        const PentadiagonalBand band{n, d.data(), e.data(), f.data()};
+        stage.split(band);
+        std::string sizes;
+        for (const Block &block : stage.m_blocks)
+        {
+            sizes += (sizes.empty() ? "" : " ") + std::to_string(block.size());
+        }
+        Checks::check(sizes == expected, "splitting, " + name + ": blocks " + sizes + " instead of " + expected);
+        checkSplit(stage, band, "splitting, " + name);
+    }
+
+    static void checkSplitCases()
+    {
+        const double e = kEps;
+        checkSplitCase("identity", {1, 1, 1, 1, 1}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, "1 1 1 1 1");
+        checkSplitCase("T = 0", {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, "1 1 1");
+        // ||T|| = 1.5 + eps: a coupling of eps is at most eps ||T||, one of 2 eps is not.
+        checkSplitCase("coupling eps", {1, 1, 1, 1}, {0.5, e, 0.5, 0}, {0, 0, 0, 0}, "2 2");
+        checkSplitCase("coupling 2 eps", {1, 1, 1, 1}, {0.5, 2 * e, 0.5, 0}, {0, 0, 0, 0}, "4");
+        // e_1 = 0, but f_0 = T(0, 2) and f_1 = T(1, 3) couple across the cut after row 1.
+        checkSplitCase("f on the left", {1, 1, 1, 1}, {0.5, 0, 0.5, 0}, {0.25, 0, 0, 0}, "4");
+        checkSplitCase("f on the right", {1, 1, 1, 1}, {0.5, 0, 0.5, 0}, {0, 0.25, 0, 0}, "4");
+        checkSplitCase("no f", {1, 1, 1, 1}, {0.5, 0, 0.5, 0}, {0, 0, 0, 0}, "2 2");
+        checkSplitCase("n = 1", {3}, {0}, {0}, "1");
+        checkSplitCase("n = 0", {}, {}, {}, "");
+    }
+
+    // ---- S3. Bisection, and S4, S5 on its brackets -----------------------------------------
+
+    /// The splitting, the checks 1 to 6 of the bisection for one T on @p grid, then the grouping on its brackets.
     static void checkBand(const ProcessGrid &grid, const Band &band, const std::string &where)
     {
         const Index n = band.n;
         const PentadiagonalBand view = band.view();
         InverseIterationTest stage(grid, n);
         stage.bisect(view);
+        checkSplit(stage, view, where);
         const std::vector<double> &lower = stage.m_lower;
         const std::vector<double> &upper = stage.m_upper;
         const double norm = stage.m_norm;
@@ -154,75 +249,98 @@ public:
         }
 
         // 6. The same bits as on this process alone, with one thread.
-        const Interval start = startInterval(view);
         std::vector<double> lowerAlone(static_cast<std::size_t>(n));
         std::vector<double> upperAlone(static_cast<std::size_t>(n));
         const int threads = omp_get_max_threads();
         omp_set_num_threads(1);
-        bisectRange(view, start, 0, n, lowerAlone.data(), upperAlone.data());
+        stage.bisectRange(0, n, lowerAlone.data(), upperAlone.data());
         omp_set_num_threads(threads);
-        Checks::check(start.norm == norm, where + ": ||T|| differs from startInterval's");
         Checks::check(Checks::sameBits(lower, lowerAlone) && Checks::sameBits(upper, upperAlone),
                       where + ": brackets differ from those on one process with one thread");
 
-        const double pivmin = bisectionPivmin(norm);
-        const double unit = kEps * norm;  // eps ||T||
-        const DoubleDouble pivminDD(std::max(0x1p-106 * norm, std::numeric_limits<double>::min()));
-        int uncertified = 0, wide = 0, disordered = 0, inexact = 0, outside = 0;
-        for (Index i = 0; i < n; ++i)
+        int uncertified = 0, wide = 0, disordered = 0, inexact = 0;
+        for (const Block &block : stage.m_blocks)
         {
-            const double low = lower[static_cast<std::size_t>(i)];
-            const double high = upper[static_cast<std::size_t>(i)];
-            // 1. Certified.
-            if (!(PentadiagonalKernels::count<double>(view, low, pivmin) <= i &&
-                  i < PentadiagonalKernels::count<double>(view, high, pivmin)))
+            const PentadiagonalBand blockView = stage.blockBand(block);
+            const double blockNorm = block.start.norm;
+            const double pivmin = bisectionPivmin(blockNorm);
+            const double unit = kEps * blockNorm;  // eps ||B||
+            const DoubleDouble pivminDD(std::max(0x1p-106 * blockNorm, std::numeric_limits<double>::min()));
+            for (Index p = block.first; p < block.end; ++p)
             {
-                ++uncertified;
-            }
-            // 2. Narrow.
-            const bool adjacent = std::nextafter(low, high) == high;
-            if (!(low < high) || !(high - low <= bracketWidth(norm) || adjacent))
-            {
-                ++wide;
-            }
-            if (unit > 0.0)
-            {
-                m_worst.width = std::max(m_worst.width, (high - low) / unit);
-            }
-            // 3. In order.
-            if (i > 0)
-            {
-                const double previousLow = lower[static_cast<std::size_t>(i - 1)];
-                const double previousHigh = upper[static_cast<std::size_t>(i - 1)];
-                const bool same = previousLow == low && previousHigh == high;
-                if (!same && !(previousHigh <= low))
+                const Index i = p - block.first;  // the index in the block
+                const double low = lower[static_cast<std::size_t>(p)];
+                const double high = upper[static_cast<std::size_t>(p)];
+                // 1. Certified.
+                if (!(PentadiagonalKernels::count<double>(blockView, low, pivmin) <= i &&
+                      i < PentadiagonalKernels::count<double>(blockView, high, pivmin)))
                 {
-                    ++disordered;
+                    ++uncertified;
                 }
-            }
-            // 4. Close to T's exact eigenvalue (T = 0: the eigenvalues are 0, check 5 is exact).
-            if (unit > 0.0)
-            {
-                double widening = -1.0;
-                for (const double c : kWidenings)
+                // 2. Narrow.
+                const bool adjacent = std::nextafter(low, high) == high;
+                if (!(low < high) || !(high - low <= bracketWidth(blockNorm) || adjacent))
                 {
-                    const DoubleDouble delta(c * unit);
-                    if (PentadiagonalKernels::count<DoubleDouble>(view, DoubleDouble(low) - delta, pivminDD) <= i &&
-                        i < PentadiagonalKernels::count<DoubleDouble>(view, DoubleDouble(high) + delta, pivminDD))
+                    ++wide;
+                }
+                if (unit > 0.0)
+                {
+                    m_worst.width = std::max(m_worst.width, (high - low) / unit);
+                }
+                // 3. In order within the block.
+                if (p > block.first)
+                {
+                    const double previousLow = lower[static_cast<std::size_t>(p - 1)];
+                    const double previousHigh = upper[static_cast<std::size_t>(p - 1)];
+                    const bool same = previousLow == low && previousHigh == high;
+                    if (!same && !(previousHigh <= low))
                     {
-                        widening = c;
-                        break;
+                        ++disordered;
                     }
                 }
-                if (widening < 0.0)
+                // 4. Close to B's exact eigenvalue (B = 0: its eigenvalues are 0, check 5 is exact).
+                if (unit > 0.0)
                 {
-                    ++inexact;
+                    double widening = -1.0;
+                    for (const double c : kWidenings)
+                    {
+                        const DoubleDouble delta(c * unit);
+                        if (PentadiagonalKernels::count<DoubleDouble>(blockView, DoubleDouble(low) - delta, pivminDD) <=
+                                i &&
+                            i < PentadiagonalKernels::count<DoubleDouble>(blockView, DoubleDouble(high) + delta,
+                                                                          pivminDD))
+                        {
+                            widening = c;
+                            break;
+                        }
+                    }
+                    if (widening < 0.0)
+                    {
+                        ++inexact;
+                    }
+                    m_worst.exact = std::max(m_worst.exact, widening < 0.0 ? HUGE_VAL : widening);
                 }
-                m_worst.exact = std::max(m_worst.exact, widening < 0.0 ? HUGE_VAL : widening);
             }
-            // 5. LAPACK's eigenvalue near the bracket.
-            const double lambda = band.lambda[static_cast<std::size_t>(i)];
-            const double distance = std::max({low - lambda, lambda - high, 0.0});
+        }
+
+        // 5. LAPACK's eigenvalues of T against the brackets in the order of their midpoints.
+        std::vector<Index> order(static_cast<std::size_t>(n));
+        for (Index p = 0; p < n; ++p)
+        {
+            order[static_cast<std::size_t>(p)] = p;
+        }
+        const auto middle = [&](Index p) {
+            return lower[static_cast<std::size_t>(p)] +
+                   0.5 * (upper[static_cast<std::size_t>(p)] - lower[static_cast<std::size_t>(p)]);
+        };
+        std::stable_sort(order.begin(), order.end(), [&](Index p, Index q) { return middle(p) < middle(q); });
+        const double unit = kEps * norm;  // eps ||T||
+        int outside = 0;
+        for (Index k = 0; k < n; ++k)
+        {
+            const auto p = static_cast<std::size_t>(order[static_cast<std::size_t>(k)]);
+            const double lambda = band.lambda[static_cast<std::size_t>(k)];
+            const double distance = std::max({lower[p] - lambda, lambda - upper[p], 0.0});
             const double relative = unit > 0.0 ? distance / unit : (distance > 0.0 ? HUGE_VAL : 0.0);
             m_worst.lapack = std::max(m_worst.lapack, relative);
             if (!(relative <= kLapack))
@@ -232,10 +350,10 @@ public:
         }
         const std::string of = " of " + std::to_string(n);
         Checks::check(uncertified == 0, where + ": " + std::to_string(uncertified) + of + " brackets not certified");
-        Checks::check(wide == 0, where + ": " + std::to_string(wide) + of + " brackets wider than 2 eps ||T||");
+        Checks::check(wide == 0, where + ": " + std::to_string(wide) + of + " brackets wider than 2 eps ||B||");
         Checks::check(disordered == 0, where + ": " + std::to_string(disordered) + of + " brackets out of order");
         Checks::check(inexact == 0, where + ": " + std::to_string(inexact) + of +
-                      " brackets farther than 2 eps ||T|| from T's eigenvalues (double-double counts)");
+                      " brackets farther than 2 eps ||B|| from B's eigenvalues (double-double counts)");
         Checks::check(outside == 0, where + ": " + std::to_string(outside) + of +
                       " LAPACK eigenvalues farther than 64 eps ||T|| from their brackets");
 
@@ -251,12 +369,13 @@ public:
         }
         ++m_worst.cases;
 
-        // S4 on these brackets.
+        // The grouping on these brackets, block by block.
         stage.group();
-        checkRuns(stage.m_runs, lower.data(), upper.data(), n, norm, where);
+        checkStageRuns(stage, where);
         if (n == 200 && grid.order() == GridOrder::ColumnMajor)
         {
             Groups groups;
+            groups.blocks = static_cast<Index>(stage.m_blocks.size());
             for (const Run &run : stage.m_runs)
             {
                 if (run.size() > 1)
@@ -274,47 +393,7 @@ public:
         }
     }
 
-    // ---- S4. Grouping ---------------------------------------------------------------
-
-    /// The prototype's find_groups (penta.py), literally: rule 2 by deleting from a list.
-    static std::vector<Run> prototypeFindGroups(const double *lower, const double *upper, Index n, double norm)
-    {
-        std::vector<Run> runs;
-        Index first = 0;
-        for (Index i = 1; i <= n; ++i)
-        {
-            if (i == n || !((lower[i] - upper[i - 1]) <= kGroupGap * kEps * norm))
-            {
-                runs.push_back({first, i});
-                first = i;
-            }
-        }
-        std::size_t k = 0;
-        while (k < runs.size())
-        {
-            const Index a = runs[k].first;
-            const Index b = runs[k].end;
-            if (b - a > 1)
-            {
-                const double need = kGroupSeparation * shiftDistance(lower[a], upper[b - 1], norm);
-                if (k > 0 && lower[a] - upper[a - 1] < need)
-                {
-                    runs[k - 1].end = b;  // absorb the left neighbour ...
-                    runs.erase(runs.begin() + static_cast<std::ptrdiff_t>(k));
-                    k -= 1;  // ... and look at the larger group again
-                    continue;
-                }
-                if (k + 1 < runs.size() && lower[b] - upper[b - 1] < need)
-                {
-                    runs[k].end = runs[k + 1].end;
-                    runs.erase(runs.begin() + static_cast<std::ptrdiff_t>(k + 1));
-                    continue;
-                }
-            }
-            k += 1;
-        }
-        return runs;
-    }
+    // ---- S4, S5. Grouping -----------------------------------------------------------
 
     /// The runs' sizes, e.g. "1 1 5 1".
     static std::string sizes(const std::vector<Run> &runs)
@@ -327,51 +406,63 @@ public:
         return text;
     }
 
-    /// The prototype's runs and the properties of the result (see the file comment).
-    static void checkRuns(const std::vector<Run> &runs, const double *lower, const double *upper, Index n,
-                          double norm, const std::string &where)
+    /**
+     * The properties of rule 1 for the runs of one block (positions offset ..
+     * offset + n - 1, brackets lower[0 .. n-1], upper, norm ||B||): the runs
+     * cover the block in order, and neighbours are in the same run exactly
+     * when their brackets are at most kGroupGap eps ||B|| apart.
+     */
+    static void checkRuns(const Run *runs, std::size_t count, Index offset, const double *lower, const double *upper,
+                          Index n, double norm, const std::string &where)
     {
-        const std::vector<Run> prototype = prototypeFindGroups(lower, upper, n, norm);
-        Checks::check(sizes(runs) == sizes(prototype) &&
-                      (runs.empty() || (runs.front().first == prototype.front().first)),
-                      where + ": runs " + sizes(runs) + ", the prototype's " + sizes(prototype));
-
-        // The runs cover 0 .. n-1 in order.
-        Index next = 0;
+        Index next = offset;
         bool covering = true;
-        for (const Run &run : runs)
+        for (std::size_t k = 0; k < count; ++k)
         {
-            covering = covering && run.first == next && run.end > run.first;
-            next = run.end;
+            covering = covering && runs[k].first == next && runs[k].end > runs[k].first;
+            next = runs[k].end;
         }
-        Checks::check(covering && next == n, where + ": the runs do not cover 0 .. n-1 in order");
-        if (!(covering && next == n))
+        Checks::check(covering && next == offset + n, where + ": the runs do not cover the block in order");
+        if (!(covering && next == offset + n))
         {
             return;
         }
-
-        int rule1 = 0, rule2 = 0;
-        for (std::size_t k = 0; k < runs.size(); ++k)
+        int wrong = 0;
+        std::size_t k = 0;
+        for (Index i = 0; i + 1 < n; ++i)
         {
-            const Run &run = runs[k];
-            const double leftGap = k > 0 ? lower[run.first] - upper[run.first - 1] : HUGE_VAL;
-            const double rightGap = k + 1 < runs.size() ? lower[run.end] - upper[run.end - 1] : HUGE_VAL;
-            if (k > 0 && !(leftGap > kGroupGap * kEps * norm))
+            while (runs[k].end <= offset + i)
             {
-                ++rule1;
+                ++k;
             }
-            if (run.size() > 1)
+            const bool together = offset + i + 1 < runs[k].end;
+            const bool close = lower[i + 1] - upper[i] <= kGroupGap * kEps * norm;
+            if (together != close)
             {
-                const double need = kGroupSeparation * shiftDistance(lower[run.first], upper[run.end - 1], norm);
-                if (!(leftGap >= need && rightGap >= need))
-                {
-                    ++rule2;
-                }
+                ++wrong;
             }
         }
-        Checks::check(rule1 == 0, where + ": " + std::to_string(rule1) + " neighbouring runs too close (rule 1)");
-        Checks::check(rule2 == 0, where + ": " + std::to_string(rule2) + " groups not separated (rule 2)");
+        Checks::check(wrong == 0, where + ": " + std::to_string(wrong) + " neighbours not grouped by rule 1");
         ++m_groupingCases;
+    }
+
+    /// checkRuns for every block of the stage: its runs are those of the block, and none crosses a block's end.
+    static void checkStageRuns(const InverseIterationTest &stage, const std::string &where)
+    {
+        const std::vector<Run> &runs = stage.m_runs;
+        std::size_t k = 0;
+        for (const Block &block : stage.m_blocks)
+        {
+            const std::size_t first = k;
+            while (k < runs.size() && runs[k].end <= block.end)
+            {
+                ++k;
+            }
+            const auto at = static_cast<std::size_t>(block.first);
+            checkRuns(runs.data() + first, k - first, block.first, stage.m_lower.data() + at, stage.m_upper.data() + at,
+                      block.size(), block.start.norm, where + ", block at row " + std::to_string(block.first));
+        }
+        Checks::check(k == runs.size(), where + ": runs beyond the last block");
     }
 
     /// Brackets [p_i, p_i + width) at the points p (ascending; equal points give identical brackets).
@@ -396,7 +487,7 @@ public:
         const std::vector<Run> runs = findGroups(lower.data(), upper.data(), n, 1.0);
         Checks::check(sizes(runs) == expected,
                       "grouping, " + name + ": runs " + sizes(runs) + " instead of " + expected);
-        checkRuns(runs, lower.data(), upper.data(), n, 1.0, "grouping, " + name);
+        checkRuns(runs.data(), runs.size(), 0, lower.data(), upper.data(), n, 1.0, "grouping, " + name);
     }
 
     static void checkConstructedCases()
@@ -409,12 +500,12 @@ public:
             points.push_back(0.01 * i);
         }
         checkConstructed("no group", points, "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1");
-        // One tight group: five eigenvalues 1e-15 apart (rule 1), far from the others.
+        // One tight group: five eigenvalues 1e-15 apart, far from the others.
         checkConstructed("one tight group", {0.0, 0.1, 0.2, 0.3, 0.3 + 1e-15, 0.3 + 2e-15, 0.3 + 3e-15, 0.3 + 4e-15, 0.5,
                                              0.6},
                          "1 1 1 5 1 1");
-        // Glued: ten eigenvalues 30 eps apart (rule 1), width about 270 eps; a single at that distance on the
-        // right (more than 64 eps: not rule 1, but rule 2), one at 1e-6 on the left (kept).
+        // Glued: ten eigenvalues 30 eps apart, width about 270 eps; a single at that distance on the right stays
+        // single (rule 2 absorbed it; now the choice of the group's path takes care: L7).
         points = {-1e-6};
         for (int i = 0; i < 10; ++i)
         {
@@ -422,15 +513,17 @@ public:
         }
         points.push_back(points.back() + 2.0 * e + 270.0 * e);
         points.push_back(0.1);
-        checkConstructed("glued", points, "1 11 1");
-        // Nested to the right of a double eigenvalue: each absorption widens the group enough for the next.
-        checkConstructed("nested, right", {0.0, 0.0, 1e-12, 1e-9, 1e-6, 0.5}, "5 1");
-        // The same mirrored: the group comes last, and absorbs its left neighbours one by one.
-        checkConstructed("nested, left", {-0.5, -1e-6, -1e-9, -1e-12, 0.0, 0.0}, "1 5");
-        // The left neighbour (1e-9 away) is absorbed only after the right one (1e-12) widened the group.
-        checkConstructed("right, then left", {-0.5, -1e-9, 0.0, 0.0, 1e-12, 0.5}, "1 4 1");
-        // Two groups 1e-12 apart (not rule 1) absorb each other (rule 2).
-        checkConstructed("two groups", {-0.5, 0.0, 0.0, 1e-12, 1e-12, 0.5}, "1 4 1");
+        checkConstructed("glued", points, "1 10 1 1");
+        // Nested clusters right of a double eigenvalue: only the double is a group (rule 2 made one group of 5).
+        checkConstructed("nested", {0.0, 0.0, 1e-12, 1e-9, 1e-6, 0.5}, "2 1 1 1 1");
+        // A chain: neighbours 60 eps apart (brackets 2 eps wide: gaps of 58 eps), however long, are one group.
+        points.clear();
+        for (int i = 0; i < 12; ++i)
+        {
+            points.push_back(60.0 * e * i);
+        }
+        points.push_back(points.back() + 70.0 * e);  // a gap of 68 eps: not grouped
+        checkConstructed("chain", points, "12 1");
         // All identical (T = 0): one group.
         checkConstructed("identical", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, "7");
         checkConstructed("n = 1", {0.0}, "1");
@@ -465,7 +558,8 @@ public:
                 upper[static_cast<std::size_t>(i)] = point + 4.0 * kEps * random(k + 2);
             }
             const std::vector<Run> runs = findGroups(lower.data(), upper.data(), n, 1.0);
-            checkRuns(runs, lower.data(), upper.data(), n, 1.0, "grouping, random brackets " + std::to_string(trial));
+            checkRuns(runs.data(), runs.size(), 0, lower.data(), upper.data(), n, 1.0,
+                      "grouping, random brackets " + std::to_string(trial));
         }
     }
 
@@ -496,6 +590,7 @@ public:
                     }
                 }
             }
+            checkSplitCases();
             checkConstructedCases();
             checkRandomBrackets();
         }
@@ -503,19 +598,21 @@ public:
         {
             std::printf("bisection: %d cases, %lld eigenvalues; worst values:\n", m_worst.cases,
                         static_cast<long long>(m_worst.eigenvalues));
-            std::printf("  bracket width                    %6.3f eps ||T||   (bound 2)\n", m_worst.width);
-            std::printf("  from T's eigenvalue (dd counts)  %6.3f eps ||T||   (bound 2)\n", m_worst.exact);
+            std::printf("  bracket width                    %6.3f eps ||B||   (bound 2)\n", m_worst.width);
+            std::printf("  from B's eigenvalue (dd counts)  %6.3f eps ||B||   (bound 2)\n", m_worst.exact);
             std::printf("  LAPACK's eigenvalue outside      %6.3f eps ||T||   (bound %.0f)\n", m_worst.lapack, kLapack);
             std::printf("  counts per eigenvalue            %6.2f on average, %6.2f at most\n",
                         static_cast<double>(m_worst.counts) / static_cast<double>(std::max<Index>(m_worst.eigenvalues, 1)),
                         m_worst.countsPerEigenvalue);
-            std::printf("grouping: %d cases checked; the groups at n = 200:\n", m_groupingCases);
-            std::printf("  %-28s %6s %8s %8s\n", "matrix", "groups", "in them", "largest");
+            std::printf("grouping: %d blocks and sets of brackets checked; the blocks and groups at n = 200:\n",
+                        m_groupingCases);
+            std::printf("  %-28s %6s %6s %8s %8s\n", "matrix", "blocks", "groups", "in them", "largest");
             for (const std::string &name : m_names)
             {
                 const Groups &groups = m_groups[name];
-                std::printf("  %-28s %6lld %8lld %8lld\n", name.c_str(), static_cast<long long>(groups.groups),
-                            static_cast<long long>(groups.grouped), static_cast<long long>(groups.largest));
+                std::printf("  %-28s %6lld %6lld %8lld %8lld\n", name.c_str(), static_cast<long long>(groups.blocks),
+                            static_cast<long long>(groups.groups), static_cast<long long>(groups.grouped),
+                            static_cast<long long>(groups.largest));
             }
         }
         const int result = Checks::summarise("inverse iteration");
