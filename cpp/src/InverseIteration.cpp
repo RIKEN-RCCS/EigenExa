@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <string>
 
@@ -248,6 +249,175 @@ void InverseIteration::group()
             m_runs.push_back(run);
         }
     }
+}
+
+double InverseIteration::startValue(Index position, Index row)
+{
+    const auto splitMix64 = [](std::uint64_t x) {
+        x += 0x9E3779B97F4A7C15ULL;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+        return x ^ (x >> 31);
+    };
+    const std::uint64_t h = splitMix64(splitMix64(splitMix64(kStartSeed) ^ static_cast<std::uint64_t>(position)) ^
+                                       static_cast<std::uint64_t>(row));
+    // The 53 high bits as an integer in [0, 2^53), shifted to [-2^52, 2^52) and scaled by 2^-52: exact.
+    const Index mantissa = static_cast<Index>(h >> 11) - (Index{1} << 52);
+    return static_cast<double>(mantissa) * 0x1p-52;
+}
+
+InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, double *z, double &w) const
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
+    const PentadiagonalBand band = blockBand(block);
+    const Index n = block.size();
+    const double norm = block.start.norm;
+    const double low = m_lower[static_cast<std::size_t>(p)];
+    const double high = m_upper[static_cast<std::size_t>(p)];
+    const double middle = low + 0.5 * (high - low);
+
+    // 1. Two steps of inverse iteration in double precision at the midpoint.
+    const double pivmin = kEps * std::max(norm, std::numeric_limits<double>::min() / kEps);
+    {
+        PentadiagonalFactors<double> factors;
+        PentadiagonalKernels::factorise<double>(band, middle, pivmin, factors);
+        for (Index r = 0; r < n; ++r)
+        {
+            z[r] = startValue(p, block.first + r);
+        }
+        for (int step = 0; step < 2; ++step)
+        {
+            PentadiagonalKernels::solve<double>(factors, z);
+            double squares = 0.0;
+            for (Index r = 0; r < n; ++r)
+            {
+                squares += z[r] * z[r];
+            }
+            const double scale = 1.0 / std::sqrt(squares);
+            for (Index r = 0; r < n; ++r)
+            {
+                z[r] *= scale;
+            }
+        }
+    }
+
+    // 2. Rayleigh quotient iteration in double-double.
+    const DoubleDouble pivminDD(0x1p-105 * std::max(norm, std::numeric_limits<double>::min() / 0x1p-105));
+    const double slack = (high - low) + 2.0 * kEps * norm;
+    const DoubleDouble lowest = DoubleDouble(low) - DoubleDouble(slack);
+    const DoubleDouble highest = DoubleDouble(high) + DoubleDouble(slack);
+    const double target = kRayleighResidual * norm;
+    std::vector<DoubleDouble> x(z, z + n);
+    std::vector<DoubleDouble> y(static_cast<std::size_t>(n));
+    PentadiagonalFactors<DoubleDouble> factors;
+    DoubleDouble mu(middle);
+    DoubleDouble rho;
+    VectorStatistics statistics;
+    for (int step = 0;; ++step)
+    {
+        PentadiagonalKernels::apply<DoubleDouble>(band, x.data(), y.data());
+        DoubleDouble xy(0.0), xx(0.0);
+        for (Index r = 0; r < n; ++r)
+        {
+            xy += x[static_cast<std::size_t>(r)] * y[static_cast<std::size_t>(r)];
+            xx += x[static_cast<std::size_t>(r)] * x[static_cast<std::size_t>(r)];
+        }
+        rho = xy / xx;
+        DoubleDouble squares(0.0);
+        for (Index r = 0; r < n; ++r)
+        {
+            const DoubleDouble value = y[static_cast<std::size_t>(r)] - rho * x[static_cast<std::size_t>(r)];
+            squares += value * value;
+        }
+        const double residual = DoubleDouble::sqrt(squares / xx).toDouble();
+        statistics.residual = norm > 0.0 ? residual / norm : residual;
+        if (residual <= target)
+        {
+            statistics.converged = true;
+            break;
+        }
+        if (step == kMaxRayleighSteps)
+        {
+            break;
+        }
+        if (lowest < rho && rho < highest)
+        {
+            mu = rho;
+        }
+        PentadiagonalKernels::factorise<DoubleDouble>(band, mu, pivminDD, factors);
+        PentadiagonalKernels::solve<DoubleDouble>(factors, x.data());
+        DoubleDouble length(0.0);
+        for (const DoubleDouble &value : x)
+        {
+            length += value * value;
+        }
+        length = DoubleDouble::sqrt(length);
+        for (DoubleDouble &value : x)
+        {
+            value /= length;
+        }
+        ++statistics.steps;
+    }
+    w = rho.toDouble();
+    for (Index r = 0; r < n; ++r)
+    {
+        z[r] = x[static_cast<std::size_t>(r)].toDouble();
+    }
+    return statistics;
+}
+
+InverseIteration::SeparatedStatistics InverseIteration::separated(double *z, Index ldz)
+{
+    m_w.assign(static_cast<std::size_t>(m_n), 0.0);
+    std::vector<Index> singles;
+    for (Index p = 0; p < m_n; ++p)
+    {
+        m_w[static_cast<std::size_t>(p)] =
+            m_lower[static_cast<std::size_t>(p)] +
+            0.5 * (m_upper[static_cast<std::size_t>(p)] - m_lower[static_cast<std::size_t>(p)]);
+    }
+    for (const Run &run : m_runs)
+    {
+        if (run.size() == 1)
+        {
+            singles.push_back(run.first);
+        }
+    }
+    SeparatedStatistics total;
+    const auto count = static_cast<Index>(singles.size());
+#pragma omp parallel for schedule(dynamic)
+    for (Index k = 0; k < count; ++k)
+    {
+        const Index p = singles[static_cast<std::size_t>(k)];
+        const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
+        double *column = z + p * ldz;
+        std::fill(column, column + m_n, 0.0);
+        double w = 0.0;
+        const VectorStatistics statistics = separatedVector(p, column + block.first, w);
+        m_w[static_cast<std::size_t>(p)] = w;
+#pragma omp critical(InverseIterationSeparated)
+        {
+            ++total.vectors;
+            total.steps += statistics.steps;
+            total.mostSteps = std::max(total.mostSteps, statistics.steps);
+            total.unconverged += statistics.converged ? 0 : 1;
+            total.worstResidual = std::max(total.worstResidual, statistics.residual);
+        }
+    }
+    return total;
+}
+
+std::vector<Index> InverseIteration::ascendingOrder(const std::vector<double> &w)
+{
+    std::vector<Index> order(w.size());
+    for (std::size_t k = 0; k < order.size(); ++k)
+    {
+        order[k] = static_cast<Index>(k);
+    }
+    std::stable_sort(order.begin(), order.end(), [&w](Index a, Index b) {
+        return w[static_cast<std::size_t>(a)] < w[static_cast<std::size_t>(b)];
+    });
+    return order;
 }
 
 }  // namespace EigenExa

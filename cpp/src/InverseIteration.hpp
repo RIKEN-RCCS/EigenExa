@@ -6,8 +6,9 @@
  *
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
  * (decision L1). Built step by step (optimisation.md, 6.4.5): so far the
- * splitting, the bisection and the grouping (steps S3 to S5); the vectors
- * and their distribution follow.
+ * splitting, the bisection, the grouping and, on one process, the vectors of
+ * the separated eigenvalues (steps S3 to S6); the groups and the
+ * distribution follow.
  *
  * Splitting (S5, L13). T is cut between rows i and i+1 where all three
  * couplings across the cut, e_i = T(i, i+1), f_i = T(i, i+2) and
@@ -73,6 +74,31 @@
  * iteration, is now a condition for choosing the block path (L7). All
  * processes have the same brackets (L5), so they get the same runs.
  *
+ * Separated eigenvalues (S6; optimisation.md, B3.4). The vector of a run of
+ * one position p, eigenvalue i of block B with bracket [lower, upper), is
+ * computed in B alone and is zero outside B's rows:
+ *  1. two steps of inverse iteration in double precision with T - sigma I,
+ *     sigma the bracket's midpoint, from the start vector of L10
+ *     (startValue(p, row), a hash of the position and the row of T, so that
+ *     the vector depends on T and p only), normalised after each;
+ *  2. Rayleigh quotient iteration in double-double: rho = z^T T z / z^T z;
+ *     stop when ||T z - rho z|| / ||z|| <= kRayleighResidual ||B||
+ *     (2^-96 ||B||; the iteration reaches about 2^-102 ||B||, the
+ *     double-double level); otherwise solve with T - mu I and normalise,
+ *     mu = rho if rho lies within the bracket widened by its width and
+ *     2 eps ||B|| on both sides (else mu stays: at first the midpoint), so
+ *     that the shift never leaves its eigenvalue. At most
+ *     kMaxRayleighSteps solves; a vector that does not reach the residual
+ *     is kept and counted (none in the tests). B3.4 did two solves always;
+ *     the residual test guards against a start vector nearly orthogonal to
+ *     the eigenvector (B3.7, 1b), and usually stops after two.
+ * The eigenvalue is the last rho, rounded to double; the vector is rounded
+ * to double. Since every vector is a function of T and p, the result does
+ * not depend on the numbers of processes and threads (L10).
+ *
+ * The order of the eigenvalues (L17): the positions sorted by eigenvalue,
+ * ties in the order of the positions (ascendingOrder()).
+ *
  * OpenMP: as DivideAndConquer (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
  * open their own regions.
@@ -83,6 +109,7 @@
 
 #include "EigenExa/Types.hpp"
 
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -105,6 +132,15 @@ protected:
      * the constant C of the band solve.
      */
     static constexpr double kGroupGap = 64.0;
+
+    /// The residual at which the Rayleigh quotient iteration stops, in units of ||B|| (S6): 2^-96.
+    static constexpr double kRayleighResidual = 0x1p-96;
+
+    /// The most solves in double-double for a separated eigenvalue (S6); about 2 are needed.
+    static constexpr int kMaxRayleighSteps = 6;
+
+    /// The seed of the start vectors (L10).
+    static constexpr std::uint64_t kStartSeed = 0x5EED5EED;
 
     /// A run of consecutive positions first .. end - 1 of one block: a separated eigenvalue (size 1) or a group.
     struct Run
@@ -210,6 +246,54 @@ protected:
     /// m_runs := the runs of every block, in positions of T (after bisect). Local: every process gets the same.
     void group();
 
+    /// How the vector of one separated eigenvalue went (S6).
+    struct VectorStatistics
+    {
+        int steps = 0;           ///< solves in double-double
+        bool converged = false;  ///< the residual reached kRayleighResidual ||B||
+        double residual = 0.0;   ///< ||T z - rho z|| / (||z|| ||B||) in double-double, before rounding
+    };
+
+    /// The statistics of all separated eigenvalues of one call of separated().
+    struct SeparatedStatistics
+    {
+        Index vectors = 0;
+        Index steps = 0;         ///< solves in double-double, all vectors
+        int mostSteps = 0;
+        Index unconverged = 0;
+        double worstResidual = 0.0;  ///< in units of ||B||, before rounding
+    };
+
+    /**
+     * @brief Element @p row of the start vector of position @p position
+     *        (L10): SplitMix64 of the seed, the position and the row (the
+     *        formula of the test matrices, TestMatrix::value), in [-1, 1).
+     */
+    static double startValue(Index position, Index row);
+
+    /**
+     * @brief The vector of the separated eigenvalue at position @p p (see
+     *        the file comment), in its block: @p z gets the block's rows
+     *        (block size entries), @p w its eigenvalue.
+     */
+    VectorStatistics separatedVector(Index p, double *z, double &w) const;
+
+    /**
+     * @brief S6, on this process alone: the vectors of all runs of one
+     *        position into column p of @p z (n x n, leading dimension
+     *        @p ldz; zero outside the block), their eigenvalues into m_w[p];
+     *        the columns of positions in groups are left as they are, and
+     *        their m_w are the brackets' midpoints (until S8, S9). On all
+     *        threads (after group).
+     */
+    SeparatedStatistics separated(double *z, Index ldz);
+
+    /**
+     * @brief The positions in the order of their eigenvalues @p w, ties in
+     *        the order of the positions (L17).
+     */
+    static std::vector<Index> ascendingOrder(const std::vector<double> &w);
+
     const ProcessGrid &m_grid;
     Index m_n = 0;
 
@@ -233,6 +317,9 @@ protected:
 
     /// The runs of all positions, block by block (after group; the same on every process).
     std::vector<Run> m_runs;
+
+    /// The eigenvalues of all positions, block by block (after separated; see there).
+    std::vector<double> m_w;
 
 public:
     /**
