@@ -88,6 +88,11 @@ add_executable(test_double_double test_double_double.cpp)
 target_link_libraries(test_double_double PRIVATE eigenexa_test_support)
 add_test(NAME double_double COMMAND test_double_double)
 
+# --- Quad-double numbers (src/QuadDouble.hpp; optimisation.md, 6.4, S7).
+add_executable(test_quad_double test_quad_double.cpp)
+target_link_libraries(test_quad_double PRIVATE eigenexa_test_support)
+add_test(NAME quad_double COMMAND test_quad_double)
+
 # --- The kernels of route P on the pentadiagonal T (src/PentadiagonalKernels.hpp;
 # optimisation.md, 6.4, S2): against LAPACK (DSYEVD, DGBTRF, DGBTRS), in double
 # and double-double. One process (the reduction of the test matrices needs MPI).

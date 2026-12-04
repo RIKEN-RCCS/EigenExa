@@ -1,7 +1,8 @@
 /**
  * @file test_pentadiagonal_kernels.cpp
  * @brief Tests of the kernels of route P (src/PentadiagonalKernels.hpp;
- *        optimisation.md, 6.4, step S2), in double and in double-double.
+ *        optimisation.md, 6.4, steps S2 and S7), in double, in double-double
+ *        and in quad-double.
  *
  * On every matrix of TestBands::all (23 kinds of T, reduced and direct) for
  * n = 1, 2, 3, 7, 64, 200, on one process (the reduction needs MPI), with
@@ -9,32 +10,34 @@
  *  1. count: below the smallest eigenvalue 0, above the largest n, and at
  *     the midpoint of every gap wider than 1e3 n eps ||T|| between two
  *     eigenvalues (LAPACK's DSYEVD of the dense T) exactly the number of
- *     eigenvalues below; in double and in double-double;
+ *     eigenvalues below; in double, double-double and quad-double;
  *  2. factorise and solve, at up to 8 of these midpoints and at -2 ||T||
  *     (well conditioned), right-hand side b from a hash:
  *     - backward error ||b - (T - x I) y||_inf / (||T - x I||_inf ||y||_inf
  *       + ||b||_inf), the residual formed in the solve's own precision:
- *       at most 16 eps in double, 16 u_dd = 16 2^-106 in double-double;
+ *       at most 16 eps in double, 16 u_dd = 16 2^-106 in double-double,
+ *       16 u_qd = 16 2^-209 (QD's eps) in quad-double;
  *     - agreement with LAPACK's band solver (DGBTRF, DGBTRS) in double:
  *       ||y - y_LAPACK||_inf / ||y_LAPACK||_inf at most 32 n eps kappa, with
  *       kappa = max_i |lambda_i - x| / min_i |lambda_i - x| (the condition
- *       number of T - x I); for both solves of the kernels;
+ *       number of T - x I); for all three solves of the kernels;
  *  3. inverse iteration: two solves with x = lambda_k (LAPACK's eigenvalue,
  *     k = first, middle, last) and one factorisation, normalised:
- *     ||T y - lambda_k y||_2 at most 64 eps ||T|| in double and in
- *     double-double (x is accurate only to double precision; one step from
+ *     ||T y - lambda_k y||_2 at most 64 eps ||T|| in double, double-double
+ *     and quad-double (x is accurate only to double precision; one step from
  *     a random start is not enough at small n, where the start can be
  *     almost orthogonal to the eigenvector); skipped for T = 0. The identity
  *     with x = 1 (every pivot exactly zero, replaced by pivmin) gives a
  *     finite y.
- * The solves use pivmin = 2 u ||T||, u the unit roundoff of their precision:
+ * The solves use pivmin = 2 u ||T||, u the unit roundoff of their precision
+ * (for quad-double u_qd = 2^-209):
  * a pivot that is exactly zero is replaced by it, a perturbation that enters
  * the backward error.
  *  4. apply and rayleigh against the dense product: |T z - (T z)_dense|
  *     entry by entry at most 8 eps ||T|| ||z||_inf; z^T T z within
  *     8 n eps ||T|| ||z||_2^2 and z^T z exactly the sum of squares formed in
- *     the same order; in double-double the same quantities agree with the
- *     double ones within these bounds.
+ *     the same order; in double-double and quad-double the same quantities
+ *     agree with the double ones within these bounds.
  * Rank 0 prints the worst value of every measure. Returns 0 if all checks
  * pass.
  */
@@ -43,6 +46,7 @@
 #include "Lapack.hpp"
 #include "PentadiagonalKernels.hpp"
 #include "ProcessGrid.hpp"
+#include "QuadDouble.hpp"
 #include "TestBands.hpp"
 #include "TestMatrix.hpp"
 
@@ -82,13 +86,14 @@ private:
 
     static constexpr double kEps = std::numeric_limits<double>::epsilon();
     static constexpr double kUnitDD = 0x1p-106;
+    static constexpr double kUnitQD = 0x1p-209;
 
     /// The worst values over all matrices, for the summary.
     struct Worst
     {
-        double backwardDouble = 0.0, backwardDD = 0.0;  // in eps and u_dd
-        double lapackDouble = 0.0, lapackDD = 0.0;      // in units of n eps kappa
-        double inverseDouble = 0.0, inverseDD = 0.0;    // in units of eps ||T||
+        double backwardDouble = 0.0, backwardDD = 0.0, backwardQD = 0.0;  // in eps, u_dd and u_qd
+        double lapackDouble = 0.0, lapackDD = 0.0, lapackQD = 0.0;        // in units of n eps kappa
+        double inverseDouble = 0.0, inverseDD = 0.0, inverseQD = 0.0;     // in units of eps ||T||
         double apply = 0.0, rayleigh = 0.0;             // in their bounds' units
         int counts = 0, solves = 0;
     };
@@ -177,10 +182,11 @@ private:
         {
             wrong += Kernels::count<double>(band.view(), x, pivmin) != expected;
             wrong += Kernels::count<DoubleDouble>(band.view(), DoubleDouble(x), DoubleDouble(pivmin)) != expected;
+            wrong += Kernels::count<QuadDouble>(band.view(), QuadDouble(x), QuadDouble(pivmin)) != expected;
         }
-        m_worst.counts += static_cast<int>(2 * shifts.size());
+        m_worst.counts += static_cast<int>(3 * shifts.size());
         Checks::check(wrong == 0, band.name + ", n = " + std::to_string(n) + ": " + std::to_string(wrong) +
-                                      " wrong counts of " + std::to_string(2 * shifts.size()));
+                                      " wrong counts of " + std::to_string(3 * shifts.size()));
     }
 
     // ---- 2. Solves ------------------------------------------------------------------
@@ -238,12 +244,24 @@ private:
 
     static double toDouble(double x) { return x; }
     static double toDouble(const DoubleDouble &x) { return x.toDouble(); }
+    static double toDouble(const QuadDouble &x) { return x.toDouble(); }
 
-    /// The unit roundoff of Real: eps / 2 for double, 2^-106 for double-double.
+    /// The unit roundoff of Real: eps / 2 for double, 2^-106 for double-double, 2^-209 (QD's eps) for quad-double.
     template <class Real>
     static double unitRoundoff()
     {
-        return std::is_same_v<Real, double> ? 0.5 * kEps : kUnitDD;
+        if constexpr (std::is_same_v<Real, double>)
+        {
+            return 0.5 * kEps;
+        }
+        else if constexpr (std::is_same_v<Real, DoubleDouble>)
+        {
+            return kUnitDD;
+        }
+        else
+        {
+            return kUnitQD;
+        }
     }
 
     /**
@@ -313,13 +331,17 @@ private:
             const std::string where = where0 + format(", x = %.6g", x);
             const std::vector<double> yDouble = kernelSolve<double>(band, x, b, tNorm);
             const std::vector<DoubleDouble> yDD = kernelSolve<DoubleDouble>(band, x, b, tNorm);
+            const std::vector<QuadDouble> yQD = kernelSolve<QuadDouble>(band, x, b, tNorm);
 
             const double backwardDouble = backwardError<double>(band, x, b, yDouble, tNorm) / kEps;
             const double backwardDD = backwardError<DoubleDouble>(band, x, b, yDD, tNorm) / kUnitDD;
+            const double backwardQD = backwardError<QuadDouble>(band, x, b, yQD, tNorm) / kUnitQD;
             Checks::check(backwardDouble <= 16.0, where + format(": backward error %.2f eps", backwardDouble));
             Checks::check(backwardDD <= 16.0, where + format(": backward error %.2f u_dd (double-double)", backwardDD));
+            Checks::check(backwardQD <= 16.0, where + format(": backward error %.2f u_qd (quad-double)", backwardQD));
             m_worst.backwardDouble = std::max(m_worst.backwardDouble, backwardDouble);
             m_worst.backwardDD = std::max(m_worst.backwardDD, backwardDD);
+            m_worst.backwardQD = std::max(m_worst.backwardQD, backwardQD);
 
             // Agreement with LAPACK, in units of n eps kappa.
             double nearest = HUGE_VAL, farthest = 0.0;
@@ -330,20 +352,24 @@ private:
             }
             const double kappa = nearest > 0.0 ? farthest / nearest : HUGE_VAL;
             const std::vector<double> yLapack = lapackSolve(band, x, b);
-            double differenceDouble = 0.0, differenceDD = 0.0, scale = 0.0;
+            double differenceDouble = 0.0, differenceDD = 0.0, differenceQD = 0.0, scale = 0.0;
             for (Index i = 0; i < n; ++i)
             {
                 const double reference = yLapack[static_cast<std::size_t>(i)];
                 differenceDouble = std::max(differenceDouble, std::abs(yDouble[static_cast<std::size_t>(i)] - reference));
                 differenceDD = std::max(differenceDD, std::abs(yDD[static_cast<std::size_t>(i)].toDouble() - reference));
+                differenceQD = std::max(differenceQD, std::abs(yQD[static_cast<std::size_t>(i)].toDouble() - reference));
                 scale = std::max(scale, std::abs(reference));
             }
             const double unit = static_cast<double>(n) * kEps * kappa * scale;
             const double lapackDouble = differenceDouble / unit, lapackDD = differenceDD / unit;
+            const double lapackQD = differenceQD / unit;
             Checks::check(lapackDouble <= 32.0, where + format(": against LAPACK %.2f n eps kappa", lapackDouble));
             Checks::check(lapackDD <= 32.0, where + format(": against LAPACK %.2f n eps kappa (double-double)", lapackDD));
+            Checks::check(lapackQD <= 32.0, where + format(": against LAPACK %.2f n eps kappa (quad-double)", lapackQD));
             m_worst.lapackDouble = std::max(m_worst.lapackDouble, lapackDouble);
             m_worst.lapackDD = std::max(m_worst.lapackDD, lapackDD);
+            m_worst.lapackQD = std::max(m_worst.lapackQD, lapackQD);
             ++m_worst.solves;
         }
     }
@@ -387,12 +413,16 @@ private:
             const std::string where = band.name + ", n = " + std::to_string(n) + ", k = " + std::to_string(k);
             const double residualDouble = inverseIterationResidual<double>(band, lambda, tNorm) / scale;
             const double residualDD = inverseIterationResidual<DoubleDouble>(band, lambda, tNorm) / scale;
+            const double residualQD = inverseIterationResidual<QuadDouble>(band, lambda, tNorm) / scale;
             Checks::check(std::isfinite(residualDouble) && residualDouble <= 64.0,
                           where + format(": inverse iteration residual %.2f eps ||T||", residualDouble));
             Checks::check(std::isfinite(residualDD) && residualDD <= 64.0,
                           where + format(": inverse iteration residual %.2f eps ||T|| (double-double)", residualDD));
+            Checks::check(std::isfinite(residualQD) && residualQD <= 64.0,
+                          where + format(": inverse iteration residual %.2f eps ||T|| (quad-double)", residualQD));
             m_worst.inverseDouble = std::max(m_worst.inverseDouble, residualDouble);
             m_worst.inverseDD = std::max(m_worst.inverseDD, residualDD);
+            m_worst.inverseQD = std::max(m_worst.inverseQD, residualQD);
         }
     }
 
@@ -412,6 +442,8 @@ private:
         Kernels::apply<double>(band.view(), z.data(), tz.data());
         std::vector<DoubleDouble> zDD(z.begin(), z.end()), tzDD(static_cast<std::size_t>(n));
         Kernels::apply<DoubleDouble>(band.view(), zDD.data(), tzDD.data());
+        std::vector<QuadDouble> zQD(z.begin(), z.end()), tzQD(static_cast<std::size_t>(n));
+        Kernels::apply<QuadDouble>(band.view(), zQD.data(), tzQD.data());
 
         double zMax = 0.0, zz = 0.0, zTzDense = 0.0, applyWorst = 0.0;
         for (Index i = 0; i < n; ++i)
@@ -429,6 +461,8 @@ private:
             applyWorst = std::max(applyWorst, std::abs(tz[static_cast<std::size_t>(i)] - product) / applyUnit);
             applyWorst = std::max(applyWorst,
                                   std::abs(tzDD[static_cast<std::size_t>(i)].toDouble() - product) / applyUnit);
+            applyWorst = std::max(applyWorst,
+                                  std::abs(tzQD[static_cast<std::size_t>(i)].toDouble() - product) / applyUnit);
             zz += z[static_cast<std::size_t>(i)] * z[static_cast<std::size_t>(i)];
             zTzDense += z[static_cast<std::size_t>(i)] * product;
         }
@@ -438,14 +472,19 @@ private:
         Kernels::rayleigh<double>(band.view(), z.data(), zTz, zzKernel);
         DoubleDouble zTzDD, zzDD;
         Kernels::rayleigh<DoubleDouble>(band.view(), zDD.data(), zTzDD, zzDD);
+        QuadDouble zTzQD, zzQD;
+        Kernels::rayleigh<QuadDouble>(band.view(), zQD.data(), zTzQD, zzQD);
         const double rayleighUnit = 8.0 * static_cast<double>(n) * kEps *
                                     std::max(tNorm, std::numeric_limits<double>::min()) * zz;
-        const double rayleighWorst = std::max(std::abs(zTz - zTzDense), std::abs(zTzDD.toDouble() - zTzDense)) /
+        const double rayleighWorst = std::max({std::abs(zTz - zTzDense), std::abs(zTzDD.toDouble() - zTzDense),
+                                               std::abs(zTzQD.toDouble() - zTzDense)}) /
                                      rayleighUnit;
         Checks::check(rayleighWorst <= 1.0, where + format(": z^T T z %.2f of the bound", rayleighWorst));
         Checks::check(zzKernel == zz, where + ": z^T z differs from the sum of squares");
         Checks::check(std::abs(zzDD.toDouble() - zz) <= static_cast<double>(n) * kEps * zz,
                       where + ": z^T z in double-double");
+        Checks::check(std::abs(zzQD.toDouble() - zz) <= static_cast<double>(n) * kEps * zz,
+                      where + ": z^T z in quad-double");
         m_worst.apply = std::max(m_worst.apply, applyWorst);
         m_worst.rayleigh = std::max(m_worst.rayleigh, rayleighWorst);
     }
@@ -455,25 +494,27 @@ private:
     {
         const Band band = TestBands::direct("identity", 7);
         const double tNorm = 1.0;
-        for (const bool doubleDouble : {false, true})
+        bool finite = true;
+        for (const double value : kernelSolve<double>(band, 1.0, hashVector(7, 31), tNorm))
         {
-            bool finite = true;
-            if (doubleDouble)
-            {
-                for (const DoubleDouble &value : kernelSolve<DoubleDouble>(band, 1.0, hashVector(7, 31), tNorm))
-                {
-                    finite = finite && std::isfinite(value.hi) && std::isfinite(value.lo);
-                }
-            }
-            else
-            {
-                for (const double value : kernelSolve<double>(band, 1.0, hashVector(7, 31), tNorm))
-                {
-                    finite = finite && std::isfinite(value);
-                }
-            }
-            Checks::check(finite, std::string("identity, x = 1: not finite") + (doubleDouble ? " (double-double)" : ""));
+            finite = finite && std::isfinite(value);
         }
+        Checks::check(finite, "identity, x = 1: not finite");
+        finite = true;
+        for (const DoubleDouble &value : kernelSolve<DoubleDouble>(band, 1.0, hashVector(7, 31), tNorm))
+        {
+            finite = finite && std::isfinite(value.hi) && std::isfinite(value.lo);
+        }
+        Checks::check(finite, "identity, x = 1: not finite (double-double)");
+        finite = true;
+        for (const QuadDouble &value : kernelSolve<QuadDouble>(band, 1.0, hashVector(7, 31), tNorm))
+        {
+            for (const double component : value.x)
+            {
+                finite = finite && std::isfinite(component);
+            }
+        }
+        Checks::check(finite, "identity, x = 1: not finite (quad-double)");
         Checks::check(Kernels::count<double>(band.view(), 1.0, solvePivmin<double>(tNorm)) == 0,
                       "identity, x = 1: count not 0");
     }
@@ -506,14 +547,14 @@ public:
         }
         if (rank == 0)
         {
-            std::printf("%d counts, %d solves (each in double and double-double); worst values:\n", m_worst.counts,
-                        m_worst.solves);
-            std::printf("  backward error of the solves   %6.2f eps   %6.2f u_dd      (bounds 16, 16)\n",
-                        m_worst.backwardDouble, m_worst.backwardDD);
-            std::printf("  against LAPACK's band solver   %6.3f n eps kappa, %6.3f (double-double)   (bound 32)\n",
-                        m_worst.lapackDouble, m_worst.lapackDD);
-            std::printf("  inverse iteration residual     %6.2f eps ||T||, %6.2f (double-double)   (bound 64)\n",
-                        m_worst.inverseDouble, m_worst.inverseDD);
+            std::printf("%d counts, %d solves (each in double, double-double and quad-double); worst values:\n",
+                        m_worst.counts, m_worst.solves);
+            std::printf("  backward error of the solves   %6.2f eps   %6.2f u_dd   %6.2f u_qd   (bounds 16)\n",
+                        m_worst.backwardDouble, m_worst.backwardDD, m_worst.backwardQD);
+            std::printf("  against LAPACK's band solver   %6.3f, %6.3f, %6.3f n eps kappa   (bound 32)\n",
+                        m_worst.lapackDouble, m_worst.lapackDD, m_worst.lapackQD);
+            std::printf("  inverse iteration residual     %6.2f, %6.2f, %6.2f eps ||T||   (bound 64)\n",
+                        m_worst.inverseDouble, m_worst.inverseDD, m_worst.inverseQD);
             std::printf("  apply, z^T T z                 %6.3f, %6.3f of their bounds\n", m_worst.apply,
                         m_worst.rayleigh);
         }

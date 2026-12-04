@@ -5,9 +5,10 @@
  *        factors, and T z (library-internal; optimisation.md, 6.4, L4,
  *        step S2).
  *
- * Every kernel is a template over the number type Real, double or
- * DoubleDouble (L3): the same code computes in double precision (bisection,
- * starting vectors) and in double-double (the Rayleigh quotient iteration).
+ * Every kernel is a template over the number type Real, double,
+ * DoubleDouble (L3) or QuadDouble (L14): the same code computes in double
+ * precision (bisection, starting vectors), in double-double (the Rayleigh
+ * quotient iteration) and in quad-double (the 212-bit path, step S8).
  * These are the plain kernels of L4, one shift at a time, written for
  * clarity; batched versions (several shifts at once) follow in step S9 and
  * must give the same bits.
@@ -49,6 +50,7 @@
 #pragma once
 
 #include "DoubleDouble.hpp"
+#include "QuadDouble.hpp"
 
 #include "EigenExa/Types.hpp"
 
@@ -118,9 +120,10 @@ private:
 public:
     PentadiagonalKernels() = delete;
 
-    /// |x| for both number types.
+    /// |x| for the number types.
     static double magnitude(double x) { return std::abs(x); }
     static DoubleDouble magnitude(const DoubleDouble &x) { return DoubleDouble::abs(x); }
+    static QuadDouble magnitude(const QuadDouble &x) { return QuadDouble::abs(x); }
 
     /**
      * @brief Gaussian elimination of T - x I (see the file comment).
