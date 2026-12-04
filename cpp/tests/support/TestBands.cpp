@@ -34,11 +34,92 @@ std::vector<double> TestBands::Band::subdiagonals(Index lde) const
 
 std::vector<std::string> TestBands::directKinds()
 {
-    return {"random", "tridiagonal", "split", "deflating", "clustered", "glued", "identity", "zero diagonal"};
+    return {"random", "tridiagonal", "split",         "deflating", "clustered",
+            "glued",  "identity",    "zero diagonal", "sawtooth",  "dimerised"};
+}
+
+std::vector<double> TestBands::dimerisedDiagonal(Index peaks, bool fallingEnd)
+{
+    constexpr int kPeak = 30, kHalf = 22, kRaise = 10;
+    std::vector<double> d;
+    for (int t = 0; t < kPeak; ++t)
+    {
+        d.push_back(t);  // rising end
+    }
+    for (Index valley = 0; valley + 1 < peaks; ++valley)
+    {
+        d.push_back(kPeak);
+        for (int t = 1; t <= kHalf; ++t)
+        {
+            d.push_back(kPeak - t + (t == kHalf && valley % 2 == 0 ? kRaise : 0));
+        }
+        for (int t = kHalf - 1; t >= 1; --t)
+        {
+            d.push_back(kPeak - t);
+        }
+    }
+    d.push_back(kPeak);
+    if (fallingEnd)
+    {
+        for (int t = 1; t <= kPeak; ++t)
+        {
+            d.push_back(kPeak - t);
+        }
+    }
+    return d;
+}
+
+TestBands::Band TestBands::withUnitCouplings(const std::string &name, const std::vector<double> &d)
+{
+    Band band;
+    band.name = name;
+    band.n = static_cast<Index>(d.size());
+    band.d = d;
+    band.e.assign(d.size(), 1.0);
+    if (!d.empty())
+    {
+        band.e.back() = 0.0;
+    }
+    band.f.assign(d.size(), 0.0);
+    band.lambda = eigenvalues(band);
+    return band;
+}
+
+TestBands::Band TestBands::sawtooth(Index m, Index k)
+{
+    std::vector<double> d(static_cast<std::size_t>(2 * m * k + 1));
+    for (std::size_t i = 0; i < d.size(); ++i)
+    {
+        d[i] = static_cast<double>(m - std::abs(static_cast<Index>(i) % (2 * m) - m));
+    }
+    return withUnitCouplings("sawtooth " + std::to_string(m) + " x " + std::to_string(k), d);
+}
+
+TestBands::Band TestBands::dimerised(Index peaks)
+{
+    return withUnitCouplings("dimerised " + std::to_string(peaks) + " peaks", dimerisedDiagonal(peaks, true));
 }
 
 TestBands::Band TestBands::direct(const std::string &kind, Index n)
 {
+    if (kind == "sawtooth" || kind == "dimerised")
+    {
+        std::vector<double> d;
+        if (kind == "sawtooth")
+        {
+            constexpr Index kHalf = 30;
+            for (Index i = 0; i < n; ++i)
+            {
+                d.push_back(static_cast<double>(kHalf - std::abs(i % (2 * kHalf) - kHalf)));
+            }
+        }
+        else
+        {
+            d = dimerisedDiagonal(n / 45 + 2, false);
+            d.resize(static_cast<std::size_t>(n));
+        }
+        return withUnitCouplings(kind, d);
+    }
     constexpr std::uint64_t kSeed = 2;
     constexpr Index kLeaf = 64;   // the D&C's leaf size
     constexpr Index kGlued = 21;  // block of the glued kind

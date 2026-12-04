@@ -104,11 +104,17 @@ add_test(NAME pentadiagonal_kernels
 set_tests_properties(pentadiagonal_kernels PROPERTIES PROCESSORS 1 ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 600)
 
 # --- Route P's stage (src/InverseIteration.hpp; optimisation.md, 6.4), part
-# by part: so far the bisection (S3). Also with 3 threads on one process and
-# 2 threads on each of 6 processes (the brackets must not change).
+# by part: so far up to the 212-bit path and its safety net (S3 to S8). Also
+# with 3 threads on one process and 2 threads on each of 6 processes (the
+# results must not change).
 add_executable(test_inverse_iteration test_inverse_iteration.cpp)
 target_link_libraries(test_inverse_iteration PRIVATE eigenexa_test_support)
 eigenexa_add_mpi_test(inverse_iteration test_inverse_iteration)
+# The whole adversarial matrices of B3.7 1e (sawtooth 30 x 8, dimerised 24 peaks): minutes, one process.
+add_test(NAME inverse_iteration.adversarial
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_inverse_iteration> ${MPIEXEC_POSTFLAGS} --adversarial)
+set_tests_properties(inverse_iteration.adversarial PROPERTIES PROCESSORS 1 TIMEOUT 1800)
 add_test(NAME inverse_iteration.np1.threads3
          COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
                  ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_inverse_iteration> ${MPIEXEC_POSTFLAGS})

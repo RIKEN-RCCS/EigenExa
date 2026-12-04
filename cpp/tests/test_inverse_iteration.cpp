@@ -3,7 +3,8 @@
  * @brief Tests of route P's stage (src/InverseIteration.hpp; optimisation.md,
  *        6.4), part by part as the stage is built: so far the splitting,
  *        the bisection, the grouping, and on one process the separated
- *        eigenvalues and the groups in 212 bits (steps S3 to S8a).
+ *        eigenvalues and the groups in 212 bits with the safety net (steps
+ *        S3 to S8b).
  *
  * The test class derives from InverseIteration: the stage's parts and
  * buffers are its protected members.
@@ -54,14 +55,13 @@
  * neighbours i, i+1 are in the same run exactly when their brackets are at
  * most kGroupGap eps ||B|| apart.
  *
- * The vectors (S6, S8a), on the same T and grids (every process computes
+ * The vectors (S6, S8), on the same T and grids (every process computes
  * all vectors, as the stage on one process): those of the separated
  * eigenvalues (separated()) and those of the groups, every group in 212 bits
  * (grouped()); measured against the unsplit T as the stage test of the
  * eigensolvers measures them (test_band_eigensolver, A0.1f), first over the
- * separated eigenvalues alone, then over all vectors but those that S8a
- * leaves to the safety net (S8b; their columns are zero, and they are
- * listed):
+ * separated eigenvalues alone, then over all vectors (the sub-groups of the
+ * safety net found are listed):
  *  - worst residual max ||T z_j - w_j z_j||_2 / ||T||_F at most 8e-15, worst
  *    pair max |z_i^T z_j - delta_ij| at most 5e-14 (A0.1f's tolerances),
  *    with the sums in double-double (measure(): in double precision a dot
@@ -72,6 +72,14 @@
  *    double-double; for the groups max(kStopAngle d, 2^-205 ||B||) in
  *    quad-double);
  *  - the same bits with one thread, and on every process.
+ * With the argument "--adversarial" (CTest inverse_iteration.adversarial,
+ * one process): instead of all the above, the whole adversarial matrices of
+ * B3.7 1e, sawtooth 30 x 8 (n = 481) and dimerised 24 peaks (n = 1073),
+ * grid order C, all checks but the run with one thread: their clusters
+ * below quad-double's grouping gap go to the safety net, the dimerised
+ * one's only after absorbing neighbours for its margin (Q24 (a)); the
+ * sub-groups found are printed. (Their isolation counts in quad-double far
+ * below 2^-88 ||B||: minutes, not seconds.)
  * At n = 200 (grid order C) the D&C runs on the same T (on one process),
  * measured the same way over all its vectors, for the table of rank 0; the
  * work of the 212-bit path per vector is summed over all T and printed.
@@ -99,6 +107,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <string>
@@ -177,7 +186,8 @@ private:
     static std::vector<std::string> m_names;
     static int m_groupingCases;
     static std::map<std::string, Accuracy> m_accuracy;
-    static std::vector<std::string> m_close;
+    static std::vector<std::string> m_nets;
+    static bool m_adversarial;  ///< "--adversarial": the whole adversarial matrices only
 
     static std::string format(const char *pattern, double value)
     {
@@ -570,23 +580,20 @@ public:
         Checks::check(pair <= kWorstPairTolerance,
                       where + format(": worst pair of the separated eigenvalues %.2e", pair));
 
-        // S8a: the groups in 212 bits; then all vectors.
+        // S8: the groups in 212 bits with the safety net; then all vectors.
         const GroupStatistics groups = stage.grouped(z.data(), n);
         const std::vector<double> wAll = stage.m_w;
-        std::vector<Index> all;  // the columns computed: all but those left for the safety net (zero)
+        std::vector<Index> all(static_cast<std::size_t>(n));
         for (Index j = 0; j < n; ++j)
         {
-            const double *zj = z.data() + j * n;
-            if (std::any_of(zj, zj + n, [](double value) { return value != 0.0; }))
-            {
-                all.push_back(j);
-            }
+            all[static_cast<std::size_t>(j)] = j;
         }
-        Checks::check(static_cast<Index>(all.size()) == n - groups.close,
-                      where + ": zero columns other than those left for the safety net");
-        if (groups.close > 0 && grid.order() == GridOrder::ColumnMajor)
+        if (groups.nets > 0 && grid.order() == GridOrder::ColumnMajor)
         {
-            m_close.push_back(band.name + " (n = " + std::to_string(n) + "): " + std::to_string(groups.close));
+            m_nets.push_back(band.name + " (n = " + std::to_string(n) + "): " + std::to_string(groups.nets) +
+                             " sub-groups, " + std::to_string(groups.netVectors) + " vectors, largest " +
+                             std::to_string(groups.largestNet) + ", " + std::to_string(groups.absorbed) +
+                             " absorbed, " + std::to_string(groups.netSteps) + " steps at most");
         }
         double residualAll = 0.0, pairAll = 0.0;
         measure(view, z.data(), n, wAll.data(), all, residualAll, pairAll);
@@ -595,7 +602,7 @@ public:
         Checks::check(pairAll <= kWorstPairTolerance, where + format(": worst pair of all vectors %.2e", pairAll));
         Checks::check(groups.unconverged == 0, where + ": " + std::to_string(groups.unconverged) +
                                                    " vectors in 212 bits did not reach their residual");
-        Checks::check(groups.vectors + groups.close == n - static_cast<Index>(singles.size()),
+        Checks::check(groups.vectors + groups.netVectors == n - static_cast<Index>(singles.size()),
                       where + ": vectors of the groups missing");
 
         // Eigenvalues: in the order of ascendingOrder(), against DSYEVD's of the same rank.
@@ -617,15 +624,18 @@ public:
                                                        " vectors did not reach the residual in double-double");
         Checks::check(statistics.vectors == static_cast<Index>(singles.size()), where + ": vectors missing");
 
-        // The same bits with one thread, and on every process.
-        std::vector<double> zAlone(static_cast<std::size_t>(n * n), 0.0);
-        const int threads = omp_get_max_threads();
-        omp_set_num_threads(1);
-        stage.separated(zAlone.data(), n);
-        stage.grouped(zAlone.data(), n);
-        omp_set_num_threads(threads);
-        Checks::check(Checks::sameBits(stage.m_w, wAll) && Checks::sameBits(z, zAlone),
-                      where + ": eigenvalues or vectors differ with one thread");
+        // The same bits with one thread (not for the adversarial matrices: their time), and on every process.
+        if (!m_adversarial)
+        {
+            std::vector<double> zAlone(static_cast<std::size_t>(n * n), 0.0);
+            const int threads = omp_get_max_threads();
+            omp_set_num_threads(1);
+            stage.separated(zAlone.data(), n);
+            stage.grouped(zAlone.data(), n);
+            omp_set_num_threads(threads);
+            Checks::check(Checks::sameBits(stage.m_w, wAll) && Checks::sameBits(z, zAlone),
+                          where + ": eigenvalues or vectors differ with one thread");
+        }
         std::vector<double> zRoot = z;
         std::vector<double> wRoot = wAll;
         MPI_Bcast(zRoot.data(), static_cast<int>(n * n), MPI_DOUBLE, 0, grid.comm());
@@ -835,6 +845,20 @@ public:
         int provided = MPI_THREAD_SINGLE;
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
         MPI_Comm_rank(MPI_COMM_WORLD, &m_rank);
+        for (int i = 1; i < argc; ++i)
+        {
+            m_adversarial = m_adversarial || std::strcmp(argv[i], "--adversarial") == 0;
+        }
+        if (m_adversarial)
+        {
+            // The whole adversarial matrices of B3.7 1e (prototype/adversary.py), on one grid order.
+            const ProcessGrid grid(MPI_COMM_WORLD, GridOrder::ColumnMajor);
+            for (const Band &band : {TestBands::sawtooth(30, 8), TestBands::dimerised(24)})
+            {
+                checkBand(grid, band, band.name + ", n = " + std::to_string(band.n));
+            }
+        }
+        else
         {
             const ProcessGrid alone(MPI_COMM_SELF, GridOrder::ColumnMajor);
             for (const Index n : {1, 2, 3, 7, 64, 200})
@@ -900,8 +924,9 @@ public:
                         static_cast<long long>(g.quadDoubleVectors), static_cast<long long>(g.factorisationsQD),
                         static_cast<long long>(g.widenings), g.mostSteps, static_cast<long long>(g.unconverged),
                         m_worst.residualAll, m_worst.pairAll);
-            std::printf("  positions left for the safety net (S8b), grid order C:%s\n", m_close.empty() ? " none" : "");
-            for (const std::string &text : m_close)
+            std::printf("  the safety net (%lld positions not isolated), grid order C:%s\n",
+                        static_cast<long long>(g.notIsolated), m_nets.empty() ? " none" : "");
+            for (const std::string &text : m_nets)
             {
                 std::printf("    %s\n", text.c_str());
             }
@@ -928,7 +953,8 @@ std::map<std::string, InverseIterationTest::Groups> InverseIterationTest::m_grou
 std::vector<std::string> InverseIterationTest::m_names;
 int InverseIterationTest::m_groupingCases = 0;
 std::map<std::string, InverseIterationTest::Accuracy> InverseIterationTest::m_accuracy;
-std::vector<std::string> InverseIterationTest::m_close;
+std::vector<std::string> InverseIterationTest::m_nets;
+bool InverseIterationTest::m_adversarial = false;
 
 }  // namespace EigenExa::Testing
 

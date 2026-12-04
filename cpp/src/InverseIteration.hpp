@@ -7,8 +7,8 @@
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
  * (decision L1). Built step by step (optimisation.md, 6.4.5): so far the
  * splitting, the bisection, the grouping and, on one process, the vectors of
- * the separated eigenvalues and of the groups in 212 bits (steps S3 to S8a);
- * the safety net, the block path and the distribution follow.
+ * the separated eigenvalues and of the groups in 212 bits with the safety net
+ * (steps S3 to S8b); the block path and the distribution follow.
  *
  * Splitting (S5, L13). T is cut between rows i and i+1 where all three
  * couplings across the cut, e_i = T(i, i+1), f_i = T(i, i+2) and
@@ -112,10 +112,9 @@
  * enters (L10), and no gather is needed (L15 planned rounds with gathers;
  * the margin test makes them unnecessary). Below kIsolationFloor ||B||
  * (2^-154 ||B||, a quarter of quad-double's grouping gap) a position that is
- * not isolated belongs to the safety net (S8b); until then its column stays
- * zero (and is counted). Exact double eigenvalues occur: a pentadiagonal T
- * with f != 0 can have eigenvalues of multiplicity 2 (zero diagonal, n = 3:
- * -1, -1, 2).
+ * not isolated belongs to the safety net (below). Exact double eigenvalues
+ * occur: a pentadiagonal T with f != 0 can have eigenvalues of multiplicity
+ * 2 (zero diagonal, n = 3: -1, -1, 2).
  * Then the vector, as the separated ones zero outside B's rows:
  *  - d >= kRefineGap ||B|| (2^-80 ||B||): residual inverse iteration. The
  *    interval is narrowed with double-double counts to kRefineNarrowing d
@@ -123,14 +122,49 @@
  *    in double-double at its midpoint; then x := x - M^-1 (T x - rho x) with
  *    T x, rho and the residual in quad-double, the solve in double-double.
  *    Each step contracts by about (|lambda - sigma| + c u_dd ||B||) / d;
- *  - d < kRefineGap ||B||: Rayleigh quotient iteration in quad-double from
- *    the midpoint, the shift following rho while it lies within the
- *    interval widened by min(w, d/4) (nearer to eigenvalue i than to any
- *    other);
+ *  - d < kRefineGap ||B||: the interval narrowed to kRefineNarrowing d
+ *    (with quad-double counts below kIsolationLimit ||B||), then Rayleigh
+ *    quotient iteration in quad-double from its midpoint, the shift
+ *    following rho while it lies within the interval widened by its width
+ *    (nearer to eigenvalue i than to any other). Without the narrowing the
+ *    midpoint of the isolation's interval (w about d) can lie as near to a
+ *    neighbour as to eigenvalue i, and the iteration need not converge
+ *    (found in S8b on the adversarial T);
  *  - both from the start vector of L10 in quad-double, until ||T x - rho x||
  *    / ||x|| <= max(kStopAngle d, 2^-205 ||B||) (an angle of 2^-58 to the
  *    eigenvector; at most kMaxSteps212 solves).
  * The eigenvalue is the last rho, rounded to double.
+ *
+ * The safety net (S8b; L16; Q24, Q26; optimisation.md, B3.7, 1e). Within a
+ * group, after the isolation of all its positions:
+ *  1. sub-groups: consecutive intervals are joined while the next one's
+ *     upper end lies within kNetGap ||B|| of the last one's lower end (their
+ *     eigenvalues closer than quad-double separates, judged by distance even
+ *     where the counts split them); a position not isolated that is still
+ *     alone is joined to its nearer neighbour;
+ *  2. margins (Q24 (a)): a sub-group [lo, hi) of width W gets the shift
+ *     sigma = lo - delta, delta = max(4 W, 16 2^-212 ||B||); the block
+ *     iteration damps the other eigenvalues per step by
+ *         rho = max((delta + W) / (below - delta), (delta + W) / (above + W + delta)),
+ *     below and above the distances to the next intervals (beyond the
+ *     group: the next brackets of the block, or none). While rho >
+ *     kBlockRho, the sub-group absorbs its nearer neighbour (a single or
+ *     another sub-group) and looks again;
+ *  3. a sub-group that cannot get its margin (rho > kBlockRho with no
+ *     neighbour left in its group), or is wider than eps ||B|| (its vectors
+ *     are a basis of the subspace, whose residuals grow with W), makes the
+ *     stage fail with a clear message (Q26: such inputs are built against
+ *     the library; the D&C solves them);
+ *  4. each sub-group: T - sigma I factorised in quad-double, block inverse
+ *     iteration in blocks of kNetBlock vectors from the start vectors of L10,
+ *     each vector after its solve orthogonalised twice (Gram-Schmidt in
+ *     quad-double) against the vectors of the earlier blocks (as stored in
+ *     Z, rounded to double) and those of its own block, max(2,
+ *     ceil(60 ln 2 / -ln rho)) steps (rho^steps <= 2^-60). Its eigenvalues
+ *     are the Rayleigh quotients of its vectors. Memory: kNetBlock vectors in
+ *     quad-double besides Z.
+ * Debug builds (without NDEBUG) check every sub-group's vectors against all
+ * vectors of their group: |z_i^T z_j - delta_ij| <= kNetCheck (Q24 (c)).
  *
  * The order of the eigenvalues (L17): the positions sorted by eigenvalue,
  * ties in the order of the positions (ascendingOrder()).
@@ -179,7 +213,7 @@ protected:
     /// The seed of the start vectors (L10).
     static constexpr std::uint64_t kStartSeed = 0x5EED5EED;
 
-    // The 212-bit path (S8a, L12's table; optimisation.md, B3.7), in units of ||B|| unless said otherwise.
+    // The 212-bit path (S8, L12's table; optimisation.md, B3.7), in units of ||B|| unless said otherwise.
 
     /// Below this width the isolation counts in quad-double: double-double counts are not safe there.
     static constexpr double kIsolationLimit = 0x1p-88;
@@ -199,6 +233,12 @@ protected:
     static constexpr double kResidual212 = 0x1p-205;
     /// The most solves of a vector in 212 bits (3 needed in B3.7).
     static constexpr int kMaxSteps212 = 10;
+    /// The damping per step that a sub-group of the safety net must have (B3.5's rho; at most 7 steps).
+    static constexpr double kBlockRho = 1e-3;
+    /// The vectors of a sub-group of the safety net computed at a time (memory: so many vectors in quad-double).
+    static constexpr Index kNetBlock = 8;
+    /// The largest |z_i^T z_j - delta_ij| of a sub-group's vectors that the check of debug builds accepts (Q24 (c)).
+    static constexpr double kNetCheck = 1e-14;
 
     /// A run of consecutive positions first .. end - 1 of one block: a separated eigenvalue (size 1) or a group.
     struct Run
@@ -354,7 +394,7 @@ protected:
         bool isolated = false;   ///< false: not isolated above kIsolationFloor ||B|| (the safety net, S8b)
     };
 
-    /// The work of the 212-bit path (S8a), summed over its vectors.
+    /// The work of the 212-bit path and the safety net (S8), summed over their vectors.
     struct GroupStatistics
     {
         Index vectors = 0;
@@ -366,7 +406,10 @@ protected:
         Index quadDoubleVectors = 0;           ///< vectors by Rayleigh quotient iteration in quad-double
         int mostSteps = 0;
         Index unconverged = 0;
-        Index close = 0;                       ///< positions not isolated: for the safety net (S8b)
+        Index notIsolated = 0;                 ///< positions not isolated above kIsolationFloor ||B||
+        Index nets = 0, netVectors = 0, largestNet = 0;  ///< sub-groups of the safety net and their vectors
+        Index absorbed = 0;                    ///< neighbours absorbed by a sub-group for its margin
+        int netSteps = 0;                      ///< the most steps of a sub-group
 
         void add(const GroupStatistics &other);
     };
@@ -381,13 +424,39 @@ protected:
      */
     void groupVector(Index p, const Isolation &isolation, double *z, double &w, GroupStatistics &statistics) const;
 
+    /// Consecutive positions first .. end - 1 of a group computed together (end - first > 1: a sub-group of the net).
+    struct NetGroup
+    {
+        Index first = 0;
+        Index end = 0;
+        double rho = 0.0;  ///< the damping per step (sub-groups only)
+    };
+
     /**
-     * @brief S8a, on this process alone: the vectors of all positions in
+     * @brief The sub-groups of the safety net of one group (see the file
+     *        comment, 1 to 3), from the isolations of its positions
+     *        (@p isolations[p - run.first]). Every position of the run is
+     *        in exactly one returned NetGroup, in order. Fails (Log::fail)
+     *        where a sub-group cannot be computed (3).
+     */
+    std::vector<NetGroup> netGroups(const Run &run, const std::vector<Isolation> &isolations,
+                                    GroupStatistics &statistics) const;
+
+    /**
+     * @brief The vectors of a sub-group of the safety net, @p net with the
+     *        interval [lo, hi) of its isolations, into columns first .. end - 1
+     *        of @p z (n rows, leading dimension @p ldz), their eigenvalues into
+     *        m_w (see the file comment, 4).
+     */
+    void netVectors(const NetGroup &net, const QuadDouble &lo, const QuadDouble &hi, double *z, Index ldz,
+                    GroupStatistics &statistics);
+
+    /**
+     * @brief S8, on this process alone: the vectors of all positions in
      *        groups into column p of @p z (as separated()), their eigenvalues
-     *        into m_w[p] (after separated). On all threads. A position that
-     *        cannot be isolated above kIsolationFloor ||B|| is counted
-     *        (GroupStatistics::close) and left: its column zero, its m_w the
-     *        bracket's midpoint (the safety net follows in S8b).
+     *        into m_w[p] (after separated); the positions closer than
+     *        quad-double separates by the safety net. On all threads (the
+     *        isolation and the vectors; a sub-group on one thread).
      */
     GroupStatistics grouped(double *z, Index ldz);
 

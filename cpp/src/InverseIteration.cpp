@@ -420,7 +420,12 @@ void InverseIteration::GroupStatistics::add(const GroupStatistics &other)
     quadDoubleVectors += other.quadDoubleVectors;
     mostSteps = std::max(mostSteps, other.mostSteps);
     unconverged += other.unconverged;
-    close += other.close;
+    notIsolated += other.notIsolated;
+    nets += other.nets;
+    netVectors += other.netVectors;
+    largestNet = std::max(largestNet, other.largestNet);
+    absorbed += other.absorbed;
+    netSteps = std::max(netSteps, other.netSteps);
 }
 
 InverseIteration::Isolation InverseIteration::isolate(Index p, GroupStatistics &statistics) const
@@ -629,8 +634,40 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
     }
     else
     {
-        // Rayleigh quotient iteration in quad-double, the shift kept near eigenvalue i.
+        // Rayleigh quotient iteration in quad-double, the shift kept near eigenvalue i. First the interval
+        // narrowed to kRefineNarrowing d with counts in double-double above kIsolationLimit ||B||, in quad-double
+        // below: from the isolation's interval (w about d) the midpoint can lie as near to a neighbour as to
+        // eigenvalue i.
         ++statistics.quadDoubleVectors;
+        const QuadDouble narrow(kRefineNarrowing * distance);
+        const QuadDouble limit(kIsolationLimit * norm);
+        const DoubleDouble pivminDD(std::max(0x1p-212 * norm, tiny));
+        const QuadDouble pivminQD(std::max(0x1p-418 * norm, tiny));
+        while (hi - lo > narrow)
+        {
+            QuadDouble middle = lo + (hi - lo) * 0.5;
+            Index c = 0;
+            if (hi - lo > limit)
+            {
+                const DoubleDouble rounded = middle.toDoubleDouble();
+                middle = QuadDouble(rounded);
+                ++statistics.countsDD;
+                c = PentadiagonalKernels::count<DoubleDouble>(band, rounded, pivminDD);
+            }
+            else
+            {
+                ++statistics.countsQD;
+                c = PentadiagonalKernels::count<QuadDouble>(band, middle, pivminQD);
+            }
+            if (c > i)
+            {
+                hi = middle;
+            }
+            else
+            {
+                lo = middle;
+            }
+        }
         const QuadDouble pivmin(std::max(0x1p-212 * norm, tiny));
         const QuadDouble slack(std::min((hi - lo).toDouble(), 0.25 * distance));
         const QuadDouble lowest = lo - slack, highest = hi + slack;
@@ -677,8 +714,265 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
     statistics.unconverged += converged ? 0 : 1;
 }
 
+std::vector<InverseIteration::NetGroup> InverseIteration::netGroups(const Run &run,
+                                                                   const std::vector<Isolation> &isolations,
+                                                                   GroupStatistics &statistics) const
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(run.first))];
+    const double norm = block.start.norm;
+    const Index k = run.size();
+    const QuadDouble gap(kNetGap * norm);
+    const auto at = [&isolations](Index j) -> const Isolation & { return isolations[static_cast<std::size_t>(j)]; };
+
+    // 1. Ranges [s, t) of the run's members (0 .. k-1) whose eigenvalues lie closer than kNetGap ||B||.
+    std::vector<std::pair<Index, Index>> ranges;
+    Index first = 0;
+    for (Index j = 1; j <= k; ++j)
+    {
+        if (j < k && at(j).hi - at(j - 1).lo <= gap)
+        {
+            continue;
+        }
+        ranges.emplace_back(first, j);
+        first = j;
+    }
+    // A position not isolated but alone in its range (possible only through the widenings): to its nearer
+    // neighbour.
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        for (std::size_t r = 0; r < ranges.size() && ranges.size() > 1; ++r)
+        {
+            const auto [s, t] = ranges[r];
+            if (t - s == 1 && !at(s).isolated)
+            {
+                const bool down = r + 1 == ranges.size() ||
+                                  (r > 0 && (at(s).lo - at(s - 1).hi).toDouble() <= (at(t).lo - at(s).hi).toDouble());
+                const std::size_t into = down ? r - 1 : r;
+                ranges[into] = {ranges[into].first, ranges[into + 1].second};
+                ranges.erase(ranges.begin() + static_cast<std::ptrdiff_t>(into) + 1);
+                changed = true;
+                break;
+            }
+        }
+    }
+
+    // 2. Margins: the interval of a range, its distances to the next intervals, its rho.
+    const double infinity = std::numeric_limits<double>::infinity();
+    const auto interval = [&](std::pair<Index, Index> range, QuadDouble &lo, QuadDouble &hi) {
+        lo = at(range.first).lo;
+        hi = at(range.first).hi;
+        for (Index j = range.first + 1; j < range.second; ++j)
+        {
+            lo = at(j).lo < lo ? at(j).lo : lo;
+            hi = at(j).hi > hi ? at(j).hi : hi;
+        }
+    };
+    const auto rhoOf = [&](std::size_t r) {
+        QuadDouble lo, hi;
+        interval(ranges[r], lo, hi);
+        const auto [s, t] = ranges[r];
+        double below = infinity, above = infinity;
+        if (s > 0)
+        {
+            below = (lo - at(s - 1).hi).toDouble();
+        }
+        else if (run.first > block.first)
+        {
+            below = (lo - QuadDouble(m_upper[static_cast<std::size_t>(run.first - 1)])).toDouble();
+        }
+        if (t < k)
+        {
+            above = (at(t).lo - hi).toDouble();
+        }
+        else if (run.end < block.end)
+        {
+            above = (QuadDouble(m_lower[static_cast<std::size_t>(run.end)]) - hi).toDouble();
+        }
+        const double width = (hi - lo).toDouble();
+        const double delta = std::max(4.0 * width, 16.0 * 0x1p-212 * norm);
+        if (!(below > delta))
+        {
+            return infinity;
+        }
+        return std::max((delta + width) / (below - delta), (delta + width) / (above + width + delta));
+    };
+    std::size_t r = 0;
+    while (r < ranges.size())
+    {
+        if (ranges[r].second - ranges[r].first == 1 || rhoOf(r) <= kBlockRho)
+        {
+            ++r;
+            continue;
+        }
+        const bool hasBelow = r > 0, hasAbove = r + 1 < ranges.size();
+        if (!hasBelow && !hasAbove)
+        {
+            break;  // 3., below
+        }
+        // The nearer neighbour.
+        bool down = hasBelow;
+        if (hasBelow && hasAbove)
+        {
+            QuadDouble lo, hi;
+            interval(ranges[r], lo, hi);
+            down = (lo - at(ranges[r].first - 1).hi).toDouble() <= (at(ranges[r].second).lo - hi).toDouble();
+        }
+        const std::size_t into = down ? r - 1 : r;
+        ranges[into] = {ranges[into].first, ranges[into + 1].second};
+        ranges.erase(ranges.begin() + static_cast<std::ptrdiff_t>(into) + 1);
+        ++statistics.absorbed;
+        r = into > 0 ? into - 1 : 0;  // the merged range's neighbours look again
+    }
+
+    // 3. Sub-groups that cannot be computed; the result.
+    std::vector<NetGroup> result;
+    for (std::size_t q = 0; q < ranges.size(); ++q)
+    {
+        NetGroup net;
+        net.first = run.first + ranges[q].first;
+        net.end = run.first + ranges[q].second;
+        if (net.end - net.first > 1)
+        {
+            QuadDouble lo, hi;
+            interval(ranges[q], lo, hi);
+            net.rho = rhoOf(q);
+            const double width = (hi - lo).toDouble();
+            if (!(net.rho <= kBlockRho) || width > kEps * norm)
+            {
+                Log::fail("InverseIteration: " + std::to_string(net.end - net.first) + " eigenvalues of rows " +
+                              std::to_string(block.first) + " .. " + std::to_string(block.end - 1) +
+                              " closer than quad-double separates cannot be computed: their sub-group is " +
+                              (width > kEps * norm ? "wider than eps ||B||" : "too close to its neighbours") +
+                              " (an input built against the safety net; optimisation.md, Q26). Use the "
+                              "divide-and-conquer stage.",
+                          m_grid.comm(), 2);
+            }
+        }
+        result.push_back(net);
+    }
+    return result;
+}
+
+void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, const QuadDouble &hi, double *z,
+                                  Index ldz, GroupStatistics &statistics)
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(net.first))];
+    const PentadiagonalBand band = blockBand(block);
+    const Index n = block.size();
+    const double norm = block.start.norm;
+    // The shift: delta = max(4 W, 16 2^-212 ||B||) below the sub-group.
+    QuadDouble delta = (hi - lo) * 4.0;
+    const QuadDouble least(16.0 * 0x1p-212 * norm);
+    if (delta < least)
+    {
+        delta = least;
+    }
+    const QuadDouble pivmin(std::max(0x1p-212 * norm, std::numeric_limits<double>::min()));
+    PentadiagonalFactors<QuadDouble> factors;
+    PentadiagonalKernels::factorise<QuadDouble>(band, lo - delta, pivmin, factors);
+    ++statistics.factorisationsQD;
+    // rho^steps <= 2^-60, at least 2 steps.
+    int steps = 2;
+    if (net.rho > 0.0)
+    {
+        steps = std::max(steps, static_cast<int>(std::ceil(60.0 * std::log(2.0) / -std::log(net.rho))));
+    }
+    const Index size = net.end - net.first;
+    const auto row = static_cast<std::size_t>(block.first);
+    std::vector<std::vector<QuadDouble>> vectors;
+    std::vector<QuadDouble> y(static_cast<std::size_t>(n));
+    for (Index start = 0; start < size; start += kNetBlock)
+    {
+        const Index count = std::min(kNetBlock, size - start);
+        vectors.assign(static_cast<std::size_t>(count), std::vector<QuadDouble>(static_cast<std::size_t>(n)));
+        for (Index j = 0; j < count; ++j)
+        {
+            for (Index r = 0; r < n; ++r)
+            {
+                vectors[static_cast<std::size_t>(j)][static_cast<std::size_t>(r)] =
+                    QuadDouble(startValue(net.first + start + j, block.first + r));
+            }
+        }
+        for (int step = 0; step < steps; ++step)
+        {
+            for (Index j = 0; j < count; ++j)
+            {
+                std::vector<QuadDouble> &v = vectors[static_cast<std::size_t>(j)];
+                PentadiagonalKernels::solve<QuadDouble>(factors, v.data());
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    // Against the earlier blocks, as stored in Z.
+                    for (Index q = net.first; q < net.first + start; ++q)
+                    {
+                        const double *zq = z + q * ldz + row;
+                        QuadDouble dot(0.0);
+                        for (Index r = 0; r < n; ++r)
+                        {
+                            dot += v[static_cast<std::size_t>(r)] * zq[r];
+                        }
+                        for (Index r = 0; r < n; ++r)
+                        {
+                            v[static_cast<std::size_t>(r)] -= dot * zq[r];
+                        }
+                    }
+                    // Against this block's vectors before it.
+                    for (Index i = 0; i < j; ++i)
+                    {
+                        const std::vector<QuadDouble> &u = vectors[static_cast<std::size_t>(i)];
+                        QuadDouble dot(0.0);
+                        for (Index r = 0; r < n; ++r)
+                        {
+                            dot += v[static_cast<std::size_t>(r)] * u[static_cast<std::size_t>(r)];
+                        }
+                        for (Index r = 0; r < n; ++r)
+                        {
+                            v[static_cast<std::size_t>(r)] -= dot * u[static_cast<std::size_t>(r)];
+                        }
+                    }
+                }
+                QuadDouble squares(0.0);
+                for (const QuadDouble &value : v)
+                {
+                    squares += value * value;
+                }
+                const QuadDouble length = QuadDouble::sqrt(squares);
+                for (QuadDouble &value : v)
+                {
+                    value /= length;
+                }
+            }
+        }
+        // Into Z, and the Rayleigh quotients as the eigenvalues.
+        for (Index j = 0; j < count; ++j)
+        {
+            const std::vector<QuadDouble> &v = vectors[static_cast<std::size_t>(j)];
+            PentadiagonalKernels::apply<QuadDouble>(band, v.data(), y.data());
+            ++statistics.products;
+            QuadDouble vy(0.0);
+            for (Index r = 0; r < n; ++r)
+            {
+                vy += v[static_cast<std::size_t>(r)] * y[static_cast<std::size_t>(r)];
+            }
+            const Index p = net.first + start + j;
+            m_w[static_cast<std::size_t>(p)] = vy.toDouble();
+            double *column = z + p * ldz;
+            for (Index r = 0; r < n; ++r)
+            {
+                column[row + static_cast<std::size_t>(r)] = v[static_cast<std::size_t>(r)].toDouble();
+            }
+        }
+    }
+    ++statistics.nets;
+    statistics.netVectors += size;
+    statistics.largestNet = std::max(statistics.largestNet, size);
+    statistics.netSteps = std::max(statistics.netSteps, steps);
+}
+
 InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz)
 {
+    // The positions of all groups, and their isolations.
     std::vector<Index> positions;
     for (const Run &run : m_runs)
     {
@@ -690,30 +984,108 @@ InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz
             }
         }
     }
-    GroupStatistics total;
     const auto count = static_cast<Index>(positions.size());
+    std::vector<Isolation> isolations(static_cast<std::size_t>(count));
+    GroupStatistics total;
 #pragma omp parallel for schedule(dynamic)
     for (Index k = 0; k < count; ++k)
     {
-        const Index p = positions[static_cast<std::size_t>(k)];
-        const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
-        double *column = z + p * ldz;
-        std::fill(column, column + m_n, 0.0);
         GroupStatistics statistics;
-        const Isolation isolation = isolate(p, statistics);
-        if (isolation.isolated)
+        isolations[static_cast<std::size_t>(k)] = isolate(positions[static_cast<std::size_t>(k)], statistics);
+        statistics.notIsolated += isolations[static_cast<std::size_t>(k)].isolated ? 0 : 1;
+#pragma omp critical(InverseIterationGrouped)
+        total.add(statistics);
+    }
+
+    // The sub-groups of the safety net, group by group (the same on every process: the isolations are).
+    std::vector<NetGroup> items;
+    std::vector<Index> offsets;  // of each item's first position in positions
+    {
+        Index offset = 0;
+        for (const Run &run : m_runs)
         {
+            if (run.size() < 2)
+            {
+                continue;
+            }
+            const std::vector<Isolation> slice(isolations.begin() + offset,
+                                               isolations.begin() + offset + run.size());
+            for (const NetGroup &net : netGroups(run, slice, total))
+            {
+                items.push_back(net);
+                offsets.push_back(offset + (net.first - run.first));
+            }
+            offset += run.size();
+        }
+    }
+
+    // The vectors: single positions and sub-groups.
+    const auto itemCount = static_cast<Index>(items.size());
+#pragma omp parallel for schedule(dynamic)
+    for (Index k = 0; k < itemCount; ++k)
+    {
+        const NetGroup &item = items[static_cast<std::size_t>(k)];
+        const Index offset = offsets[static_cast<std::size_t>(k)];
+        GroupStatistics statistics;
+        for (Index p = item.first; p < item.end; ++p)
+        {
+            std::fill(z + p * ldz, z + p * ldz + m_n, 0.0);
+        }
+        if (item.end - item.first == 1)
+        {
+            const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
             double w = 0.0;
-            groupVector(p, isolation, column + block.first, w, statistics);
-            m_w[static_cast<std::size_t>(p)] = w;
+            groupVector(item.first, isolations[static_cast<std::size_t>(offset)], z + item.first * ldz + block.first,
+                        w, statistics);
+            m_w[static_cast<std::size_t>(item.first)] = w;
         }
         else
         {
-            ++statistics.close;  // its column stays zero, its eigenvalue the bracket's midpoint (S8b)
+            QuadDouble lo = isolations[static_cast<std::size_t>(offset)].lo;
+            QuadDouble hi = isolations[static_cast<std::size_t>(offset)].hi;
+            for (Index j = 1; j < item.end - item.first; ++j)
+            {
+                const Isolation &isolation = isolations[static_cast<std::size_t>(offset + j)];
+                lo = isolation.lo < lo ? isolation.lo : lo;
+                hi = isolation.hi > hi ? isolation.hi : hi;
+            }
+            netVectors(item, lo, hi, z, ldz, statistics);
         }
 #pragma omp critical(InverseIterationGrouped)
         total.add(statistics);
     }
+
+#ifndef NDEBUG
+    // Q24 (c): every sub-group's vectors against all vectors of their group, in double-double.
+    for (const NetGroup &net : items)
+    {
+        if (net.end - net.first < 2)
+        {
+            continue;
+        }
+        const Run &run = *std::find_if(m_runs.begin(), m_runs.end(),
+                                       [&net](const Run &candidate) { return candidate.end > net.first; });
+        double worst = 0.0;
+        for (Index j = net.first; j < net.end; ++j)
+        {
+            for (Index q = run.first; q < run.end; ++q)
+            {
+                DoubleDouble dot(0.0);
+                for (Index r = 0; r < m_n; ++r)
+                {
+                    dot += DoubleDouble::twoProduct(z[j * ldz + r], z[q * ldz + r]);
+                }
+                worst = std::max(worst, std::abs(dot.toDouble() - (j == q ? 1.0 : 0.0)));
+            }
+        }
+        if (!(worst <= kNetCheck))
+        {
+            Log::fail("InverseIteration: the check of the safety net failed (rows " + std::to_string(net.first) +
+                          " .. " + std::to_string(net.end - 1) + ": " + std::to_string(worst) + ")",
+                      m_grid.comm(), 2);
+        }
+    }
+#endif
     return total;
 }
 
