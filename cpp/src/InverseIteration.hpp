@@ -7,8 +7,8 @@
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
  * (decision L1). Built step by step (optimisation.md, 6.4.5): so far the
  * splitting, the bisection, the grouping and, on one process, the vectors of
- * the separated eigenvalues and of the groups in 212 bits with the safety net
- * (steps S3 to S8b); the block path and the distribution follow.
+ * the separated eigenvalues and of the groups, by the block path or in 212
+ * bits with the safety net (steps S3 to S9); the distribution follows.
  *
  * Splitting (S5, L13). T is cut between rows i and i+1 where all three
  * couplings across the cut, e_i = T(i, i+1), f_i = T(i, i+2) and
@@ -96,6 +96,37 @@
  * to double. Since every vector is a function of T and p, the result does
  * not depend on the numbers of processes and threads (L10).
  *
+ * The path of a group (S9; L7). A group of c eigenvalues with brackets
+ * spanning [low, high), W = high - low, takes the block path if
+ *  - it is well separated: with the shift distance
+ *    delta = shiftDistance = max(4 W, 16 eps ||B||) and the gap
+ *    g = min(below, above, 4 ||B||) to the next brackets of the block (none:
+ *    infinite), rho = (delta + W) / (g - delta) <= kBlockRho (B3.5);
+ *  - c <= kBlockPathCap (128: above, the Gram-Schmidt in double-double
+ *    below makes it dearer than the 212-bit path; Q28);
+ *  - its block rows times c doubles fit kBlockBudget (512 MiB): the block
+ *    path holds the group's vectors on one process;
+ * every other group takes the 212-bit path.
+ *
+ * The block path (S9; B3.5, L8). One shift mu = low - delta for the whole
+ * group, T - mu I factorised in double-double; block inverse iteration
+ * from the start vectors of L10: per step each vector solved in
+ * double-double, normalised and rounded to double, then the c vectors
+ * orthonormalised by Householder QR (LAPACK's DGEQRF, DORGQR); each step
+ * reduces their part outside the group's subspace by rho, so
+ * min(kBlockMaxSteps, max(2, ceil(ln kBlockDamping / ln rho))) + 1 steps,
+ * i.e. min(12, max(2, ceil(ln 1e-18 / ln rho))) + 1 (the first QR sees
+ * badly scaled columns). Then Rayleigh-Ritz: H = V^T (T - mu I) V, each
+ * column of (T - mu I) V formed in double-double (its entries are small
+ * differences), H's eigenvectors Y by DSYEVD, the vectors V Y (DGEMM)
+ * straight into Z and the eigenvalues mu + theta. Finally (Q28) Gram-Schmidt
+ * twice in double-double on these columns of Z: column j, held in
+ * double-double, loses its parts along columns 0 .. j-1 (dot products and
+ * updates in double-double), is normalised and rounded. Householder QR in
+ * double precision leaves pairs of up to about 3e-15 (the D&C's level);
+ * after it they are about 1e-16, as on the other paths. Memory: V (block
+ * rows x c doubles), H, and one vector in double-double.
+ *
  * Groups in 212 bits (S8a; L15; optimisation.md, B3.7, 1d). Every position p
  * of a group (eigenvalue i of block B) is isolated on its own, from its
  * bracket, by bisection with the counts of B in double-double, below
@@ -143,7 +174,7 @@
  *     where the counts split them); a position not isolated that is still
  *     alone is joined to its nearer neighbour;
  *  2. margins (Q24 (a)): a sub-group [lo, hi) of width W gets the shift
- *     sigma = lo - delta, delta = max(4 W, 16 2^-212 ||B||); the block
+ *     sigma = lo - delta, delta = shiftDistance = max(4 W, 16 eps_qd ||B||); the block
  *     iteration damps the other eigenvalues per step by
  *         rho = max((delta + W) / (below - delta), (delta + W) / (above + W + delta)),
  *     below and above the distances to the next intervals (beyond the
@@ -160,7 +191,7 @@
  *     each vector after its solve orthogonalised twice (Gram-Schmidt in
  *     quad-double) against the vectors of the earlier blocks (as stored in
  *     Z, rounded to double) and those of its own block, max(2,
- *     ceil(60 ln 2 / -ln rho)) steps (rho^steps <= 2^-60). Its eigenvalues
+ *     ceil(ln kNetDamping / ln rho)) steps (rho^steps <= 2^-60). Its eigenvalues
  *     are the Rayleigh quotients of its vectors. Memory: kNetBlock vectors in
  *     quad-double besides Z.
  * Debug builds (without NDEBUG) check every sub-group's vectors against all
@@ -193,8 +224,16 @@ class ProcessGrid;
 class InverseIteration
 {
 protected:
-    /// The machine epsilon of double, 2^-52.
+    // ---- Precisions. Powers of two are written as hexadecimal literals: 0x1p-105 is 2^-105 exactly.
+
+    /// The machine epsilon of double, 2^(1 - 53) = 2^-52.
     static constexpr double kEps = std::numeric_limits<double>::epsilon();
+    /// The same of double-double (106 significant bits): 2^-105.
+    static constexpr double kEpsDD = 0x1p-105;
+    /// The same of quad-double (212 significant bits): 2^-211 (QD's eps_qd).
+    static constexpr double kEpsQD = 0x1p-211;
+
+    // ---- Grouping and the separated eigenvalues (S4 to S6).
 
     /**
      * Rule 1 of the grouping, in units of eps ||T|| (L12): from the bound
@@ -203,6 +242,9 @@ protected:
      * the constant C of the band solve.
      */
     static constexpr double kGroupGap = 64.0;
+
+    /// Steps of inverse iteration in double precision before the Rayleigh quotient iteration (B3.4).
+    static constexpr int kDoubleSteps = 2;
 
     /// The residual at which the Rayleigh quotient iteration stops, in units of ||B|| (S6): 2^-96.
     static constexpr double kRayleighResidual = 0x1p-96;
@@ -213,7 +255,37 @@ protected:
     /// The seed of the start vectors (L10).
     static constexpr std::uint64_t kStartSeed = 0x5EED5EED;
 
-    // The 212-bit path (S8, L12's table; optimisation.md, B3.7), in units of ||B|| unless said otherwise.
+    // ---- The shift of a group (S8b, S9; B3.5).
+
+    /// The shift lies at least this many widths of the group below it: all of the group is amplified alike ...
+    static constexpr double kShiftWidths = 4.0;
+    /// ... and at least this many eps ||B|| of its precision: distinguishable from the group in the factorisation.
+    static constexpr double kShiftFloor = 16.0;
+    /// The damping per step that a group must have for one shift (B3.5's rho): the block path, a sub-group of the net.
+    static constexpr double kBlockRho = 1e-3;
+    /// Without a neighbour in its block, a group's gap is taken as this times ||B||: beyond the spectrum.
+    static constexpr double kNoNeighbour = 4.0;
+    /// Every iteration of a group takes at least this many steps.
+    static constexpr int kMinSteps = 2;
+
+    // ---- The block path (S9; L7, L8, Q27, Q28).
+
+    /**
+     * The largest group of the block path (Q28): above about this size its
+     * Gram-Schmidt in double-double (about 20 to 40 c ns per row and vector)
+     * makes it dearer than the 212-bit path (about 6400 ns); an estimate, to
+     * be settled with the timings of S11. (Also bounds its c x c
+     * Rayleigh-Ritz problem, L8.)
+     */
+    static constexpr Index kBlockPathCap = 128;
+    /// The memory for a group's vectors on the block path, in bytes (L7; Q27).
+    static constexpr double kBlockBudget = 512.0 * 1024.0 * 1024.0;
+    /// The block iteration runs until rho^steps <= this: the vectors' parts outside the group below eps^2 ...
+    static constexpr double kBlockDamping = 1e-18;
+    /// ... but at most this many steps (and one more for the start).
+    static constexpr int kBlockMaxSteps = 12;
+
+    // ---- The 212-bit path (S8; L12's table; optimisation.md, B3.7), in units of ||B|| unless said otherwise.
 
     /// Below this width the isolation counts in quad-double: double-double counts are not safe there.
     static constexpr double kIsolationLimit = 0x1p-88;
@@ -227,16 +299,21 @@ protected:
     static constexpr double kRefineNarrowing = 0x1p-20;
     /// ... but not below this width.
     static constexpr double kRefineFloor = 0x1p-100;
+    /// In the Rayleigh quotient iteration in quad-double, the shift stays within this times the distance.
+    static constexpr double kShiftSlack = 0.25;
     /// Stop at a residual of this times the distance (no unit): an angle of 2^-58 to the eigenvector ...
     static constexpr double kStopAngle = 0x1p-58;
     /// ... or at this residual.
     static constexpr double kResidual212 = 0x1p-205;
     /// The most solves of a vector in 212 bits (3 needed in B3.7).
     static constexpr int kMaxSteps212 = 10;
-    /// The damping per step that a sub-group of the safety net must have (B3.5's rho; at most 7 steps).
-    static constexpr double kBlockRho = 1e-3;
-    /// The vectors of a sub-group of the safety net computed at a time (memory: so many vectors in quad-double).
+
+    // ---- The safety net (S8b; L16, Q24, Q26).
+
+    /// The vectors of a sub-group computed at a time (memory: so many vectors in quad-double).
     static constexpr Index kNetBlock = 8;
+    /// A sub-group's iteration runs until rho^steps <= this.
+    static constexpr double kNetDamping = 0x1p-60;
     /// The largest |z_i^T z_j - delta_ij| of a sub-group's vectors that the check of debug builds accepts (Q24 (c)).
     static constexpr double kNetCheck = 1e-14;
 
@@ -296,8 +373,15 @@ protected:
     /// The index in m_blocks of the block that holds position @p position (0 <= position < n).
     Index blockOf(Index position) const;
 
-    /// pivmin of the bisection's counts: eps^2 ||T||, at least the smallest normal double.
-    static double bisectionPivmin(double norm);
+    /**
+     * pivmin, which replaces a pivot that is exactly zero
+     * (PentadiagonalKernels::eliminate), for the precision of machine epsilon
+     * @p eps and a matrix of norm ||B||, at least the smallest normal double:
+     * for counts any tiny value will do, eps^2 ||B||; for factorisations that
+     * are solved with, eps ||B||, below the backward error of the solve (S2).
+     */
+    static double countPivmin(double eps, double norm);
+    static double solvePivmin(double eps, double norm);
 
     /// The width at which a bracket is final: 2 eps ||B||.
     static double bracketWidth(double norm);
@@ -410,6 +494,8 @@ protected:
         Index nets = 0, netVectors = 0, largestNet = 0;  ///< sub-groups of the safety net and their vectors
         Index absorbed = 0;                    ///< neighbours absorbed by a sub-group for its margin
         int netSteps = 0;                      ///< the most steps of a sub-group
+        Index blockGroups = 0, blockVectors = 0, largestBlock = 0;  ///< groups of the block path, their vectors
+        int blockSteps = 0;                    ///< the most steps of a group on the block path
 
         void add(const GroupStatistics &other);
     };
@@ -452,11 +538,38 @@ protected:
                     GroupStatistics &statistics);
 
     /**
-     * @brief S8, on this process alone: the vectors of all positions in
+     * How far below a group of width @p width its shift lies:
+     * max(kShiftWidths width, kShiftFloor eps ||B||), @p eps the machine
+     * epsilon of its factorisation's precision (see the file comment).
+     */
+    static double shiftDistance(double width, double norm, double eps);
+
+    /**
+     * @brief The block path's damping per step for group @p run (see the
+     *        file comment), from the brackets: rho = (delta + W) / (g - delta);
+     *        infinite if g <= delta.
+     */
+    double blockRho(const Run &run) const;
+
+    /// Whether group @p run takes the block path (see the file comment).
+    bool takesBlockPath(const Run &run) const;
+
+    /**
+     * @brief The block path for group @p run (see the file comment): its
+     *        vectors into columns run.first .. run.end - 1 of @p z (zero
+     *        outside the block), its eigenvalues into m_w. On the calling
+     *        thread (LAPACK and BLAS called from it).
+     */
+    void blockVectors(const Run &run, double *z, Index ldz, GroupStatistics &statistics);
+
+    /**
+     * @brief S8, S9, on this process alone: the vectors of all positions in
      *        groups into column p of @p z (as separated()), their eigenvalues
-     *        into m_w[p] (after separated); the positions closer than
-     *        quad-double separates by the safety net. On all threads (the
-     *        isolation and the vectors; a sub-group on one thread).
+     *        into m_w[p] (after separated): every group by the block path or
+     *        the 212-bit path (takesBlockPath; all by the 212-bit path if
+     *        m_blockPath is false), the positions closer than quad-double
+     *        separates by the safety net. On all threads (a group of the
+     *        block path, and a sub-group of the net, on one thread).
      */
     GroupStatistics grouped(double *z, Index ldz);
 
@@ -492,6 +605,9 @@ protected:
 
     /// The eigenvalues of all positions, block by block (after separated; see there).
     std::vector<double> m_w;
+
+    /// Whether groups may take the block path (true); the tests set it false to send all to the 212-bit path.
+    bool m_blockPath = true;
 
 public:
     /**

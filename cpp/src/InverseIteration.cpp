@@ -6,6 +6,7 @@
 #include "InverseIteration.hpp"
 
 #include "EigenExa/Log.hpp"
+#include "Lapack.hpp"
 #include "MPI.hpp"
 #include "ProcessGrid.hpp"
 
@@ -52,7 +53,7 @@ InverseIteration::Interval InverseIteration::startInterval(const PentadiagonalBa
         high = std::max(high, band.d[i] + radius);
     }
     interval.norm = std::max(std::abs(low), std::abs(high));
-    const double margin = 2.0 * static_cast<double>(n) * kEps * interval.norm + bisectionPivmin(interval.norm);
+    const double margin = 2.0 * static_cast<double>(n) * kEps * interval.norm + countPivmin(kEps, interval.norm);
     interval.low = low - margin;
     interval.high = high + margin;
     return interval;
@@ -114,9 +115,14 @@ Index InverseIteration::blockOf(Index position) const
     return static_cast<Index>(after - m_blocks.begin()) - 1;
 }
 
-double InverseIteration::bisectionPivmin(double norm)
+double InverseIteration::countPivmin(double eps, double norm)
 {
-    return kEps * kEps * std::max(norm, std::numeric_limits<double>::min() / (kEps * kEps));
+    return std::max(eps * eps * norm, std::numeric_limits<double>::min());
+}
+
+double InverseIteration::solvePivmin(double eps, double norm)
+{
+    return std::max(eps * norm, std::numeric_limits<double>::min());
 }
 
 double InverseIteration::bracketWidth(double norm)
@@ -127,7 +133,7 @@ double InverseIteration::bracketWidth(double norm)
 Index InverseIteration::bracket(const PentadiagonalBand &band, const Interval &start, Index i, double &lower,
                                 double &upper)
 {
-    const double pivmin = bisectionPivmin(start.norm);
+    const double pivmin = countPivmin(kEps, start.norm);
     const double width = bracketWidth(start.norm);
     Index counts = 0;
     // Invariant: count(low) <= i < count(high).
@@ -183,7 +189,7 @@ void InverseIteration::bisect(const PentadiagonalBand &band)
     for (const Block &block : m_blocks)
     {
         const PentadiagonalBand view = blockBand(block);
-        const double pivmin = bisectionPivmin(block.start.norm);
+        const double pivmin = countPivmin(kEps, block.start.norm);
         const Index belowLow = PentadiagonalKernels::count<double>(view, block.start.low, pivmin);
         const Index belowHigh = PentadiagonalKernels::count<double>(view, block.start.high, pivmin);
         if (belowLow != 0 || belowHigh != block.size())
@@ -277,7 +283,7 @@ InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, do
     const double middle = low + 0.5 * (high - low);
 
     // 1. Two steps of inverse iteration in double precision at the midpoint.
-    const double pivmin = kEps * std::max(norm, std::numeric_limits<double>::min() / kEps);
+    const double pivmin = solvePivmin(kEps, norm);
     {
         PentadiagonalFactors<double> factors;
         PentadiagonalKernels::factorise<double>(band, middle, pivmin, factors);
@@ -285,7 +291,7 @@ InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, do
         {
             z[r] = startValue(p, block.first + r);
         }
-        for (int step = 0; step < 2; ++step)
+        for (int step = 0; step < kDoubleSteps; ++step)
         {
             PentadiagonalKernels::solve<double>(factors, z);
             double squares = 0.0;
@@ -302,7 +308,7 @@ InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, do
     }
 
     // 2. Rayleigh quotient iteration in double-double.
-    const DoubleDouble pivminDD(0x1p-105 * std::max(norm, std::numeric_limits<double>::min() / 0x1p-105));
+    const DoubleDouble pivminDD(solvePivmin(kEpsDD, norm));
     const double slack = (high - low) + 2.0 * kEps * norm;
     const DoubleDouble lowest = DoubleDouble(low) - DoubleDouble(slack);
     const DoubleDouble highest = DoubleDouble(high) + DoubleDouble(slack);
@@ -426,6 +432,209 @@ void InverseIteration::GroupStatistics::add(const GroupStatistics &other)
     largestNet = std::max(largestNet, other.largestNet);
     absorbed += other.absorbed;
     netSteps = std::max(netSteps, other.netSteps);
+    blockGroups += other.blockGroups;
+    blockVectors += other.blockVectors;
+    largestBlock = std::max(largestBlock, other.largestBlock);
+    blockSteps = std::max(blockSteps, other.blockSteps);
+}
+
+double InverseIteration::shiftDistance(double width, double norm, double eps)
+{
+    return std::max(kShiftWidths * width, kShiftFloor * eps * norm);
+}
+
+double InverseIteration::blockRho(const Run &run) const
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(run.first))];
+    const double norm = block.start.norm;
+    const double low = m_lower[static_cast<std::size_t>(run.first)];
+    const double high = m_upper[static_cast<std::size_t>(run.end - 1)];
+    double gap = kNoNeighbour * norm;
+    if (run.first > block.first)
+    {
+        gap = std::min(gap, low - m_upper[static_cast<std::size_t>(run.first - 1)]);
+    }
+    if (run.end < block.end)
+    {
+        gap = std::min(gap, m_lower[static_cast<std::size_t>(run.end)] - high);
+    }
+    const double delta = shiftDistance(high - low, norm, kEps);
+    if (!(gap > delta))
+    {
+        return std::numeric_limits<double>::infinity();
+    }
+    return (delta + (high - low)) / (gap - delta);
+}
+
+bool InverseIteration::takesBlockPath(const Run &run) const
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(run.first))];
+    const Index c = run.size();
+    return blockRho(run) <= kBlockRho && c <= kBlockPathCap &&
+           static_cast<double>(block.size()) * static_cast<double>(c) * sizeof(double) <= kBlockBudget;
+}
+
+void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupStatistics &statistics)
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(run.first))];
+    const PentadiagonalBand band = blockBand(block);
+    const Index n = block.size();
+    const Index c = run.size();
+    const double norm = block.start.norm;
+    const double low = m_lower[static_cast<std::size_t>(run.first)];
+    const double high = m_upper[static_cast<std::size_t>(run.end - 1)];
+    const double rho = blockRho(run);
+    const int needed = static_cast<int>(std::ceil(std::log(kBlockDamping) / std::log(rho)));
+    const int steps = std::min(kBlockMaxSteps, std::max(kMinSteps, needed)) + 1;
+    const MPI_Comm comm = m_grid.comm();
+    const Lapack::Int m = Lapack::toInt(n, "InverseIteration: block rows", comm);
+    const Lapack::Int columns = Lapack::toInt(c, "InverseIteration: group size", comm);
+
+    // One shift below the group, one factorisation in double-double.
+    const DoubleDouble mu = DoubleDouble(low) - DoubleDouble(shiftDistance(high - low, norm, kEps));
+    PentadiagonalFactors<DoubleDouble> factors;
+    const DoubleDouble pivmin(solvePivmin(kEpsDD, norm));
+    PentadiagonalKernels::factorise<DoubleDouble>(band, mu, pivmin, factors);
+
+    // V: n x c, column j from the start vector of position run.first + j (L10).
+    std::vector<double> v(static_cast<std::size_t>(n * c));
+    for (Index j = 0; j < c; ++j)
+    {
+        for (Index r = 0; r < n; ++r)
+        {
+            v[static_cast<std::size_t>(r + j * n)] = startValue(run.first + j, block.first + r);
+        }
+    }
+    std::vector<DoubleDouble> x(static_cast<std::size_t>(n));
+    std::vector<double> tau(static_cast<std::size_t>(c));
+    Lapack::Int lwork = -1, info = 0;
+    double query = 0.0;
+    dgeqrf_(&m, &columns, v.data(), &m, tau.data(), &query, &lwork, &info);
+    double queryQ = 0.0;
+    dorgqr_(&m, &columns, &columns, v.data(), &m, tau.data(), &queryQ, &lwork, &info);
+    lwork = static_cast<Lapack::Int>(std::max({query, queryQ, 1.0}));
+    std::vector<double> work(static_cast<std::size_t>(lwork));
+    for (int step = 0; step < steps; ++step)
+    {
+        for (Index j = 0; j < c; ++j)
+        {
+            double *column = v.data() + j * n;
+            for (Index r = 0; r < n; ++r)
+            {
+                x[static_cast<std::size_t>(r)] = DoubleDouble(column[r]);
+            }
+            PentadiagonalKernels::solve<DoubleDouble>(factors, x.data());
+            DoubleDouble squares(0.0);
+            for (const DoubleDouble &value : x)
+            {
+                squares += value * value;
+            }
+            const DoubleDouble length = DoubleDouble::sqrt(squares);
+            for (Index r = 0; r < n; ++r)
+            {
+                column[r] = (x[static_cast<std::size_t>(r)] / length).toDouble();
+            }
+        }
+        dgeqrf_(&m, &columns, v.data(), &m, tau.data(), work.data(), &lwork, &info);
+        dorgqr_(&m, &columns, &columns, v.data(), &m, tau.data(), work.data(), &lwork, &info);
+    }
+
+    // Rayleigh-Ritz: H = V^T (T - mu I) V, column by column of (T - mu I) V in double-double.
+    std::vector<double> h(static_cast<std::size_t>(c * c));
+    std::vector<DoubleDouble> y(static_cast<std::size_t>(n));
+    std::vector<double> r(static_cast<std::size_t>(n));
+    const char transpose = 'T';
+    const Lapack::Int one = 1;
+    const double alpha = 1.0, beta = 0.0;
+    for (Index j = 0; j < c; ++j)
+    {
+        const double *column = v.data() + j * n;
+        for (Index k = 0; k < n; ++k)
+        {
+            x[static_cast<std::size_t>(k)] = DoubleDouble(column[k]);
+        }
+        PentadiagonalKernels::apply<DoubleDouble>(band, x.data(), y.data());
+        for (Index k = 0; k < n; ++k)
+        {
+            r[static_cast<std::size_t>(k)] =
+                (y[static_cast<std::size_t>(k)] - mu * x[static_cast<std::size_t>(k)]).toDouble();
+        }
+        dgemv_(&transpose, &m, &columns, &alpha, v.data(), &m, r.data(), &one, &beta, h.data() + j * c, &one, 1);
+    }
+    for (Index j = 0; j < c; ++j)
+    {
+        for (Index i = 0; i < j; ++i)
+        {
+            const double mean = 0.5 * (h[static_cast<std::size_t>(i + j * c)] + h[static_cast<std::size_t>(j + i * c)]);
+            h[static_cast<std::size_t>(i + j * c)] = mean;
+            h[static_cast<std::size_t>(j + i * c)] = mean;
+        }
+    }
+    std::vector<double> theta(static_cast<std::size_t>(c));
+    Lapack::Int lworkE = -1, liworkE = -1, iworkQuery = 0;
+    double workQuery = 0.0;
+    dsyevd_("V", "U", &columns, h.data(), &columns, theta.data(), &workQuery, &lworkE, &iworkQuery, &liworkE, &info,
+            1, 1);
+    lworkE = static_cast<Lapack::Int>(workQuery);
+    liworkE = iworkQuery;
+    std::vector<double> workE(static_cast<std::size_t>(std::max<Lapack::Int>(lworkE, 1)));
+    std::vector<Lapack::Int> iworkE(static_cast<std::size_t>(std::max<Lapack::Int>(liworkE, 1)));
+    dsyevd_("V", "U", &columns, h.data(), &columns, theta.data(), workE.data(), &lworkE, iworkE.data(), &liworkE,
+            &info, 1, 1);
+
+    // Z(block rows, run's columns) := V Y; the eigenvalues mu + theta.
+    for (Index j = run.first; j < run.end; ++j)
+    {
+        std::fill(z + j * ldz, z + j * ldz + m_n, 0.0);
+    }
+    const Lapack::Int ldzInt = Lapack::toInt(ldz, "InverseIteration: ldz", comm);
+    dgemm_("N", "N", &m, &columns, &columns, &alpha, v.data(), &m, h.data(), &columns, &beta,
+           z + run.first * ldz + block.first, &ldzInt, 1, 1);
+
+    // Gram-Schmidt twice in double-double (Q28): column j against the final columns before it.
+    for (Index j = 0; j < c; ++j)
+    {
+        double *column = z + (run.first + j) * ldz + block.first;
+        for (Index k = 0; k < n; ++k)
+        {
+            x[static_cast<std::size_t>(k)] = DoubleDouble(column[k]);
+        }
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            for (Index i = 0; i < j; ++i)
+            {
+                const double *earlier = z + (run.first + i) * ldz + block.first;
+                DoubleDouble dot(0.0);
+                for (Index k = 0; k < n; ++k)
+                {
+                    dot += x[static_cast<std::size_t>(k)] * earlier[k];
+                }
+                for (Index k = 0; k < n; ++k)
+                {
+                    x[static_cast<std::size_t>(k)] -= dot * earlier[k];
+                }
+            }
+        }
+        DoubleDouble squares(0.0);
+        for (const DoubleDouble &value : x)
+        {
+            squares += value * value;
+        }
+        const DoubleDouble length = DoubleDouble::sqrt(squares);
+        for (Index k = 0; k < n; ++k)
+        {
+            column[k] = (x[static_cast<std::size_t>(k)] / length).toDouble();
+        }
+    }
+    for (Index j = 0; j < c; ++j)
+    {
+        const DoubleDouble eigenvalue = mu + DoubleDouble(theta[static_cast<std::size_t>(j)]);
+        m_w[static_cast<std::size_t>(run.first + j)] = eigenvalue.toDouble();
+    }
+    ++statistics.blockGroups;
+    statistics.blockVectors += c;
+    statistics.largestBlock = std::max(statistics.largestBlock, c);
+    statistics.blockSteps = std::max(statistics.blockSteps, steps);
 }
 
 InverseIteration::Isolation InverseIteration::isolate(Index p, GroupStatistics &statistics) const
@@ -434,9 +643,8 @@ InverseIteration::Isolation InverseIteration::isolate(Index p, GroupStatistics &
     const PentadiagonalBand band = blockBand(block);
     const Index i = p - block.first;
     const double norm = block.start.norm;
-    const double tiny = std::numeric_limits<double>::min();
-    const DoubleDouble pivminDD(std::max(0x1p-212 * norm, tiny));
-    const QuadDouble pivminQD(std::max(0x1p-418 * norm, tiny));
+    const DoubleDouble pivminDD(countPivmin(kEpsDD, norm));
+    const QuadDouble pivminQD(countPivmin(kEpsQD, norm));
     const QuadDouble limit(kIsolationLimit * norm);
     const QuadDouble floor(kIsolationFloor * norm);
 
@@ -534,7 +742,6 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
     const Index n = block.size();
     const Index i = p - block.first;
     const double norm = block.start.norm;
-    const double tiny = std::numeric_limits<double>::min();
     const double distance = isolation.distance;
     const double target = std::max(kStopAngle * distance, kResidual212 * norm);
     QuadDouble lo = isolation.lo, hi = isolation.hi;
@@ -589,7 +796,7 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
     if (distance >= kRefineGap * norm)
     {
         // Residual inverse iteration: the shift, narrowed with double-double counts, fixed.
-        const DoubleDouble pivminCount(std::max(0x1p-212 * norm, tiny));
+        const DoubleDouble pivminCount(countPivmin(kEpsDD, norm));
         const QuadDouble narrow(std::max(kRefineNarrowing * distance, kRefineFloor * norm));
         while (hi - lo > narrow)
         {
@@ -606,8 +813,7 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
         }
         const DoubleDouble sigma = (lo + (hi - lo) * 0.5).toDoubleDouble();
         PentadiagonalFactors<DoubleDouble> factors;
-        PentadiagonalKernels::factorise<DoubleDouble>(band, sigma, DoubleDouble(std::max(0x1p-106 * norm, tiny)),
-                                                      factors);
+        PentadiagonalKernels::factorise<DoubleDouble>(band, sigma, DoubleDouble(solvePivmin(kEpsDD, norm)), factors);
         ++statistics.factorisationsDD;
         std::vector<DoubleDouble> r(static_cast<std::size_t>(n));
         while (true)
@@ -641,8 +847,8 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
         ++statistics.quadDoubleVectors;
         const QuadDouble narrow(kRefineNarrowing * distance);
         const QuadDouble limit(kIsolationLimit * norm);
-        const DoubleDouble pivminDD(std::max(0x1p-212 * norm, tiny));
-        const QuadDouble pivminQD(std::max(0x1p-418 * norm, tiny));
+        const DoubleDouble pivminDD(countPivmin(kEpsDD, norm));
+        const QuadDouble pivminQD(countPivmin(kEpsQD, norm));
         while (hi - lo > narrow)
         {
             QuadDouble middle = lo + (hi - lo) * 0.5;
@@ -668,8 +874,8 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
                 lo = middle;
             }
         }
-        const QuadDouble pivmin(std::max(0x1p-212 * norm, tiny));
-        const QuadDouble slack(std::min((hi - lo).toDouble(), 0.25 * distance));
+        const QuadDouble pivmin(solvePivmin(kEpsQD, norm));
+        const QuadDouble slack(std::min((hi - lo).toDouble(), kShiftSlack * distance));
         const QuadDouble lowest = lo - slack, highest = hi + slack;
         QuadDouble mu = lo + (hi - lo) * 0.5;
         PentadiagonalFactors<QuadDouble> factors;
@@ -791,7 +997,7 @@ std::vector<InverseIteration::NetGroup> InverseIteration::netGroups(const Run &r
             above = (QuadDouble(m_lower[static_cast<std::size_t>(run.end)]) - hi).toDouble();
         }
         const double width = (hi - lo).toDouble();
-        const double delta = std::max(4.0 * width, 16.0 * 0x1p-212 * norm);
+        const double delta = shiftDistance(width, norm, kEpsQD);
         if (!(below > delta))
         {
             return infinity;
@@ -862,22 +1068,17 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
     const PentadiagonalBand band = blockBand(block);
     const Index n = block.size();
     const double norm = block.start.norm;
-    // The shift: delta = max(4 W, 16 2^-212 ||B||) below the sub-group.
-    QuadDouble delta = (hi - lo) * 4.0;
-    const QuadDouble least(16.0 * 0x1p-212 * norm);
-    if (delta < least)
-    {
-        delta = least;
-    }
-    const QuadDouble pivmin(std::max(0x1p-212 * norm, std::numeric_limits<double>::min()));
+    // The shift below the sub-group, as netGroups measured its margin.
+    const QuadDouble delta(shiftDistance((hi - lo).toDouble(), norm, kEpsQD));
+    const QuadDouble pivmin(solvePivmin(kEpsQD, norm));
     PentadiagonalFactors<QuadDouble> factors;
     PentadiagonalKernels::factorise<QuadDouble>(band, lo - delta, pivmin, factors);
     ++statistics.factorisationsQD;
-    // rho^steps <= 2^-60, at least 2 steps.
-    int steps = 2;
+    // rho^steps <= kNetDamping, at least kMinSteps.
+    int steps = kMinSteps;
     if (net.rho > 0.0)
     {
-        steps = std::max(steps, static_cast<int>(std::ceil(60.0 * std::log(2.0) / -std::log(net.rho))));
+        steps = std::max(steps, static_cast<int>(std::ceil(std::log(kNetDamping) / std::log(net.rho))));
     }
     const Index size = net.end - net.first;
     const auto row = static_cast<std::size_t>(block.first);
@@ -972,16 +1173,25 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
 
 InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz)
 {
-    // The positions of all groups, and their isolations.
+    // The groups of the block path; the positions of the others, and their isolations.
+    std::vector<Run> blockRuns;
+    std::vector<Run> runs212;
     std::vector<Index> positions;
     for (const Run &run : m_runs)
     {
-        if (run.size() > 1)
+        if (run.size() < 2)
         {
-            for (Index p = run.first; p < run.end; ++p)
-            {
-                positions.push_back(p);
-            }
+            continue;
+        }
+        if (m_blockPath && takesBlockPath(run))
+        {
+            blockRuns.push_back(run);
+            continue;
+        }
+        runs212.push_back(run);
+        for (Index p = run.first; p < run.end; ++p)
+        {
+            positions.push_back(p);
         }
     }
     const auto count = static_cast<Index>(positions.size());
@@ -1002,12 +1212,8 @@ InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz
     std::vector<Index> offsets;  // of each item's first position in positions
     {
         Index offset = 0;
-        for (const Run &run : m_runs)
+        for (const Run &run : runs212)
         {
-            if (run.size() < 2)
-            {
-                continue;
-            }
             const std::vector<Isolation> slice(isolations.begin() + offset,
                                                isolations.begin() + offset + run.size());
             for (const NetGroup &net : netGroups(run, slice, total))
@@ -1051,6 +1257,17 @@ InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz
             }
             netVectors(item, lo, hi, z, ldz, statistics);
         }
+#pragma omp critical(InverseIterationGrouped)
+        total.add(statistics);
+    }
+
+    // The groups of the block path, each on one thread.
+    const auto blockCount = static_cast<Index>(blockRuns.size());
+#pragma omp parallel for schedule(dynamic)
+    for (Index k = 0; k < blockCount; ++k)
+    {
+        GroupStatistics statistics;
+        blockVectors(blockRuns[static_cast<std::size_t>(k)], z, ldz, statistics);
 #pragma omp critical(InverseIterationGrouped)
         total.add(statistics);
     }

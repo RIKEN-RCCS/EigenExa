@@ -240,6 +240,14 @@ void dgesvd_(const char *jobu, const char *jobvt, const Lapack::Int *m, const La
              const Lapack::Int *ldvt, double *work, const Lapack::Int *lwork, Lapack::Int *info,
              std::size_t jobuLength, std::size_t jobvtLength);
 
+/// DGEQRF: the QR factorisation A = Q R by Householder reflections (Q in compact form below R).
+void dgeqrf_(const Lapack::Int *m, const Lapack::Int *n, double *a, const Lapack::Int *lda, double *tau,
+             double *work, const Lapack::Int *lwork, Lapack::Int *info);
+
+/// DORGQR: the first n columns of Q from DGEQRF's reflectors.
+void dorgqr_(const Lapack::Int *m, const Lapack::Int *n, const Lapack::Int *k, double *a, const Lapack::Int *lda,
+             const double *tau, double *work, const Lapack::Int *lwork, Lapack::Int *info);
+
 /// DSYEVD: all eigenvalues and (optionally) eigenvectors of a symmetric matrix.
 void dsyevd_(const char *jobz, const char *uplo, const Lapack::Int *n, double *a,
              const Lapack::Int *lda, double *w, double *work, const Lapack::Int *lwork,
