@@ -2,8 +2,8 @@
  * @file test_inverse_iteration.cpp
  * @brief Tests of route P's stage (src/InverseIteration.hpp; optimisation.md,
  *        6.4), part by part as the stage is built: so far the splitting,
- *        the bisection, the grouping and the separated eigenvalues on one
- *        process (steps S3 to S6).
+ *        the bisection, the grouping, and on one process the separated
+ *        eigenvalues and the groups in 212 bits (steps S3 to S8a).
  *
  * The test class derives from InverseIteration: the stage's parts and
  * buffers are its protected members.
@@ -54,23 +54,27 @@
  * neighbours i, i+1 are in the same run exactly when their brackets are at
  * most kGroupGap eps ||B|| apart.
  *
- * Separated eigenvalues (S6), on the same T and grids (every process
- * computes all vectors, as the stage on one process): the vectors of the
- * runs of one position, measured against the unsplit T as the stage test of
- * the eigensolvers measures them (test_band_eigensolver, A0.1f), over these
- * columns only (for the T without groups: all of them):
+ * The vectors (S6, S8a), on the same T and grids (every process computes
+ * all vectors, as the stage on one process): those of the separated
+ * eigenvalues (separated()) and those of the groups, every group in 212 bits
+ * (grouped()); measured against the unsplit T as the stage test of the
+ * eigensolvers measures them (test_band_eigensolver, A0.1f), first over the
+ * separated eigenvalues alone, then over all vectors but those that S8a
+ * leaves to the safety net (S8b; their columns are zero, and they are
+ * listed):
  *  - worst residual max ||T z_j - w_j z_j||_2 / ||T||_F at most 8e-15, worst
  *    pair max |z_i^T z_j - delta_ij| at most 5e-14 (A0.1f's tolerances),
  *    with the sums in double-double (measure(): in double precision a dot
  *    product of length 200 is itself off by up to about 1e-15);
- *  - eigenvalues: in the order of ascendingOrder() (positions in groups by
- *    their brackets' midpoints), each within max(2 n, 32) eps max |lambda|
- *    of DSYEVD's eigenvalue of the same rank;
- *  - every vector reached the residual kRayleighResidual ||B|| in
- *    double-double;
+ *  - eigenvalues: in the order of ascendingOrder(), each within
+ *    max(2 n, 32) eps max |lambda| of DSYEVD's eigenvalue of the same rank;
+ *  - every vector reached its residual (kRayleighResidual ||B|| in
+ *    double-double; for the groups max(kStopAngle d, 2^-205 ||B||) in
+ *    quad-double);
  *  - the same bits with one thread, and on every process.
  * At n = 200 (grid order C) the D&C runs on the same T (on one process),
- * measured the same way over all its vectors, for the table of rank 0.
+ * measured the same way over all its vectors, for the table of rank 0; the
+ * work of the 212-bit path per vector is summed over all T and printed.
  *
  * Rank 0 prints the worst values, the counts per eigenvalue, the blocks and
  * groups of the T at n = 200, and the measures of the separated eigenvalues
@@ -137,14 +141,21 @@ private:
         Index vectors = 0;
         Index steps = 0;           ///< solves in double-double, all vectors
         int mostSteps = 0;
+        // S8a
+        double residualAll = 0.0;  ///< worst residual over all vectors
+        double pairAll = 0.0;      ///< worst pair over all vectors
+        GroupStatistics groups;    ///< the 212-bit path's work, all T
     };
 
     /// The measures of the separated eigenvalues of one T at n = 200 against the D&C's, for the summary.
     struct Accuracy
     {
         Index singles = 0;
-        double residual = 0.0;
+        double residual = 0.0;     ///< separated eigenvalues
         double pair = 0.0;
+        Index grouped = 0;         ///< vectors in 212 bits
+        double residualAll = 0.0;  ///< all vectors
+        double pairAll = 0.0;
         double residualDC = 0.0;
         double pairDC = 0.0;
     };
@@ -166,6 +177,7 @@ private:
     static std::vector<std::string> m_names;
     static int m_groupingCases;
     static std::map<std::string, Accuracy> m_accuracy;
+    static std::vector<std::string> m_close;
 
     static std::string format(const char *pattern, double value)
     {
@@ -549,7 +561,6 @@ public:
                 singles.push_back(run.first);
             }
         }
-        const auto column = [&](Index p) { return z.data() + p * n; };
 
         // Worst residual and worst pair over the separated eigenvalues, against the unsplit T.
         double residual = 0.0, pair = 0.0;
@@ -559,30 +570,49 @@ public:
         Checks::check(pair <= kWorstPairTolerance,
                       where + format(": worst pair of the separated eigenvalues %.2e", pair));
 
+        // S8a: the groups in 212 bits; then all vectors.
+        const GroupStatistics groups = stage.grouped(z.data(), n);
+        const std::vector<double> wAll = stage.m_w;
+        std::vector<Index> all;  // the columns computed: all but those left for the safety net (zero)
+        for (Index j = 0; j < n; ++j)
+        {
+            const double *zj = z.data() + j * n;
+            if (std::any_of(zj, zj + n, [](double value) { return value != 0.0; }))
+            {
+                all.push_back(j);
+            }
+        }
+        Checks::check(static_cast<Index>(all.size()) == n - groups.close,
+                      where + ": zero columns other than those left for the safety net");
+        if (groups.close > 0 && grid.order() == GridOrder::ColumnMajor)
+        {
+            m_close.push_back(band.name + " (n = " + std::to_string(n) + "): " + std::to_string(groups.close));
+        }
+        double residualAll = 0.0, pairAll = 0.0;
+        measure(view, z.data(), n, wAll.data(), all, residualAll, pairAll);
+        Checks::check(residualAll <= kWorstResidualTolerance,
+                      where + format(": worst residual of all vectors %.2e", residualAll));
+        Checks::check(pairAll <= kWorstPairTolerance, where + format(": worst pair of all vectors %.2e", pairAll));
+        Checks::check(groups.unconverged == 0, where + ": " + std::to_string(groups.unconverged) +
+                                                   " vectors in 212 bits did not reach their residual");
+        Checks::check(groups.vectors + groups.close == n - static_cast<Index>(singles.size()),
+                      where + ": vectors of the groups missing");
+
         // Eigenvalues: in the order of ascendingOrder(), against DSYEVD's of the same rank.
-        const std::vector<Index> order = ascendingOrder(w);
+        const std::vector<Index> order = ascendingOrder(wAll);
         double largest = 0.0;
         for (const double lambda : band.lambda)
         {
             largest = std::max(largest, std::fabs(lambda));
         }
         const double unit = static_cast<double>(std::max<Index>(2 * n, 32)) * kEps * (largest > 0.0 ? largest : 1.0);
-        std::vector<bool> single(static_cast<std::size_t>(n), false);
-        for (const Index p : singles)
-        {
-            single[static_cast<std::size_t>(p)] = true;
-        }
         double eigenvalue = 0.0;
         for (Index k = 0; k < n; ++k)
         {
             const auto p = static_cast<std::size_t>(order[static_cast<std::size_t>(k)]);
-            if (single[p])
-            {
-                eigenvalue = std::max(eigenvalue, std::fabs(w[p] - band.lambda[static_cast<std::size_t>(k)]) / unit);
-            }
+            eigenvalue = std::max(eigenvalue, std::fabs(wAll[p] - band.lambda[static_cast<std::size_t>(k)]) / unit);
         }
-        Checks::check(eigenvalue <= 1.0, where + format(": eigenvalue error of the separated eigenvalues %.2f "
-                                                        "times the tolerance", eigenvalue));
+        Checks::check(eigenvalue <= 1.0, where + format(": eigenvalue error %.2f times the tolerance", eigenvalue));
         Checks::check(statistics.unconverged == 0, where + ": " + std::to_string(statistics.unconverged) +
                                                        " vectors did not reach the residual in double-double");
         Checks::check(statistics.vectors == static_cast<Index>(singles.size()), where + ": vectors missing");
@@ -592,20 +622,17 @@ public:
         const int threads = omp_get_max_threads();
         omp_set_num_threads(1);
         stage.separated(zAlone.data(), n);
+        stage.grouped(zAlone.data(), n);
         omp_set_num_threads(threads);
-        bool same = Checks::sameBits(stage.m_w, w);
-        for (const Index p : singles)
-        {
-            same = same && Checks::sameBits(column(p), zAlone.data() + p * n, n);
-        }
-        Checks::check(same, where + ": separated eigenvalues differ with one thread");
+        Checks::check(Checks::sameBits(stage.m_w, wAll) && Checks::sameBits(z, zAlone),
+                      where + ": eigenvalues or vectors differ with one thread");
         std::vector<double> zRoot = z;
-        std::vector<double> wRoot = w;
+        std::vector<double> wRoot = wAll;
         MPI_Bcast(zRoot.data(), static_cast<int>(n * n), MPI_DOUBLE, 0, grid.comm());
         MPI_Bcast(wRoot.data(), static_cast<int>(n), MPI_DOUBLE, 0, grid.comm());
-        int differ = Checks::sameBits(z, zRoot) && Checks::sameBits(w, wRoot) ? 0 : 1;
+        int differ = Checks::sameBits(z, zRoot) && Checks::sameBits(wAll, wRoot) ? 0 : 1;
         MPI_Allreduce(MPI_IN_PLACE, &differ, 1, MPI_INT, MPI_MAX, grid.comm());
-        Checks::check(differ == 0, where + ": separated eigenvalues differ between processes");
+        Checks::check(differ == 0, where + ": eigenvalues or vectors differ between processes");
 
         m_worst.residual = std::max(m_worst.residual, residual);
         m_worst.pair = std::max(m_worst.pair, pair);
@@ -614,6 +641,9 @@ public:
         m_worst.vectors += statistics.vectors;
         m_worst.steps += statistics.steps;
         m_worst.mostSteps = std::max(m_worst.mostSteps, statistics.mostSteps);
+        m_worst.residualAll = std::max(m_worst.residualAll, residualAll);
+        m_worst.pairAll = std::max(m_worst.pairAll, pairAll);
+        m_worst.groups.add(groups);
 
         if (n == 200 && grid.order() == GridOrder::ColumnMajor)
         {
@@ -621,6 +651,9 @@ public:
             accuracy.singles = static_cast<Index>(singles.size());
             accuracy.residual = residual;
             accuracy.pair = pair;
+            accuracy.grouped = groups.vectors;
+            accuracy.residualAll = residualAll;
+            accuracy.pairAll = pairAll;
             measureDivideAndConquer(band, accuracy.residualDC, accuracy.pairDC);
             m_accuracy[band.name] = accuracy;
         }
@@ -854,14 +887,33 @@ public:
                         static_cast<double>(m_worst.steps) / static_cast<double>(std::max<Index>(m_worst.vectors, 1)),
                         m_worst.mostSteps, m_worst.residual, kWorstResidualTolerance, m_worst.pair, kWorstPairTolerance,
                         m_worst.eigenvalue, m_worst.ddResidual);
+            const GroupStatistics &g = m_worst.groups;
+            const double v = static_cast<double>(std::max<Index>(g.vectors, 1));
+            std::printf("groups in 212 bits: %lld vectors; per vector %.1f counts in double-double, %.2f in "
+                        "quad-double,\n  %.2f factorisations and %.2f solves in double-double, %.2f products "
+                        "T x in quad-double;\n  %lld vectors by Rayleigh quotient iteration in quad-double (%lld "
+                        "factorisations); %lld widenings;\n  %d solves at most, %lld not converged; worst residual "
+                        "%.2e, worst pair %.2e over all vectors\n",
+                        static_cast<long long>(g.vectors), static_cast<double>(g.countsDD) / v,
+                        static_cast<double>(g.countsQD) / v, static_cast<double>(g.factorisationsDD) / v,
+                        static_cast<double>(g.solvesDD) / v, static_cast<double>(g.products) / v,
+                        static_cast<long long>(g.quadDoubleVectors), static_cast<long long>(g.factorisationsQD),
+                        static_cast<long long>(g.widenings), g.mostSteps, static_cast<long long>(g.unconverged),
+                        m_worst.residualAll, m_worst.pairAll);
+            std::printf("  positions left for the safety net (S8b), grid order C:%s\n", m_close.empty() ? " none" : "");
+            for (const std::string &text : m_close)
+            {
+                std::printf("    %s\n", text.c_str());
+            }
             std::printf("  at n = 200, against the D&C (all its vectors):\n");
-            std::printf("  %-28s %8s %10s %10s %10s %10s\n", "matrix", "singles", "residual", "pair", "res. D&C",
-                        "pair D&C");
+            std::printf("  %-28s %7s %9s %9s %7s %9s %9s %9s %9s\n", "matrix", "singles", "residual", "pair",
+                        "212 bit", "res. all", "pair all", "res. D&C", "pair D&C");
             for (const std::string &name : m_names)
             {
                 const Accuracy &a = m_accuracy[name];
-                std::printf("  %-28s %8lld %10.2e %10.2e %10.2e %10.2e\n", name.c_str(),
-                            static_cast<long long>(a.singles), a.residual, a.pair, a.residualDC, a.pairDC);
+                std::printf("  %-28s %7lld %9.2e %9.2e %7lld %9.2e %9.2e %9.2e %9.2e\n", name.c_str(),
+                            static_cast<long long>(a.singles), a.residual, a.pair, static_cast<long long>(a.grouped),
+                            a.residualAll, a.pairAll, a.residualDC, a.pairDC);
             }
         }
         const int result = Checks::summarise("inverse iteration");
@@ -876,6 +928,7 @@ std::map<std::string, InverseIterationTest::Groups> InverseIterationTest::m_grou
 std::vector<std::string> InverseIterationTest::m_names;
 int InverseIterationTest::m_groupingCases = 0;
 std::map<std::string, InverseIterationTest::Accuracy> InverseIterationTest::m_accuracy;
+std::vector<std::string> InverseIterationTest::m_close;
 
 }  // namespace EigenExa::Testing
 

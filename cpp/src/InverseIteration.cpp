@@ -407,6 +407,316 @@ InverseIteration::SeparatedStatistics InverseIteration::separated(double *z, Ind
     return total;
 }
 
+void InverseIteration::GroupStatistics::add(const GroupStatistics &other)
+{
+    vectors += other.vectors;
+    countsDD += other.countsDD;
+    countsQD += other.countsQD;
+    widenings += other.widenings;
+    factorisationsDD += other.factorisationsDD;
+    solvesDD += other.solvesDD;
+    products += other.products;
+    factorisationsQD += other.factorisationsQD;
+    quadDoubleVectors += other.quadDoubleVectors;
+    mostSteps = std::max(mostSteps, other.mostSteps);
+    unconverged += other.unconverged;
+    close += other.close;
+}
+
+InverseIteration::Isolation InverseIteration::isolate(Index p, GroupStatistics &statistics) const
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
+    const PentadiagonalBand band = blockBand(block);
+    const Index i = p - block.first;
+    const double norm = block.start.norm;
+    const double tiny = std::numeric_limits<double>::min();
+    const DoubleDouble pivminDD(std::max(0x1p-212 * norm, tiny));
+    const QuadDouble pivminQD(std::max(0x1p-418 * norm, tiny));
+    const QuadDouble limit(kIsolationLimit * norm);
+    const QuadDouble floor(kIsolationFloor * norm);
+
+    // The count at x in the current precision; in double-double at x rounded to a double-double, which then is x.
+    bool quad = false;
+    const auto count = [&](QuadDouble &x) {
+        if (quad)
+        {
+            ++statistics.countsQD;
+            return PentadiagonalKernels::count<QuadDouble>(band, x, pivminQD);
+        }
+        const DoubleDouble rounded = x.toDoubleDouble();
+        x = QuadDouble(rounded);
+        ++statistics.countsDD;
+        return PentadiagonalKernels::count<DoubleDouble>(band, rounded, pivminDD);
+    };
+    // Counts at both ends; widen by w, 2 w, 4 w, ... until count(lo) <= i < count(hi) in this precision.
+    QuadDouble lo(m_lower[static_cast<std::size_t>(p)]), hi(m_upper[static_cast<std::size_t>(p)]);
+    Index countLo = 0, countHi = 0;
+    const auto establish = [&]() {
+        QuadDouble step = hi - lo;
+        countLo = count(lo);
+        countHi = count(hi);
+        while (countLo > i || countHi <= i)
+        {
+            ++statistics.widenings;
+            if (countLo > i)
+            {
+                lo = lo - step;
+                countLo = count(lo);
+            }
+            if (countHi <= i)
+            {
+                hi = hi + step;
+                countHi = count(hi);
+            }
+            step = step + step;
+        }
+    };
+    establish();
+
+    Isolation isolation;
+    while (true)
+    {
+        QuadDouble width = hi - lo;
+        if (!quad && width <= limit)
+        {
+            quad = true;
+            establish();
+            width = hi - lo;
+        }
+        if (countLo == i && countHi == i + 1)
+        {
+            // Alone; and in [lo - w, hi + w)?
+            QuadDouble below = lo - width;
+            QuadDouble above = hi + width;
+            if (count(below) == i && count(above) == i + 1)
+            {
+                isolation.isolated = true;
+                isolation.distance = std::min((lo - below).toDouble(), (above - hi).toDouble());
+                break;
+            }
+        }
+        if (width <= floor)
+        {
+            break;  // not isolated: the safety net (S8b)
+        }
+        QuadDouble middle = lo + (hi - lo) * 0.5;
+        const Index c = count(middle);
+        if (!(lo < middle && middle < hi))
+        {
+            break;  // cannot happen above the floor; as a guard against an endless loop
+        }
+        if (c <= i)
+        {
+            lo = middle;
+            countLo = c;
+        }
+        else
+        {
+            hi = middle;
+            countHi = c;
+        }
+    }
+    isolation.lo = lo;
+    isolation.hi = hi;
+    return isolation;
+}
+
+void InverseIteration::groupVector(Index p, const Isolation &isolation, double *z, double &w,
+                                   GroupStatistics &statistics) const
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
+    const PentadiagonalBand band = blockBand(block);
+    const Index n = block.size();
+    const Index i = p - block.first;
+    const double norm = block.start.norm;
+    const double tiny = std::numeric_limits<double>::min();
+    const double distance = isolation.distance;
+    const double target = std::max(kStopAngle * distance, kResidual212 * norm);
+    QuadDouble lo = isolation.lo, hi = isolation.hi;
+
+    std::vector<QuadDouble> x(static_cast<std::size_t>(n)), y(static_cast<std::size_t>(n));
+    for (Index r = 0; r < n; ++r)
+    {
+        x[static_cast<std::size_t>(r)] = QuadDouble(startValue(p, block.first + r));
+    }
+    // T x, rho = x^T T x / x^T x and ||T x - rho x|| / ||x||; the residual's components into r (if not null).
+    QuadDouble rho;
+    const auto residual = [&](std::vector<DoubleDouble> *r) {
+        PentadiagonalKernels::apply<QuadDouble>(band, x.data(), y.data());
+        ++statistics.products;
+        QuadDouble xy(0.0), xx(0.0);
+        for (Index k = 0; k < n; ++k)
+        {
+            const QuadDouble &xk = x[static_cast<std::size_t>(k)];
+            xy += xk * y[static_cast<std::size_t>(k)];
+            xx += xk * xk;
+        }
+        rho = xy / xx;
+        double squares = 0.0;
+        for (Index k = 0; k < n; ++k)
+        {
+            const QuadDouble value = y[static_cast<std::size_t>(k)] - rho * x[static_cast<std::size_t>(k)];
+            const double rounded = value.toDouble();
+            squares += rounded * rounded;
+            if (r != nullptr)
+            {
+                (*r)[static_cast<std::size_t>(k)] = value.toDoubleDouble();
+            }
+        }
+        return std::sqrt(squares / xx.toDouble());
+    };
+    // x := x / ||x|| (approximately: only the scale of the next step).
+    const auto rescale = [&]() {
+        double squares = 0.0;
+        for (const QuadDouble &value : x)
+        {
+            squares += value.x[0] * value.x[0];
+        }
+        const double scale = 1.0 / std::sqrt(squares);
+        for (QuadDouble &value : x)
+        {
+            value = value * scale;
+        }
+    };
+
+    int steps = 0;
+    bool converged = false;
+    if (distance >= kRefineGap * norm)
+    {
+        // Residual inverse iteration: the shift, narrowed with double-double counts, fixed.
+        const DoubleDouble pivminCount(std::max(0x1p-212 * norm, tiny));
+        const QuadDouble narrow(std::max(kRefineNarrowing * distance, kRefineFloor * norm));
+        while (hi - lo > narrow)
+        {
+            const DoubleDouble middle = (lo + (hi - lo) * 0.5).toDoubleDouble();
+            ++statistics.countsDD;
+            if (PentadiagonalKernels::count<DoubleDouble>(band, middle, pivminCount) > i)
+            {
+                hi = QuadDouble(middle);
+            }
+            else
+            {
+                lo = QuadDouble(middle);
+            }
+        }
+        const DoubleDouble sigma = (lo + (hi - lo) * 0.5).toDoubleDouble();
+        PentadiagonalFactors<DoubleDouble> factors;
+        PentadiagonalKernels::factorise<DoubleDouble>(band, sigma, DoubleDouble(std::max(0x1p-106 * norm, tiny)),
+                                                      factors);
+        ++statistics.factorisationsDD;
+        std::vector<DoubleDouble> r(static_cast<std::size_t>(n));
+        while (true)
+        {
+            if (residual(&r) <= target)
+            {
+                converged = true;
+                break;
+            }
+            if (steps == kMaxSteps212)
+            {
+                break;
+            }
+            PentadiagonalKernels::solve<DoubleDouble>(factors, r.data());
+            ++statistics.solvesDD;
+            for (Index k = 0; k < n; ++k)
+            {
+                const DoubleDouble &delta = r[static_cast<std::size_t>(k)];
+                x[static_cast<std::size_t>(k)] -= QuadDouble(delta);
+            }
+            rescale();
+            ++steps;
+        }
+    }
+    else
+    {
+        // Rayleigh quotient iteration in quad-double, the shift kept near eigenvalue i.
+        ++statistics.quadDoubleVectors;
+        const QuadDouble pivmin(std::max(0x1p-212 * norm, tiny));
+        const QuadDouble slack(std::min((hi - lo).toDouble(), 0.25 * distance));
+        const QuadDouble lowest = lo - slack, highest = hi + slack;
+        QuadDouble mu = lo + (hi - lo) * 0.5;
+        PentadiagonalFactors<QuadDouble> factors;
+        while (true)
+        {
+            if (steps == kMaxSteps212)
+            {
+                break;
+            }
+            PentadiagonalKernels::factorise<QuadDouble>(band, mu, pivmin, factors);
+            PentadiagonalKernels::solve<QuadDouble>(factors, x.data());
+            ++statistics.factorisationsQD;
+            rescale();
+            if (residual(nullptr) <= target)
+            {
+                converged = true;
+                ++steps;
+                break;
+            }
+            if (lowest < rho && rho < highest)
+            {
+                mu = rho;
+            }
+            ++steps;
+        }
+    }
+
+    // The vector normalised in quad-double, rounded to double.
+    QuadDouble xx(0.0);
+    for (const QuadDouble &value : x)
+    {
+        xx += value * value;
+    }
+    const QuadDouble length = QuadDouble::sqrt(xx);
+    for (Index k = 0; k < n; ++k)
+    {
+        z[k] = (x[static_cast<std::size_t>(k)] / length).toDouble();
+    }
+    w = rho.toDouble();
+    ++statistics.vectors;
+    statistics.mostSteps = std::max(statistics.mostSteps, steps);
+    statistics.unconverged += converged ? 0 : 1;
+}
+
+InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz)
+{
+    std::vector<Index> positions;
+    for (const Run &run : m_runs)
+    {
+        if (run.size() > 1)
+        {
+            for (Index p = run.first; p < run.end; ++p)
+            {
+                positions.push_back(p);
+            }
+        }
+    }
+    GroupStatistics total;
+    const auto count = static_cast<Index>(positions.size());
+#pragma omp parallel for schedule(dynamic)
+    for (Index k = 0; k < count; ++k)
+    {
+        const Index p = positions[static_cast<std::size_t>(k)];
+        const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
+        double *column = z + p * ldz;
+        std::fill(column, column + m_n, 0.0);
+        GroupStatistics statistics;
+        const Isolation isolation = isolate(p, statistics);
+        if (isolation.isolated)
+        {
+            double w = 0.0;
+            groupVector(p, isolation, column + block.first, w, statistics);
+            m_w[static_cast<std::size_t>(p)] = w;
+        }
+        else
+        {
+            ++statistics.close;  // its column stays zero, its eigenvalue the bracket's midpoint (S8b)
+        }
+#pragma omp critical(InverseIterationGrouped)
+        total.add(statistics);
+    }
+    return total;
+}
+
 std::vector<Index> InverseIteration::ascendingOrder(const std::vector<double> &w)
 {
     std::vector<Index> order(w.size());

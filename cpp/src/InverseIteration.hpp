@@ -7,8 +7,8 @@
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
  * (decision L1). Built step by step (optimisation.md, 6.4.5): so far the
  * splitting, the bisection, the grouping and, on one process, the vectors of
- * the separated eigenvalues (steps S3 to S6); the groups and the
- * distribution follow.
+ * the separated eigenvalues and of the groups in 212 bits (steps S3 to S8a);
+ * the safety net, the block path and the distribution follow.
  *
  * Splitting (S5, L13). T is cut between rows i and i+1 where all three
  * couplings across the cut, e_i = T(i, i+1), f_i = T(i, i+2) and
@@ -96,6 +96,42 @@
  * to double. Since every vector is a function of T and p, the result does
  * not depend on the numbers of processes and threads (L10).
  *
+ * Groups in 212 bits (S8a; L15; optimisation.md, B3.7, 1d). Every position p
+ * of a group (eigenvalue i of block B) is isolated on its own, from its
+ * bracket, by bisection with the counts of B in double-double, below
+ * kIsolationLimit ||B|| (2^-88 ||B||, where double-double counts are no longer
+ * safe) in quad-double, keeping count(lo) <= i < count(hi) (where the counts
+ * of the more precise type disagree with the ends, the interval is widened
+ * until they agree), until
+ *  - eigenvalue i is alone in [lo, hi) (count(lo) = i, count(hi) = i + 1),
+ *  - and so is it in [lo - w, hi + w), w = hi - lo: the other eigenvalues are
+ *    at least w away, so w is a lower bound of its distance d to them
+ *    (usually within a small factor of the true one: one halving earlier the
+ *    test failed).
+ * The interval is a function of T and p alone: no other position's work
+ * enters (L10), and no gather is needed (L15 planned rounds with gathers;
+ * the margin test makes them unnecessary). Below kIsolationFloor ||B||
+ * (2^-154 ||B||, a quarter of quad-double's grouping gap) a position that is
+ * not isolated belongs to the safety net (S8b); until then its column stays
+ * zero (and is counted). Exact double eigenvalues occur: a pentadiagonal T
+ * with f != 0 can have eigenvalues of multiplicity 2 (zero diagonal, n = 3:
+ * -1, -1, 2).
+ * Then the vector, as the separated ones zero outside B's rows:
+ *  - d >= kRefineGap ||B|| (2^-80 ||B||): residual inverse iteration. The
+ *    interval is narrowed with double-double counts to kRefineNarrowing d
+ *    (2^-20 d, but not below 2^-100 ||B||); M = T - sigma I is factorised once
+ *    in double-double at its midpoint; then x := x - M^-1 (T x - rho x) with
+ *    T x, rho and the residual in quad-double, the solve in double-double.
+ *    Each step contracts by about (|lambda - sigma| + c u_dd ||B||) / d;
+ *  - d < kRefineGap ||B||: Rayleigh quotient iteration in quad-double from
+ *    the midpoint, the shift following rho while it lies within the
+ *    interval widened by min(w, d/4) (nearer to eigenvalue i than to any
+ *    other);
+ *  - both from the start vector of L10 in quad-double, until ||T x - rho x||
+ *    / ||x|| <= max(kStopAngle d, 2^-205 ||B||) (an angle of 2^-58 to the
+ *    eigenvector; at most kMaxSteps212 solves).
+ * The eigenvalue is the last rho, rounded to double.
+ *
  * The order of the eigenvalues (L17): the positions sorted by eigenvalue,
  * ties in the order of the positions (ascendingOrder()).
  *
@@ -106,6 +142,7 @@
 #pragma once
 
 #include "PentadiagonalKernels.hpp"
+#include "QuadDouble.hpp"
 
 #include "EigenExa/Types.hpp"
 
@@ -141,6 +178,27 @@ protected:
 
     /// The seed of the start vectors (L10).
     static constexpr std::uint64_t kStartSeed = 0x5EED5EED;
+
+    // The 212-bit path (S8a, L12's table; optimisation.md, B3.7), in units of ||B|| unless said otherwise.
+
+    /// Below this width the isolation counts in quad-double: double-double counts are not safe there.
+    static constexpr double kIsolationLimit = 0x1p-88;
+    /// Below this width a position not yet isolated belongs to the safety net: a quarter of kNetGap.
+    static constexpr double kIsolationFloor = 0x1p-154;
+    /// Quad-double's grouping gap, 64 eps u_dd: closer neighbours cannot be separated in 212 bits (S8b).
+    static constexpr double kNetGap = 0x1p-152;
+    /// Vectors at a distance below this take the Rayleigh quotient iteration in quad-double.
+    static constexpr double kRefineGap = 0x1p-80;
+    /// The shift of residual inverse iteration: the interval narrowed to this times the distance (no unit) ...
+    static constexpr double kRefineNarrowing = 0x1p-20;
+    /// ... but not below this width.
+    static constexpr double kRefineFloor = 0x1p-100;
+    /// Stop at a residual of this times the distance (no unit): an angle of 2^-58 to the eigenvector ...
+    static constexpr double kStopAngle = 0x1p-58;
+    /// ... or at this residual.
+    static constexpr double kResidual212 = 0x1p-205;
+    /// The most solves of a vector in 212 bits (3 needed in B3.7).
+    static constexpr int kMaxSteps212 = 10;
 
     /// A run of consecutive positions first .. end - 1 of one block: a separated eigenvalue (size 1) or a group.
     struct Run
@@ -287,6 +345,51 @@ protected:
      *        threads (after group).
      */
     SeparatedStatistics separated(double *z, Index ldz);
+
+    /// The interval of an isolated position (S8a; see the file comment).
+    struct Isolation
+    {
+        QuadDouble lo, hi;       ///< eigenvalue i is alone in [lo, hi)
+        double distance = 0.0;   ///< a lower bound of its distance to the other eigenvalues (at least hi - lo)
+        bool isolated = false;   ///< false: not isolated above kIsolationFloor ||B|| (the safety net, S8b)
+    };
+
+    /// The work of the 212-bit path (S8a), summed over its vectors.
+    struct GroupStatistics
+    {
+        Index vectors = 0;
+        Index countsDD = 0, countsQD = 0;      ///< counts in double-double and quad-double
+        Index widenings = 0;                   ///< intervals widened for the counts of a more precise type
+        Index factorisationsDD = 0, solvesDD = 0;
+        Index products = 0;                    ///< T x with rho and the residual in quad-double
+        Index factorisationsQD = 0;            ///< factorisation and solve in quad-double
+        Index quadDoubleVectors = 0;           ///< vectors by Rayleigh quotient iteration in quad-double
+        int mostSteps = 0;
+        Index unconverged = 0;
+        Index close = 0;                       ///< positions not isolated: for the safety net (S8b)
+
+        void add(const GroupStatistics &other);
+    };
+
+    /// The isolation of position @p p (in a group; after group; see the file comment).
+    Isolation isolate(Index p, GroupStatistics &statistics) const;
+
+    /**
+     * @brief The vector of position @p p of a group, isolated in
+     *        @p isolation, in its block (block size entries into @p z), and its
+     *        eigenvalue @p w (see the file comment).
+     */
+    void groupVector(Index p, const Isolation &isolation, double *z, double &w, GroupStatistics &statistics) const;
+
+    /**
+     * @brief S8a, on this process alone: the vectors of all positions in
+     *        groups into column p of @p z (as separated()), their eigenvalues
+     *        into m_w[p] (after separated). On all threads. A position that
+     *        cannot be isolated above kIsolationFloor ||B|| is counted
+     *        (GroupStatistics::close) and left: its column zero, its m_w the
+     *        bracket's midpoint (the safety net follows in S8b).
+     */
+    GroupStatistics grouped(double *z, Index ldz);
 
     /**
      * @brief The positions in the order of their eigenvalues @p w, ties in
