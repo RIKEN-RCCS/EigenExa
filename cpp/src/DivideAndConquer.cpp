@@ -99,7 +99,7 @@ double DivideAndConquer::scaleT(double *d, double *e, Index lde) const
             const Lapack::Int length = static_cast<Lapack::Int>(m_n - k);
             if (length > 0)
             {
-                dlascl_("G", &zero, &zero, &norm, &one, &length, &columns, e + (k - 1) * lde, &length, &info, 1);
+                dlascl_("G", &zero, &zero, &norm, &one, &length, &columns, &e[(k - 1) * lde], &length, &info, 1);
             }
         }
     }
@@ -190,7 +190,7 @@ void DivideAndConquer::solveLeaves(double *d, const double *e, Index lde, double
         }
 
         // The dense band block of T in Q's diagonal block (lapack_eigen2).
-        double *block = q + m_rowDistribution.localIndex(first) + m_colDistribution.localIndex(first) * m_ldq;
+        double *block = &q[m_rowDistribution.localIndex(first) + m_colDistribution.localIndex(first) * m_ldq];
         for (Index j = 0; j < size; ++j)
         {
             std::fill(block + j * m_ldq, block + j * m_ldq + size, 0.0);
@@ -213,12 +213,12 @@ void DivideAndConquer::solveLeaves(double *d, const double *e, Index lde, double
         const Lapack::Int ldq = Lapack::toInt(m_ldq, "DivideAndConquer: ldq", comm);
         Lapack::Int lwork = -1, liwork = -1, info = 0, iworkQuery = 0;
         double workQuery = 0.0;
-        dsyevd_("V", "U", &n, block, &ldq, d + first, &workQuery, &lwork, &iworkQuery, &liwork, &info, 1, 1);
+        dsyevd_("V", "U", &n, block, &ldq, &d[first], &workQuery, &lwork, &iworkQuery, &liwork, &info, 1, 1);
         lwork = static_cast<Lapack::Int>(workQuery);
         liwork = iworkQuery;
         m_leafWork.resize(std::max(m_leafWork.size(), static_cast<std::size_t>(lwork)));
         m_leafIwork.resize(std::max(m_leafIwork.size(), static_cast<std::size_t>(liwork)));
-        dsyevd_("V", "U", &n, block, &ldq, d + first, m_leafWork.data(), &lwork, m_leafIwork.data(), &liwork, &info,
+        dsyevd_("V", "U", &n, block, &ldq, &d[first], m_leafWork.data(), &lwork, m_leafIwork.data(), &liwork, &info,
                 1, 1);
     }
     MPI::allreduceIdentical(d, m_n, MPI_SUM, comm);
@@ -256,7 +256,7 @@ void DivideAndConquer::formZ(Index stage, Index first, Index size, Index firstHa
             {
                 continue;
             }
-            const double *qRow = q + m_rowDistribution.localIndex(row);
+            const double *qRow = &q[m_rowDistribution.localIndex(row)];
             const Index localEnd = m_colDistribution.localCount(end, m_grid.myCol());
             for (Index c = m_colDistribution.localCount(begin, m_grid.myCol()); c < localEnd; ++c)
             {
@@ -270,7 +270,7 @@ void DivideAndConquer::formZ(Index stage, Index first, Index size, Index firstHa
     if (stage == 1)
     {
         addRows(boundary - kHalfBandwidth, kHalfBandwidth, v, first, boundary);
-        addRows(boundary, kHalfBandwidth, v + kHalfBandwidth, boundary, first + size);
+        addRows(boundary, kHalfBandwidth, &v[kHalfBandwidth], boundary, first + size);
     }
     else
     {
@@ -310,8 +310,8 @@ void DivideAndConquer::deflate(Index first, Index size, Index firstHalf, double 
     const BlockCyclic rows(m_blockSize, m_grid.rows(), m_rowDistribution.owner(first));
     const BlockCyclic cols(m_blockSize, m_grid.cols(), m_colDistribution.owner(first));
     const Index np = rows.localCount(n, m_grid.myRow());
-    double *qSub = q + m_rowDistribution.localCount(first, m_grid.myRow()) +
-                   m_colDistribution.localCount(first, myCol) * m_ldq;
+    double *qSub = &q[m_rowDistribution.localCount(first, m_grid.myRow()) +
+                      m_colDistribution.localCount(first, myCol) * m_ldq];
 
     const Lapack::Int n32 = Lapack::toInt(n, "DivideAndConquer: subproblem size", m_grid.comm());
     const Lapack::Int one = 1;
@@ -319,7 +319,7 @@ void DivideAndConquer::deflate(Index first, Index size, Index firstHalf, double 
     {
         const Lapack::Int n2 = static_cast<Lapack::Int>(n - n1);
         const double minusOne = -1.0;
-        dscal_(&n2, &minusOne, z + n1, &one);
+        dscal_(&n2, &minusOne, &z[n1], &one);
     }
     // z is the concatenation of two unit vectors: normalise it, rho with it.
     const double scale = 1.0 / std::sqrt(2.0);
@@ -440,8 +440,8 @@ void DivideAndConquer::rotateColumns(const BlockCyclic &cols, Index p, Index j, 
     const int myCol = m_grid.myCol();
     const int pCol = cols.owner(p);
     const int jCol = cols.owner(j);
-    double *pColumn = qSub + cols.localIndex(p) * m_ldq;
-    double *jColumn = qSub + cols.localIndex(j) * m_ldq;
+    double *pColumn = &qSub[cols.localIndex(p) * m_ldq];
+    double *jColumn = &qSub[cols.localIndex(j) * m_ldq];
     if (pCol == jCol)
     {
         if (myCol == jCol)
@@ -523,8 +523,8 @@ void DivideAndConquer::groupColumns(const BlockCyclic &cols, Index n, const doub
         const Index source = out.order[static_cast<std::size_t>(j)];
         if (out.owners[static_cast<std::size_t>(source)] == myCol)
         {
-            const double *from = qSub + cols.localIndex(source) * m_ldq;
-            std::copy(from, from + np, q2 + cols.localIndex(out.placed[static_cast<std::size_t>(j)]) * ldq2);
+            const double *from = &qSub[cols.localIndex(source) * m_ldq];
+            std::copy(from, from + np, &q2[cols.localIndex(out.placed[static_cast<std::size_t>(j)]) * ldq2]);
         }
     }
 }
@@ -625,8 +625,8 @@ Index DivideAndConquer::solveSecular(Index first, Index size, double *d, double 
     }
 
     double *myValues = m_secularWork.data();
-    double *columnValues = myValues + m_n;
-    double *allValues = columnValues + m_n;
+    double *columnValues = &myValues[m_n];
+    double *allValues = &columnValues[m_n];
     Index info = 0;
     if (myRoots > 0)
     {
@@ -645,13 +645,13 @@ Index DivideAndConquer::solveSecular(Index first, Index size, double *d, double 
     // The new eigenvalues: along the grid column, then the grid row.
     std::fill(columnValues, columnValues + columnRoots, 0.0);
     const Index myOffset = myRow == firstRow ? 0 : remainder + ((myRow - firstRow + gridRows) % gridRows) * share;
-    std::copy(myValues, myValues + myRoots, columnValues + myOffset);
+    std::copy(myValues, myValues + myRoots, &columnValues[myOffset]);
     if (columnRoots > 0)
     {
         TreeReduction::sum(columnValues, columnRoots, m_grid.colComm());
     }
     std::fill(allValues, allValues + k, 0.0);
-    std::copy(columnValues, columnValues + columnRoots, allValues + columnFirst);
+    std::copy(columnValues, columnValues + columnRoots, &allValues[columnFirst]);
     TreeReduction::sum(allValues, k, m_grid.rowComm());
 
     std::vector<Index> myColumns, myRows;
@@ -686,7 +686,7 @@ Index DivideAndConquer::loewnerFactors(Index k, Index firstRoot, Index roots, do
         const auto thread = static_cast<std::size_t>(omp_get_thread_num());
 #pragma omp single
         team = omp_get_num_threads();
-        double *mine = factors.data() + thread * length;
+        double *mine = &factors[static_cast<std::size_t>(thread * length)];
         std::fill(mine, mine + length, 1.0);
         std::vector<double> delta(length);
 #pragma omp for schedule(static, 1)
@@ -713,7 +713,7 @@ Index DivideAndConquer::loewnerFactors(Index k, Index firstRoot, Index roots, do
     std::copy(factors.data(), factors.data() + length, z);
     for (int thread = 1; thread < team; ++thread)
     {
-        const double *theirs = factors.data() + static_cast<std::size_t>(thread) * length;
+        const double *theirs = &factors[static_cast<std::size_t>(thread) * length];
         for (Index j = 0; j < k; ++j)
         {
             z[j] = z[j] * theirs[j];
@@ -738,7 +738,7 @@ void DivideAndConquer::rankOneVectors(Index k, const BlockCyclic &rowDistributio
         for (Index c = 0; c < count; ++c)
         {
             const Index root = columns[static_cast<std::size_t>(c)];
-            double *column = u + colDistribution.localIndex(in.placed[static_cast<std::size_t>(root)]) * ldu;
+            double *column = &u[colDistribution.localIndex(in.placed[static_cast<std::size_t>(root)]) * ldu];
             const Lapack::Int index = static_cast<Lapack::Int>(root + 1);
             double value = 0.0;
             Lapack::Int iinfo = 0;
@@ -777,10 +777,10 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
     const Index np = rows.localCount(size, m_grid.myRow());
     const Index nq = cols.localCount(size, myCol);
     const Index ldq2 = std::max<Index>(np, 1);
-    double *dlamda = m_work.get() + m_n;
-    double *w = dlamda + m_n;
-    double *q2 = w + m_n;
-    double *u = q2 + ldq2 * nq;
+    double *dlamda = &m_work[static_cast<std::size_t>(m_n)];
+    double *w = &dlamda[m_n];
+    double *q2 = &w[m_n];
+    double *u = &q2[ldq2 * nq];
 
     deflate(first, size, firstHalf, d, q, rho, z, dlamda, w, q2, ldq2);
     const Deflation &def = m_deflation;
@@ -838,16 +838,16 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
     }
 
     // The deflated columns back from Q2.
-    double *qSub = q + m_rowDistribution.localCount(first, m_grid.myRow()) +
-                   m_colDistribution.localCount(first, myCol) * m_ldq;
+    double *qSub = &q[m_rowDistribution.localCount(first, m_grid.myRow()) +
+                      m_colDistribution.localCount(first, myCol) * m_ldq];
 #pragma omp parallel for
     for (Index j = def.k; j < size; ++j)
     {
         const Index column = def.placed[static_cast<std::size_t>(j)];
         if (cols.owner(column) == myCol)
         {
-            const double *from = q2 + cols.localIndex(column) * ldq2;
-            std::copy(from, from + np, qSub + cols.localIndex(column) * m_ldq);
+            const double *from = &q2[cols.localIndex(column) * ldq2];
+            std::copy(from, from + np, &qSub[cols.localIndex(column) * m_ldq]);
         }
     }
     return result;
@@ -876,13 +876,13 @@ Index DivideAndConquer::mergeSubproblems(double *d, const double *e, Index lde, 
                 Index last = mergeVectors(e, lde, first + firstHalf, v);
                 for (Index stage = 1; stage <= kHalfBandwidth; ++stage)
                 {
-                    formZ(stage, first, size, firstHalf, q, v + (stage - 1) * 2 * kHalfBandwidth, z);
+                    formZ(stage, first, size, firstHalf, q, &v[(stage - 1) * 2 * kHalfBandwidth], z);
                     const double rho = normaliseZ(size, z);
                     if (rho == 0.0)
                     {
                         continue;
                     }
-                    last = rankOneUpdate(stage, first, size, firstHalf, d + first, q, rho, z);
+                    last = rankOneUpdate(stage, first, size, firstHalf, &d[first], q, rho, z);
                 }
                 if (last != 0)
                 {
@@ -923,7 +923,7 @@ void DivideAndConquer::sortEigenpairs(double *d, double *q)
     // The new local array of Q (np x nq, leading dimension np), and the
     // packed columns of one block (np x blockSize).
     double *target = m_work.get();
-    double *packed = target + np * nq;
+    double *packed = &target[np * nq];
     std::vector<int> destination(static_cast<std::size_t>(m_blockSize));
     std::vector<Index> mine;  // the reference's INDXG: the new places of this grid column, in source order
     std::vector<Index> counts(static_cast<std::size_t>(gridCols)), starts(static_cast<std::size_t>(gridCols));
@@ -970,14 +970,14 @@ void DivideAndConquer::sortEigenpairs(double *d, double *q)
 #pragma omp parallel for
             for (Index l = 0; l < length; ++l)
             {
-                copyColumn(q + cols.localIndex(first + l) * m_ldq, packed + slot[static_cast<std::size_t>(l)] * np);
+                copyColumn(&q[cols.localIndex(first + l) * m_ldq], &packed[slot[static_cast<std::size_t>(l)] * np]);
             }
             prefix();
             const Index own = starts[static_cast<std::size_t>(myCol)];
 #pragma omp parallel for
             for (Index l = 0; l < received; ++l)
             {
-                copyColumn(packed + (own + l) * np, target + cols.localIndex(mine[static_cast<std::size_t>(l)]) * np);
+                copyColumn(&packed[(own + l) * np], &target[cols.localIndex(mine[static_cast<std::size_t>(l)]) * np]);
             }
             MPI::Requests requests;
             for (int step = 1; step < gridCols; ++step)
@@ -986,7 +986,7 @@ void DivideAndConquer::sortEigenpairs(double *d, double *q)
                 const Index count = counts[static_cast<std::size_t>(col)];
                 if (count != 0)
                 {
-                    MPI::isend(packed + starts[static_cast<std::size_t>(col)] * np, np * count, col, kExchangeTag,
+                    MPI::isend(&packed[starts[static_cast<std::size_t>(col)] * np], np * count, col, kExchangeTag,
                                rowComm, requests);
                 }
             }
@@ -998,7 +998,7 @@ void DivideAndConquer::sortEigenpairs(double *d, double *q)
 #pragma omp parallel for
             for (Index l = 0; l < received; ++l)
             {
-                copyColumn(packed + l * np, target + cols.localIndex(mine[static_cast<std::size_t>(l)]) * np);
+                copyColumn(&packed[l * np], &target[cols.localIndex(mine[static_cast<std::size_t>(l)]) * np]);
             }
         }
     }
@@ -1006,7 +1006,7 @@ void DivideAndConquer::sortEigenpairs(double *d, double *q)
     // Q := the new local array (dlacpy).
     for (Index c = 0; c < nq; ++c)
     {
-        copyColumn(target + c * np, q + c * m_ldq);
+        copyColumn(&target[c * np], &q[c * m_ldq]);
     }
 }
 
@@ -1059,7 +1059,7 @@ void DivideAndConquer::redistribute(double *z)
             std::copy(z, z + m_ldq * m_localCols, m_work.get());
             for (Index c = 0; c < m_localCols; ++c)
             {
-                std::copy_n(m_work.get() + c * m_ldq, m_localRows, z + c * m_ldz);
+                std::copy_n(&m_work[static_cast<std::size_t>(c * m_ldq)], m_localRows, &z[c * m_ldz]);
             }
         }
         return;
@@ -1124,7 +1124,7 @@ void DivideAndConquer::redistribute(double *z)
     }
     double *sendBuffer = m_work.get();
     std::vector<double> spare;
-    double *recvBuffer = sendBuffer + sendTotal;
+    double *recvBuffer = &sendBuffer[sendTotal];
     if (sendTotal + recvTotal > m_workSize)
     {
         spare.resize(static_cast<std::size_t>(recvTotal));
@@ -1138,14 +1138,14 @@ void DivideAndConquer::redistribute(double *z)
         {
             const std::vector<Index> &rows = rowsTo[static_cast<std::size_t>(row)];
             const std::vector<Index> &cols = colsTo[static_cast<std::size_t>(col)];
-            double *out = sendBuffer + sendDisplacements[static_cast<std::size_t>(m_grid.rankOf(row, col))];
+            double *out = &sendBuffer[sendDisplacements[static_cast<std::size_t>(m_grid.rankOf(row, col))]];
             const auto height = static_cast<Index>(rows.size());
             const auto width = static_cast<Index>(cols.size());
 #pragma omp parallel for
             for (Index c = 0; c < width; ++c)
             {
-                const double *column = z + cols[static_cast<std::size_t>(c)] * m_ldq;
-                double *to = out + c * height;
+                const double *column = &z[cols[static_cast<std::size_t>(c)] * m_ldq];
+                double *to = &out[c * height];
                 for (Index r = 0; r < height; ++r)
                 {
                     to[r] = column[rows[static_cast<std::size_t>(r)]];
@@ -1164,14 +1164,14 @@ void DivideAndConquer::redistribute(double *z)
         {
             const std::vector<Index> &rows = rowsFrom[static_cast<std::size_t>(row)];
             const std::vector<Index> &cols = colsFrom[static_cast<std::size_t>(col)];
-            const double *in = recvBuffer + recvDisplacements[static_cast<std::size_t>(m_grid.rankOf(row, col))];
+            const double *in = &recvBuffer[recvDisplacements[static_cast<std::size_t>(m_grid.rankOf(row, col))]];
             const auto height = static_cast<Index>(rows.size());
             const auto width = static_cast<Index>(cols.size());
 #pragma omp parallel for
             for (Index c = 0; c < width; ++c)
             {
-                double *column = z + cols[static_cast<std::size_t>(c)] * m_ldz;
-                const double *from = in + c * height;
+                double *column = &z[cols[static_cast<std::size_t>(c)] * m_ldz];
+                const double *from = &in[c * height];
                 for (Index r = 0; r < height; ++r)
                 {
                     column[rows[static_cast<std::size_t>(r)]] = from[r];

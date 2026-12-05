@@ -384,7 +384,10 @@ private:
     std::vector<double> m_updateProducts;
 
     /// The vectors of thread @p thread in m_threadProducts (kProductsPerThread x m_ldv).
-    double *threadProducts(int thread) { return m_threadProducts.data() + thread * kProductsPerThread * m_ldv; }
+    double *threadProducts(int thread)
+    {
+        return &m_threadProducts[static_cast<std::size_t>(thread * kProductsPerThread * m_ldv)];
+    }
 
     /**
      * @brief One thread's share of the kernel of multiplyMatrix (step 2; the

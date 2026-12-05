@@ -150,7 +150,7 @@ public:
     const std::vector<double> &eigenvalues() const { return m_lambda; }
 
     /// The vector u_r of reflector @p r (unit length, n elements), for tests.
-    const double *reflector(Index r) const { return m_u.data() + r * m_n; }
+    const double *reflector(Index r) const { return &m_u[static_cast<std::size_t>(r * m_n)]; }
 
     /// S_ik of the sine transform of size n, the argument reduced in integers.
     static double sine(Index n, Index i, Index k);

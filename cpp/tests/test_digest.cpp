@@ -7,16 +7,22 @@
  *  - ofLocalMatrix: column after column, the padding below the rows not
  *    looked at; one changed bit of an entry changes it;
  *  - overProcesses: the same value on every process, and a change on any
- *    one process changes it.
+ *    one process changes it;
+ *  - ofDistributedMatrix (route P's step S10b): the same on the grid of
+ *    MPI_COMM_WORLD in both grid orders as on one process holding the whole
+ *    matrix; one changed bit, and two entries swapped, change it.
  * Returns 0 on every rank if all checks pass.
  */
 #include "Checks.hpp"
 #include "Digest.hpp"
+#include "ProcessGrid.hpp"
+#include "TestMatrix.hpp"
 
 #include <mpi.h>
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace EigenExa::Testing
@@ -45,7 +51,7 @@ private:
         std::memcpy(bytes, values, sizeof(values));
         Checks::check(Digest::ofDoubles(values, 3) == Digest::ofBytes(bytes, sizeof(bytes)), "ofDoubles");
         // A digest built in parts equals the digest of the whole.
-        Checks::check(Digest::ofDoubles(values + 1, 2, Digest::ofDoubles(values, 1)) == Digest::ofDoubles(values, 3),
+        Checks::check(Digest::ofDoubles(&values[1], 2, Digest::ofDoubles(values, 1)) == Digest::ofDoubles(values, 3),
                       "ofDoubles in parts");
     }
 
@@ -61,7 +67,7 @@ private:
         std::uint64_t columns = Digest::empty();
         for (Index j = 0; j < cols; ++j)
         {
-            columns = Digest::ofDoubles(a.data() + j * ld, rows, columns);
+            columns = Digest::ofDoubles(&a[static_cast<std::size_t>(j * ld)], rows, columns);
         }
         const std::uint64_t digest = Digest::ofLocalMatrix(a.data(), rows, cols, ld);
         Checks::check(digest == columns, "ofLocalMatrix: column after column");
@@ -95,6 +101,62 @@ private:
         }
     }
 
+    /// The digest of the distributed matrix A(i, j) = TestMatrix::value(5, i, j), n = 37, with @p change applied.
+    template<typename Change>
+    static std::uint64_t ofTestMatrix(const ProcessGrid &grid, Change change)
+    {
+        constexpr Index n = 37;
+        constexpr Index kBlockSize = 128;
+        const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), kBlockSize);
+        std::vector<double> a(static_cast<std::size_t>(layout.ld() * layout.localCols()), 0.0);
+        for (Index c = 0; c < layout.localCols(); ++c)
+        {
+            for (Index r = 0; r < layout.localRows(); ++r)
+            {
+                a[static_cast<std::size_t>(r + c * layout.ld())] =
+                    TestMatrix::value(5, static_cast<std::uint64_t>(layout.globalRow(r)),
+                                      static_cast<std::uint64_t>(layout.globalCol(c)));
+            }
+        }
+        change(a, layout);
+        return Digest::ofDistributedMatrix(a.data(), layout.ld(), layout, grid.comm());
+    }
+
+    /// The digest of a distributed matrix: independent of the grid, sensitive to bits and places.
+    static void checkDistributed(int rank, int size)
+    {
+        const auto unchanged = [](std::vector<double> &, const LocalLayout &) {};
+        const ProcessGrid alone(MPI_COMM_SELF, GridOrder::ColumnMajor);
+        const std::uint64_t whole = ofTestMatrix(alone, unchanged);
+        for (const GridOrder order : {GridOrder::ColumnMajor, GridOrder::RowMajor})
+        {
+            const ProcessGrid grid(MPI_COMM_WORLD, order);
+            const std::string where = std::string("ofDistributedMatrix, grid order ") + ProcessGrid::orderLetter(order);
+            Checks::check(ofTestMatrix(grid, unchanged) == whole, where + ": the same as on one process");
+
+            // One bit of the last process's first entry.
+            const auto oneBit = [rank, size](std::vector<double> &a, const LocalLayout &) {
+                if (rank == size - 1)
+                {
+                    std::uint64_t bits = 0;
+                    std::memcpy(&bits, a.data(), sizeof(bits));
+                    bits ^= 1;
+                    std::memcpy(a.data(), &bits, sizeof(bits));
+                }
+            };
+            Checks::check(ofTestMatrix(grid, oneBit) != whole, where + ": one bit");
+
+            // The first two entries of rank 0's first local column.
+            const auto swapped = [rank](std::vector<double> &a, const LocalLayout &) {
+                if (rank == 0)
+                {
+                    std::swap(a[0], a[1]);
+                }
+            };
+            Checks::check(ofTestMatrix(grid, swapped) != whole, where + ": two entries swapped");
+        }
+    }
+
 public:
     DigestTest() = delete;
 
@@ -108,6 +170,7 @@ public:
         checkBytes();
         checkMatrix();
         checkProcesses(rank, size);
+        checkDistributed(rank, size);
         const int result = Checks::summarise("Digest on " + std::to_string(size) + " processes");
         MPI_Finalize();
         return result;

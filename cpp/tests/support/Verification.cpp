@@ -259,7 +259,7 @@ std::vector<double> Verification::gatherColumns(const ProcessGrid &grid, Index n
         {
             continue;
         }
-        const double *column = z + (j / grid.cols()) * ldz;
+        const double *column = &z[(j / grid.cols()) * ldz];
         for (Index li = 0; li < localRows; ++li)
         {
             x[static_cast<std::size_t>(s * n + li * grid.rows() + grid.myRow())] = column[li];
@@ -385,11 +385,11 @@ std::vector<double> Verification::multiply(const ProcessGrid &grid, Index n, con
             const Index last = std::min(first + kChunk, localRows);
             for (Index j = 0; j < localCols; ++j)
             {
-                const double *column = m + j * ld;
+                const double *column = &m[j * ld];
                 for (Index s = 0; s < samples; ++s)
                 {
                     const double xj = x[static_cast<std::size_t>(s * n + globalCol(j))];
-                    double *out = local.data() + s * localRows;
+                    double *out = &local[static_cast<std::size_t>(s * localRows)];
                     for (Index i = first; i < last; ++i)
                     {
                         out[i] += column[i] * xj;
@@ -420,14 +420,15 @@ std::vector<double> Verification::multiply(const ProcessGrid &grid, Index n, con
 #pragma omp parallel for schedule(static)
         for (Index j = 0; j < localCols; ++j)
         {
-            const double *column = m + j * ld;
+            const double *column = &m[j * ld];
             for (Index s = 0; s < samples; ++s)
             {
-                const double *in = xRows.data() + s * localRows;
+                // X's entries of sample s (by index: there may be no local rows, and xRows is empty).
+                const Index in = s * localRows;
                 double dot = 0.0;
                 for (Index i = 0; i < localRows; ++i)
                 {
-                    dot += column[i] * in[i];
+                    dot += column[i] * xRows[static_cast<std::size_t>(in + i)];
                 }
                 y[static_cast<std::size_t>(s * n + globalCol(j))] = dot;
             }

@@ -29,12 +29,12 @@ MPI::Path MPI::pathFor(Index count)
 
 void *MPI::at(void *data, Index offset, std::size_t elementSize)
 {
-    return static_cast<char *>(data) + static_cast<std::size_t>(offset) * elementSize;
+    return &static_cast<char *>(data)[static_cast<std::size_t>(offset) * elementSize];
 }
 
 const void *MPI::at(const void *data, Index offset, std::size_t elementSize)
 {
-    return static_cast<const char *>(data) + static_cast<std::size_t>(offset) * elementSize;
+    return &static_cast<const char *>(data)[static_cast<std::size_t>(offset) * elementSize];
 }
 
 template <typename Body>
@@ -366,9 +366,9 @@ void MPI::Typeless::alltoallv(const void *send, const Index *sendCounts, const I
     {
         std::vector<int> classic(4 * static_cast<std::size_t>(size));
         int *classicSendCounts = classic.data();
-        int *classicSendDisplacements = classicSendCounts + size;
-        int *classicRecvCounts = classicSendDisplacements + size;
-        int *classicRecvDisplacements = classicRecvCounts + size;
+        int *classicSendDisplacements = &classicSendCounts[size];
+        int *classicRecvCounts = &classicSendDisplacements[size];
+        int *classicRecvDisplacements = &classicRecvCounts[size];
         for (int p = 0; p < size; ++p)
         {
             classicSendCounts[p] = static_cast<int>(sendCounts[p]);

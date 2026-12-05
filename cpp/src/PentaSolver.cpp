@@ -177,7 +177,7 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     // Back-transformation: Z := Q Z, with the reflectors left in A and the
     // second half of e (normalised in place).
     BackTransformation backTransformation(*m_grid, n, m_options.backTransformBlockSize, kHalfBandwidth);
-    backTransformation.apply(a, lda, e.data() + lde, z, ldz);
+    backTransformation.apply(a, lda, &e[static_cast<std::size_t>(lde)], z, ldz);
     t0 = MPI_Wtime();
     m_timings.backTransformation = t0 - t1;
 

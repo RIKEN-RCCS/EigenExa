@@ -43,7 +43,7 @@ int Scaling::scaleMatrix(const ProcessGrid &grid, Index n, double *a, Index lda)
     for (Index lj = 0; lj < localCols; ++lj)
     {
         const Index rows = upperRows(grid, lj * grid.cols() + grid.myCol());
-        const double *column = a + lj * lda;
+        const double *column = &a[lj * lda];
         for (Index li = 0; li < rows; ++li)
         {
             const double value = column[li];
@@ -81,7 +81,7 @@ int Scaling::scaleMatrix(const ProcessGrid &grid, Index n, double *a, Index lda)
     for (Index lj = 0; lj < localCols; ++lj)
     {
         const Index rows = upperRows(grid, lj * grid.cols() + grid.myCol());
-        double *column = a + lj * lda;
+        double *column = &a[lj * lda];
         for (Index li = 0; li < rows; ++li)
         {
             column[li] = std::ldexp(column[li], exponent);

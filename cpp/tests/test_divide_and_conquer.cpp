@@ -295,7 +295,7 @@ private:
         const Index ld = m_layout.ld();
         for (Index j = 0; j < m_layout.localCols(); ++j)
         {
-            std::copy_n(local + j * ld, m_layout.localRows(), result.begin() + j * ld);
+            std::copy_n(&local[j * ld], m_layout.localRows(), result.begin() + j * ld);
         }
         return result;
     }
@@ -361,8 +361,8 @@ private:
         int descq2[9], descu[9];
         descinit_(descq2, &n, &n, &nb, &nb, &iqrow, &iqcol, &ictxt, &ldq2, &info);
         descinit_(descu, &n, &n, &nb, &nb, &iqrow, &iqcol, &ictxt, &ldu, &info);
-        const auto WORK = [work](int i) { return work + (i - 1); };
-        const auto IWORK = [iwork](int i) { return iwork + (i - 1); };
+        const auto WORK = [work](int i) { return &work[i - 1]; };
+        const auto IWORK = [iwork](int i) { return &iwork[i - 1]; };
 
         for (int i = 1; i <= n; ++i)
         {
@@ -393,7 +393,7 @@ private:
 
         double t = MPI_Wtime();
         int k = 0, nn = 0, nn1 = 0, nn2 = 0, iq1 = 0, iq2 = 0;
-        eigenexa_reference_pdlaed2(ictxt, &k, n, n1, nb, d, iqrow, iqcol, q + (ipq - 1), ldq, &rho, WORK(iz),
+        eigenexa_reference_pdlaed2(ictxt, &k, n, n1, nb, d, iqrow, iqcol, &q[ipq - 1], ldq, &rho, WORK(iz),
                                    WORK(iw), WORK(idlmda), WORK(ipq2), ldq2, WORK(ibuf), IWORK(ictot), IWORK(ipsm),
                                    m_npcol, IWORK(indx), IWORK(indxc), IWORK(indxp), IWORK(indcol), IWORK(coltyp),
                                    &nn, &nn1, &nn2, &iq1, &iq2);
@@ -412,7 +412,7 @@ private:
             bool sameQ2 = true;
             for (int c = 0; c < nq; ++c)
             {
-                sameQ2 = sameQ2 && Checks::sameValues(q2Port.data() + static_cast<std::size_t>(c) * ldq2,
+                sameQ2 = sameQ2 && Checks::sameValues(&q2Port[static_cast<std::size_t>(c) * ldq2],
                                                       WORK(ipq2 + c * ldq2), np);
             }
             Checks::check(Checks::sameValues(dlamdaPort.data(), WORK(idlmda), k) &&
@@ -478,7 +478,7 @@ private:
         for (int c = 0; c < nq; ++c)
         {
             sameU = sameU &&
-                    Checks::sameValues(uPort.data() + static_cast<std::size_t>(c) * ldu, WORK(ipu + c * ldu), np);
+                    Checks::sameValues(&uPort[static_cast<std::size_t>(c) * ldu], WORK(ipu + c * ldu), np);
         }
         Checks::check(Checks::sameValues(dPort.data(), d, n) && Checks::sameValues(dlamdaPort.data(), WORK(idlmda), k),
                       at("solveSecular, " + update + ": d or dlamda"));
@@ -527,7 +527,7 @@ private:
             {
                 const int from = ipq2 + (jj2c - 1) * ldq2;
                 const int to = ipq + (jjc - 1) * ldq;
-                dcopy_(&np, WORK(from), &ione, q + (to - 1), &ione);
+                dcopy_(&np, WORK(from), &ione, &q[to - 1], &ione);
             }
         }
         lap(t, m_times.copies);
@@ -582,9 +582,9 @@ private:
         std::vector<double> w(static_cast<std::size_t>(n));
         const int nb = descq[nbIndex];
         const int ldq = descq[lld];
-        const auto D = [d](int i) { return d + (i - 1); };
-        const auto E = [e, lde](int i, int j) { return e + ((i - 1) + (j - 1) * lde); };
-        const auto WORK = [work](int i) { return work + (i - 1); };
+        const auto D = [d](int i) { return &d[i - 1]; };
+        const auto E = [e, lde](int i, int j) { return &e[(i - 1) + (j - 1) * lde]; };
+        const auto WORK = [work](int i) { return &work[i - 1]; };
         const auto IWORK = [iwork](int i) -> int& { return iwork[i - 1]; };
         const double one = 1.0, zero = 0.0;
         const int hbw = kHbw, ione = 1;
@@ -668,7 +668,7 @@ private:
             if (m_myrow == idrow && m_mycol == idcol)
             {
                 const int ipq = iid + (jjd - 1) * ldq;
-                eigenexa_reference_lapack_eigen2(n, matsiz, kHbw, id, D(id), E(id, 1), lde, q + (ipq - 1), ldq);
+                eigenexa_reference_lapack_eigen2(n, matsiz, kHbw, id, D(id), E(id, 1), lde, &q[ipq - 1], ldq);
                 std::copy(D(id), D(id) + matsiz, WORK(id));
             }
             else
@@ -736,12 +736,12 @@ private:
                     {
                         const int istage = std::min(k, 2);
                         std::vector<double> zPort(static_cast<std::size_t>(matsiz));
-                        formZ(istage, id - 1, matsiz, n1, q, v + (k - 1) * 2 * kHbw, zPort.data());
+                        formZ(istage, id - 1, matsiz, n1, q, &v[(k - 1) * 2 * kHbw], zPort.data());
                         t = MPI_Wtime();
                         onAllThreads([&]
                         {
                             eigenexa_reference_pdlaedz(istage, kHbw, matsiz, n1, id, q, iq, jq, ldq, descq, w.data(),
-                                                       WORK(1 + n), v + (k - 1) * 2 * kHbw);
+                                                       WORK(1 + n), &v[(k - 1) * 2 * kHbw]);
                         });
                         t = lap(t, m_times.vectorZ);
                         const std::string merge = "merge at " + std::to_string(id - 1 + n1) + ", update " +
@@ -831,7 +831,7 @@ private:
             for (int i = 1; i <= kHbw; ++i)
             {
                 const int length = n - i;
-                dlascl_("G", &izero, &izero, &orgnrm, &one, &length, &ione, e + (i - 1) * lde, &length, &info, 1);
+                dlascl_("G", &izero, &izero, &orgnrm, &one, &length, &ione, &e[(i - 1) * lde], &length, &info, 1);
             }
         }
         lap(t, m_times.scaling);
@@ -904,13 +904,13 @@ private:
                 for (int i = 1; i <= nxv; ++i)
                 {
                     const std::size_t j = static_cast<std::size_t>(i - 1) * lddz;
-                    std::copy(work.begin() + j, work.begin() + j + k, z + static_cast<std::size_t>(i - 1) * ldz);
+                    std::copy(work.begin() + j, work.begin() + j + k, &z[static_cast<std::size_t>(i - 1) * ldz]);
                 }
                 if (lddz < ldz)
                 {
                     for (int i = 1; i <= nxv; ++i)
                     {
-                        double *column = z + static_cast<std::size_t>(i - 1) * ldz;
+                        double *column = &z[static_cast<std::size_t>(i - 1) * ldz];
                         std::fill(column + lddz, column + ldz, 0.0);
                     }
                 }

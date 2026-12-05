@@ -45,7 +45,7 @@ void TestMatrix::fillLocal(Index n, std::uint64_t seed,
     for (Index lj = 0; lj < localCols; ++lj)
     {
         const Index j = lj * gridCols + myGridCol;
-        double *column = local + lj * ld;
+        double *column = &local[lj * ld];
         for (Index li = 0; li < localRows; ++li)
         {
             const Index i = li * gridRows + myGridRow;

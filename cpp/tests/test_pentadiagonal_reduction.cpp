@@ -208,9 +208,9 @@ private:
     std::vector<double> m_aPort, m_dPort, m_ePort, m_aInput;
 
     double *ux() { return m_uxvx.data(); }
-    double *vx() { return m_uxvx.data() + static_cast<std::size_t>(Index{m_nv} * m_mOrig); }
+    double *vx() { return &m_uxvx[static_cast<std::size_t>(Index{m_nv} * m_mOrig)]; }
     double *uy() { return m_uyvy.data(); }
-    double *vy() { return m_uyvy.data() + static_cast<std::size_t>(Index{m_nv} * m_mOrig); }
+    double *vy() { return &m_uyvy[static_cast<std::size_t>(Index{m_nv} * m_mOrig)]; }
 
     std::string at(const std::string &part) const { return m_where + ", " + part; }
 
@@ -355,26 +355,24 @@ private:
             if (ReferenceSums::byHand(8, m_layout.gridRows()))
             {
                 ++m_toleranceReflectors;
-                const double scale = std::max(largestMagnitude(m_e.data() + column - 1, 2),
-                                              largestMagnitude(m_e.data() + m_lde + column - 1, 2));
+                const double scale = std::max(largestMagnitude(&m_e[static_cast<std::size_t>(column - 1)], 2),
+                                              largestMagnitude(&m_e[static_cast<std::size_t>(m_lde + column - 1)], 2));
                 for (Index k = slot; k <= slot + 1; ++k)
                 {
-                    compareWithTolerance(m_w.data() + k * m_nm, m_panel.data() + k * m_nm, m_nm, w.data() + k * m_nm,
-                                         scale, part + ": panel buffer w");
-                    compareWithTolerance(ux() + k * m_nv, m_ux.data() + k * m_nv, m_nv, u0x.data() + k * m_nv, scale,
-                                         part + ": u_x");
-                    compareWithTolerance(uy() + k * m_nv, m_uy.data() + k * m_nv, m_nv, u0y.data() + k * m_nv, scale,
-                                         part + ": u_y");
+                    const auto m = static_cast<std::size_t>(k * m_nm);
+                    const auto v = static_cast<std::size_t>(k * m_nv);
+                    compareWithTolerance(&m_w[m], &m_panel[m], m_nm, &w[m], scale, part + ": panel buffer w");
+                    compareWithTolerance(&ux()[v], &m_ux[v], m_nv, &u0x[v], scale, part + ": u_x");
+                    compareWithTolerance(&uy()[v], &m_uy[v], m_nv, &u0y[v], scale, part + ": u_y");
                 }
                 for (const Index first : {column - 1, m_lde + column - 1})
                 {
                     const auto offset = static_cast<std::size_t>(first);
-                    compareWithTolerance(m_e.data() + offset, m_ePort.data() + offset, 2, e.data() + offset, scale,
-                                         part + ": e");
+                    compareWithTolerance(&m_e[offset], &m_ePort[offset], 2, &e[offset], scale, part + ": e");
                 }
                 for (const int k : {0, 3})
                 {
-                    compareWithTolerance(m_cReference + k, m_c + k, 1, c + k, std::abs(m_cReference[k]),
+                    compareWithTolerance(&m_cReference[k], &m_c[k], 1, &c[k], std::abs(m_cReference[k]),
                                          part + ": c");
                 }
             }
@@ -461,11 +459,11 @@ private:
             ++m_toleranceProducts;
             for (Index k = slot; k <= slot + 1; ++k)
             {
-                const double *reference = vx() + k * m_nv;
+                const double *reference = &vx()[k * m_nv];
                 double scale = largestMagnitude(reference, resultRows);
                 MPI_Allreduce(MPI_IN_PLACE, &scale, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-                compareWithTolerance(reference, m_vx.data() + k * m_nv, resultRows, vxExpected.data() + k * m_nv, scale,
-                                     part + ": v_x");
+                const auto v = static_cast<std::size_t>(k * m_nv);
+                compareWithTolerance(reference, &m_vx[v], resultRows, &vxExpected[v], scale, part + ": v_x");
             }
         }
         compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data(), vy());
@@ -500,7 +498,7 @@ private:
             {
                 m_largestDifference = std::max(m_largestDifference, relative);
             }
-            if (!(relative <= kTolerance || Checks::sameValues(port + r, reference + r, 1)))
+            if (!(relative <= kTolerance || Checks::sameValues(&port[r], &reference[r], 1)))
             {
                 std::ostringstream message;
                 message << what << " beyond the tolerance: entry " << r << ", port " << port[r] << ", reference "
@@ -541,15 +539,14 @@ private:
             ++m_toleranceUpdates;
             const Index rows = m_layout.localRowCount(L);
             const Index cols = m_layout.localColCount(L);
-            double scale = std::max(largestMagnitude(vx() + slot * m_nv, rows),
-                                    largestMagnitude(vx() + (slot + 1) * m_nv, rows));
+            double scale = std::max(largestMagnitude(&vx()[slot * m_nv], rows),
+                                    largestMagnitude(&vx()[(slot + 1) * m_nv], rows));
             MPI_Allreduce(MPI_IN_PLACE, &scale, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
             for (Index k = slot; k <= slot + 1; ++k)
             {
-                compareWithTolerance(vx() + k * m_nv, m_vx.data() + k * m_nv, rows, vxExpected.data() + k * m_nv,
-                                     scale, part + ": v_x");
-                compareWithTolerance(vy() + k * m_nv, m_vy.data() + k * m_nv, cols, vyExpected.data() + k * m_nv,
-                                     scale, part + ": v_y");
+                const auto v = static_cast<std::size_t>(k * m_nv);
+                compareWithTolerance(&vx()[v], &m_vx[v], rows, &vxExpected[v], scale, part + ": v_x");
+                compareWithTolerance(&vy()[v], &m_vy[v], cols, &vyExpected[v], scale, part + ": v_y");
             }
         }
         compareBuffers(part, m_w.data(), ux(), uy(), vxExpected.data(), vyExpected.data());
@@ -587,7 +584,8 @@ private:
         compareMatrix("finalise");
         Checks::check(Checks::sameValues(m_d, m_dPort), at("finalise: d"));
         Checks::check(Checks::sameValues(m_e.data(), m_ePort.data(), m_n) &&
-                          Checks::sameValues(m_e.data() + m_lde, m_ePort.data() + m_lde, m_n),
+                          Checks::sameValues(&m_e[static_cast<std::size_t>(m_lde)],
+                                             &m_ePort[static_cast<std::size_t>(m_lde)], m_n),
                       at("finalise: e"));
     }
 
@@ -634,9 +632,9 @@ private:
                 runComputeReflectors(iBase, i);
                 onAllThreads([&]
                 {
-                    eigenexa_reference_prd_compute_u(m_w.data() + slot * nm, nm, ux() + slot * nv, uy() + slot * nv,
-                                                     nv, m_uT.data(), m_vT.data(), i, m_cReference, m_e.data(),
-                                                     m_lde);
+                    eigenexa_reference_prd_compute_u(&m_w[static_cast<std::size_t>(slot * nm)], nm, &ux()[slot * nv],
+                                                     &uy()[slot * nv], nv, m_uT.data(), m_vT.data(), i, m_cReference,
+                                                     m_e.data(), m_lde);
                 });
                 compareReflectors(i, slot);
 
@@ -644,7 +642,7 @@ private:
                 const double start = MPI_Wtime();
                 onAllThreads([&]
                 {
-                    eigenexa_reference_prd_au(m_a.data(), nm, ux() + slot * nv, uy() + slot * nv, vx() + slot * nv,
+                    eigenexa_reference_prd_au(m_a.data(), nm, &ux()[slot * nv], &uy()[slot * nv], &vx()[slot * nv],
                                               nv, m_uT.data(), m_vT.data(), m_dT.data(), i, iBase, m0);
                 });
                 m_referenceSeconds += MPI_Wtime() - start;

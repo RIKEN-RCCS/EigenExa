@@ -7,6 +7,7 @@
 
 #include "EigenExa/Log.hpp"
 #include "Lapack.hpp"
+#include "Math.hpp"
 #include "MPI.hpp"
 #include "ProcessGrid.hpp"
 
@@ -105,7 +106,7 @@ void InverseIteration::split(const PentadiagonalBand &band)
 PentadiagonalBand InverseIteration::blockBand(const Block &block) const
 {
     const auto first = static_cast<std::size_t>(block.first);
-    return {block.size(), m_d.data() + first, m_e.data() + first, m_f.data() + first};
+    return {block.size(), &m_d[first], &m_e[first], &m_f[first]};
 }
 
 Index InverseIteration::blockOf(Index position) const
@@ -248,7 +249,7 @@ void InverseIteration::group()
     for (const Block &block : m_blocks)
     {
         const auto first = static_cast<std::size_t>(block.first);
-        for (Run run : findGroups(m_lower.data() + first, m_upper.data() + first, block.size(), block.start.norm))
+        for (Run run : findGroups(&m_lower[first], &m_upper[first], block.size(), block.start.norm))
         {
             run.first += block.first;
             run.end += block.first;
@@ -281,6 +282,17 @@ InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, do
     const double low = m_lower[static_cast<std::size_t>(p)];
     const double high = m_upper[static_cast<std::size_t>(p)];
     const double middle = low + 0.5 * (high - low);
+    VectorStatistics statistics;
+
+    // A block of one row is solved exactly; B = 0 is such a block (zero couplings are cut), and the iteration
+    // below would overflow on it (its pivmin is the smallest normal double).
+    if (n == 1)
+    {
+        z[0] = 1.0;
+        w = band.d[0];
+        statistics.converged = true;
+        return statistics;
+    }
 
     // 1. Two steps of inverse iteration in double precision at the midpoint.
     const double pivmin = solvePivmin(kEps, norm);
@@ -318,7 +330,6 @@ InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, do
     PentadiagonalFactors<DoubleDouble> factors;
     DoubleDouble mu(middle);
     DoubleDouble rho;
-    VectorStatistics statistics;
     for (int step = 0;; ++step)
     {
         PentadiagonalKernels::apply<DoubleDouble>(band, x.data(), y.data());
@@ -372,45 +383,13 @@ InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, do
     return statistics;
 }
 
-InverseIteration::SeparatedStatistics InverseIteration::separated(double *z, Index ldz)
+void InverseIteration::SeparatedStatistics::add(const VectorStatistics &vector)
 {
-    m_w.assign(static_cast<std::size_t>(m_n), 0.0);
-    std::vector<Index> singles;
-    for (Index p = 0; p < m_n; ++p)
-    {
-        m_w[static_cast<std::size_t>(p)] =
-            m_lower[static_cast<std::size_t>(p)] +
-            0.5 * (m_upper[static_cast<std::size_t>(p)] - m_lower[static_cast<std::size_t>(p)]);
-    }
-    for (const Run &run : m_runs)
-    {
-        if (run.size() == 1)
-        {
-            singles.push_back(run.first);
-        }
-    }
-    SeparatedStatistics total;
-    const auto count = static_cast<Index>(singles.size());
-#pragma omp parallel for schedule(dynamic)
-    for (Index k = 0; k < count; ++k)
-    {
-        const Index p = singles[static_cast<std::size_t>(k)];
-        const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
-        double *column = z + p * ldz;
-        std::fill(column, column + m_n, 0.0);
-        double w = 0.0;
-        const VectorStatistics statistics = separatedVector(p, column + block.first, w);
-        m_w[static_cast<std::size_t>(p)] = w;
-#pragma omp critical(InverseIterationSeparated)
-        {
-            ++total.vectors;
-            total.steps += statistics.steps;
-            total.mostSteps = std::max(total.mostSteps, statistics.steps);
-            total.unconverged += statistics.converged ? 0 : 1;
-            total.worstResidual = std::max(total.worstResidual, statistics.residual);
-        }
-    }
-    return total;
+    ++vectors;
+    steps += vector.steps;
+    mostSteps = std::max(mostSteps, vector.steps);
+    unconverged += vector.converged ? 0 : 1;
+    worstResidual = std::max(worstResidual, vector.residual);
 }
 
 void InverseIteration::GroupStatistics::add(const GroupStatistics &other)
@@ -518,7 +497,7 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
     {
         for (Index j = 0; j < c; ++j)
         {
-            double *column = v.data() + j * n;
+            double *column = &v[static_cast<std::size_t>(j * n)];
             for (Index r = 0; r < n; ++r)
             {
                 x[static_cast<std::size_t>(r)] = DoubleDouble(column[r]);
@@ -548,7 +527,7 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
     const double alpha = 1.0, beta = 0.0;
     for (Index j = 0; j < c; ++j)
     {
-        const double *column = v.data() + j * n;
+        const double *column = &v[static_cast<std::size_t>(j * n)];
         for (Index k = 0; k < n; ++k)
         {
             x[static_cast<std::size_t>(k)] = DoubleDouble(column[k]);
@@ -559,7 +538,8 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
             r[static_cast<std::size_t>(k)] =
                 (y[static_cast<std::size_t>(k)] - mu * x[static_cast<std::size_t>(k)]).toDouble();
         }
-        dgemv_(&transpose, &m, &columns, &alpha, v.data(), &m, r.data(), &one, &beta, h.data() + j * c, &one, 1);
+        dgemv_(&transpose, &m, &columns, &alpha, v.data(), &m, r.data(), &one, &beta,
+               &h[static_cast<std::size_t>(j * c)], &one, 1);
     }
     for (Index j = 0; j < c; ++j)
     {
@@ -582,19 +562,14 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
     dsyevd_("V", "U", &columns, h.data(), &columns, theta.data(), workE.data(), &lworkE, iworkE.data(), &liworkE,
             &info, 1, 1);
 
-    // Z(block rows, run's columns) := V Y; the eigenvalues mu + theta.
-    for (Index j = run.first; j < run.end; ++j)
-    {
-        std::fill(z + j * ldz, z + j * ldz + m_n, 0.0);
-    }
+    // z := V Y; the eigenvalues mu + theta.
     const Lapack::Int ldzInt = Lapack::toInt(ldz, "InverseIteration: ldz", comm);
-    dgemm_("N", "N", &m, &columns, &columns, &alpha, v.data(), &m, h.data(), &columns, &beta,
-           z + run.first * ldz + block.first, &ldzInt, 1, 1);
+    dgemm_("N", "N", &m, &columns, &columns, &alpha, v.data(), &m, h.data(), &columns, &beta, z, &ldzInt, 1, 1);
 
     // Gram-Schmidt twice in double-double (Q28): column j against the final columns before it.
     for (Index j = 0; j < c; ++j)
     {
-        double *column = z + (run.first + j) * ldz + block.first;
+        double *column = &z[j * ldz];
         for (Index k = 0; k < n; ++k)
         {
             x[static_cast<std::size_t>(k)] = DoubleDouble(column[k]);
@@ -603,7 +578,7 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
         {
             for (Index i = 0; i < j; ++i)
             {
-                const double *earlier = z + (run.first + i) * ldz + block.first;
+                const double *earlier = &z[i * ldz];
                 DoubleDouble dot(0.0);
                 for (Index k = 0; k < n; ++k)
                 {
@@ -1081,7 +1056,6 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
         steps = std::max(steps, static_cast<int>(std::ceil(std::log(kNetDamping) / std::log(net.rho))));
     }
     const Index size = net.end - net.first;
-    const auto row = static_cast<std::size_t>(block.first);
     std::vector<std::vector<QuadDouble>> vectors;
     std::vector<QuadDouble> y(static_cast<std::size_t>(n));
     for (Index start = 0; start < size; start += kNetBlock)
@@ -1104,10 +1078,10 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
                 PentadiagonalKernels::solve<QuadDouble>(factors, v.data());
                 for (int pass = 0; pass < 2; ++pass)
                 {
-                    // Against the earlier blocks, as stored in Z.
-                    for (Index q = net.first; q < net.first + start; ++q)
+                    // Against the earlier blocks, as stored in z.
+                    for (Index q = 0; q < start; ++q)
                     {
-                        const double *zq = z + q * ldz + row;
+                        const double *zq = &z[q * ldz];
                         QuadDouble dot(0.0);
                         for (Index r = 0; r < n; ++r)
                         {
@@ -1145,7 +1119,7 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
                 }
             }
         }
-        // Into Z, and the Rayleigh quotients as the eigenvalues.
+        // Into z, and the Rayleigh quotients as the eigenvalues.
         for (Index j = 0; j < count; ++j)
         {
             const std::vector<QuadDouble> &v = vectors[static_cast<std::size_t>(j)];
@@ -1158,10 +1132,10 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
             }
             const Index p = net.first + start + j;
             m_w[static_cast<std::size_t>(p)] = vy.toDouble();
-            double *column = z + p * ldz;
+            double *column = &z[(start + j) * ldz];
             for (Index r = 0; r < n; ++r)
             {
-                column[row + static_cast<std::size_t>(r)] = v[static_cast<std::size_t>(r)].toDouble();
+                column[r] = v[static_cast<std::size_t>(r)].toDouble();
             }
         }
     }
@@ -1171,21 +1145,114 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
     statistics.netSteps = std::max(statistics.netSteps, steps);
 }
 
-InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz)
+void InverseIteration::SeparatedStatistics::add(const SeparatedStatistics &other)
 {
-    // The groups of the block path; the positions of the others, and their isolations.
-    std::vector<Run> blockRuns;
+    vectors += other.vectors;
+    steps += other.steps;
+    mostSteps = std::max(mostSteps, other.mostSteps);
+    unconverged += other.unconverged;
+    worstResidual = std::max(worstResidual, other.worstResidual);
+}
+
+void InverseIteration::Statistics::reduce(MPI_Comm comm)
+{
+    Index *const sums[] = {&separated.vectors,         &separated.steps,         &separated.unconverged,
+                           &groups.vectors,            &groups.countsDD,         &groups.countsQD,
+                           &groups.widenings,          &groups.factorisationsDD, &groups.solvesDD,
+                           &groups.products,           &groups.factorisationsQD, &groups.quadDoubleVectors,
+                           &groups.unconverged,        &groups.notIsolated,      &groups.nets,
+                           &groups.netVectors,         &groups.absorbed,         &groups.blockGroups,
+                           &groups.blockVectors};
+    Index *const largest[] = {&groups.largestNet, &groups.largestBlock, &largestRound};
+    int *const most[] = {&separated.mostSteps, &groups.mostSteps, &groups.netSteps, &groups.blockSteps};
+
+    std::vector<Index> values;
+    for (const Index *value : sums)
+    {
+        values.push_back(*value);
+    }
+    MPI::allreduceInPlace(values.data(), static_cast<Index>(values.size()), MPI_SUM, comm);
+    for (std::size_t k = 0; k < values.size(); ++k)
+    {
+        *sums[k] = values[k];
+    }
+
+    values.clear();
+    for (const Index *value : largest)
+    {
+        values.push_back(*value);
+    }
+    for (const int *value : most)
+    {
+        values.push_back(*value);
+    }
+    MPI::allreduceInPlace(values.data(), static_cast<Index>(values.size()), MPI_MAX, comm);
+    std::size_t k = 0;
+    for (Index *value : largest)
+    {
+        *value = values[k++];
+    }
+    for (int *value : most)
+    {
+        *value = static_cast<int>(values[k++]);
+    }
+    MPI::allreduceInPlace(&separated.worstResidual, 1, MPI_MAX, comm);
+}
+
+void InverseIteration::order()
+{
+    std::vector<double> middle(static_cast<std::size_t>(m_n));
+    for (Index p = 0; p < m_n; ++p)
+    {
+        const auto k = static_cast<std::size_t>(p);
+        middle[k] = m_lower[k] + 0.5 * (m_upper[k] - m_lower[k]);
+    }
+    const std::vector<Index> sorted = ascendingOrder(middle);
+    m_column.assign(static_cast<std::size_t>(m_n), 0);
+    for (Index k = 0; k < m_n; ++k)
+    {
+        m_column[static_cast<std::size_t>(sorted[static_cast<std::size_t>(k)])] = k;
+    }
+}
+
+int InverseIteration::owner(Index column) const
+{
+    const Index rows = m_grid.rows();
+    const Index cols = m_grid.cols();
+    return m_grid.rankOf(static_cast<int>((column / cols) % rows), static_cast<int>(column % cols));
+}
+
+Index InverseIteration::firstOf(Index first, Index residue, Index period)
+{
+    return first + ((residue - first % period) % period + period) % period;
+}
+
+Index InverseIteration::rowsIn(Index first, Index end, Index residue, Index period)
+{
+    const Index start = firstOf(first, residue, period);
+    return start < end ? (end - 1 - start) / period + 1 : 0;
+}
+
+std::vector<InverseIteration::Item> InverseIteration::plan(std::vector<Isolation> &isolations, GroupStatistics &work,
+                                                           Index &absorbed)
+{
+    const int processes = m_grid.size();
+    const int me = m_grid.rank();
+
+    // The paths of the runs; the positions of the 212-bit path, ascending.
+    std::vector<Item> items;
     std::vector<Run> runs212;
     std::vector<Index> positions;
     for (const Run &run : m_runs)
     {
-        if (run.size() < 2)
+        if (run.size() == 1)
         {
+            items.push_back({.first = run.first, .end = run.end, .path = Path::Separated});
             continue;
         }
         if (m_blockPath && takesBlockPath(run))
         {
-            blockRuns.push_back(run);
+            items.push_back({.first = run.first, .end = run.end, .path = Path::Block});
             continue;
         }
         runs212.push_back(run);
@@ -1194,103 +1261,553 @@ InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz
             positions.push_back(p);
         }
     }
+
+    // Each process isolates the positions whose columns it owns; packed by owner, in the order of the positions.
     const auto count = static_cast<Index>(positions.size());
-    std::vector<Isolation> isolations(static_cast<std::size_t>(count));
-    GroupStatistics total;
-#pragma omp parallel for schedule(dynamic)
+    std::vector<int> owners(static_cast<std::size_t>(count));
+    std::vector<Index> counts(static_cast<std::size_t>(processes), 0);
+    std::vector<Index> mine;
     for (Index k = 0; k < count; ++k)
     {
+        const int process = owner(m_column[static_cast<std::size_t>(positions[static_cast<std::size_t>(k)])]);
+        owners[static_cast<std::size_t>(k)] = process;
+        counts[static_cast<std::size_t>(process)] += kIsolationDoubles;
+        if (process == me)
+        {
+            mine.push_back(k);
+        }
+    }
+    std::vector<Index> displacements(static_cast<std::size_t>(processes), 0);
+    for (int q = 1; q < processes; ++q)
+    {
+        displacements[static_cast<std::size_t>(q)] =
+            displacements[static_cast<std::size_t>(q - 1)] + counts[static_cast<std::size_t>(q - 1)];
+    }
+    const auto mineCount = static_cast<Index>(mine.size());
+    std::vector<double> packed(static_cast<std::size_t>(mineCount * kIsolationDoubles));
+#pragma omp parallel for schedule(dynamic)
+    for (Index m = 0; m < mineCount; ++m)
+    {
         GroupStatistics statistics;
-        isolations[static_cast<std::size_t>(k)] = isolate(positions[static_cast<std::size_t>(k)], statistics);
-        statistics.notIsolated += isolations[static_cast<std::size_t>(k)].isolated ? 0 : 1;
-#pragma omp critical(InverseIterationGrouped)
-        total.add(statistics);
+        const Isolation isolation =
+            isolate(positions[static_cast<std::size_t>(mine[static_cast<std::size_t>(m)])], statistics);
+        statistics.notIsolated += isolation.isolated ? 0 : 1;
+        double *values = &packed[static_cast<std::size_t>(m * kIsolationDoubles)];
+        for (int c = 0; c < 4; ++c)
+        {
+            values[c] = isolation.lo.x[c];
+            values[4 + c] = isolation.hi.x[c];
+        }
+        values[8] = isolation.distance;
+        values[9] = isolation.isolated ? 1.0 : 0.0;
+#pragma omp critical(InverseIterationPlan)
+        work.add(statistics);
+    }
+    std::vector<double> gathered(static_cast<std::size_t>(count * kIsolationDoubles));
+    MPI::allgatherv(packed.data(), gathered.data(), counts.data(), displacements.data(), m_grid.comm());
+    isolations.assign(static_cast<std::size_t>(count), Isolation());
+    std::vector<Index> next = displacements;
+    for (Index k = 0; k < count; ++k)
+    {
+        Index &at = next[static_cast<std::size_t>(owners[static_cast<std::size_t>(k)])];
+        const double *values = &gathered[static_cast<std::size_t>(at)];
+        at += kIsolationDoubles;
+        Isolation &isolation = isolations[static_cast<std::size_t>(k)];
+        isolation.lo = QuadDouble(values[0], values[1], values[2], values[3]);
+        isolation.hi = QuadDouble(values[4], values[5], values[6], values[7]);
+        isolation.distance = values[8];
+        isolation.isolated = values[9] != 0.0;
     }
 
-    // The sub-groups of the safety net, group by group (the same on every process: the isolations are).
-    std::vector<NetGroup> items;
-    std::vector<Index> offsets;  // of each item's first position in positions
+    // The sub-groups of the net, group by group: the same on every process (the isolations are).
+    Index offset = 0;
+    for (const Run &run : runs212)
     {
-        Index offset = 0;
-        for (const Run &run : runs212)
+        const std::vector<Isolation> slice(isolations.begin() + offset, isolations.begin() + offset + run.size());
+        GroupStatistics decided;
+        for (const NetGroup &net : netGroups(run, slice, decided))
         {
-            const std::vector<Isolation> slice(isolations.begin() + offset,
-                                               isolations.begin() + offset + run.size());
-            for (const NetGroup &net : netGroups(run, slice, total))
+            items.push_back({.first = net.first,
+                             .end = net.end,
+                             .path = net.end - net.first == 1 ? Path::Bits212 : Path::Net,
+                             .rho = net.rho,
+                             .isolation = offset + (net.first - run.first)});
+        }
+        absorbed += decided.absorbed;
+        offset += run.size();
+    }
+    std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.first < b.first; });
+    return items;
+}
+
+void InverseIteration::computeItem(const Item &item, const std::vector<Isolation> &isolations, double *z,
+                                   Statistics &statistics)
+{
+    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
+    double w = 0.0;
+    switch (item.path)
+    {
+    case Path::Separated:
+        statistics.separated.add(separatedVector(item.first, z, w));
+        m_w[static_cast<std::size_t>(item.first)] = w;
+        break;
+    case Path::Bits212:
+        groupVector(item.first, isolations[static_cast<std::size_t>(item.isolation)], z, w, statistics.groups);
+        m_w[static_cast<std::size_t>(item.first)] = w;
+        break;
+    case Path::Net:
+    {
+        // The interval of the sub-group: the hull of its isolations.
+        QuadDouble lo = isolations[static_cast<std::size_t>(item.isolation)].lo;
+        QuadDouble hi = isolations[static_cast<std::size_t>(item.isolation)].hi;
+        for (Index j = 1; j < item.size(); ++j)
+        {
+            const Isolation &isolation = isolations[static_cast<std::size_t>(item.isolation + j)];
+            lo = isolation.lo < lo ? isolation.lo : lo;
+            hi = isolation.hi > hi ? isolation.hi : hi;
+        }
+        netVectors({.first = item.first, .end = item.end, .rho = item.rho}, lo, hi, z, block.size(),
+                   statistics.groups);
+        break;
+    }
+    case Path::Block:
+        blockVectors({.first = item.first, .end = item.end}, z, block.size(), statistics.groups);
+        break;
+    }
+}
+
+InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
+{
+    const MPI_Comm comm = m_grid.comm();
+    const int processes = m_grid.size();
+    const int me = m_grid.rank();
+    const Index rows = m_grid.rows();
+    const Index cols = m_grid.cols();
+    const Index myRow = m_grid.myRow();
+    const Index myCol = m_grid.myCol();
+    Statistics statistics;
+    order();
+    m_w.assign(static_cast<std::size_t>(m_n), 0.0);
+    std::vector<Isolation> isolations;
+    Index absorbed = 0;
+    const std::vector<Item> items = plan(isolations, statistics.groups, absorbed);
+
+    // Z := 0: only the vectors' block rows arrive.
+    const Index localRows = rowsIn(0, m_n, myRow, rows);
+    const Index localColumns = rowsIn(0, m_n, myCol, cols);
+    for (Index c = 0; c < localColumns; ++c)
+    {
+        std::fill_n(&z[c * ldz], localRows, 0.0);
+    }
+
+    // Every process's items (indices into items), and its rounds: round r is itemsOf[q][bounds[q][r] ..
+    // bounds[q][r + 1]); a round holds items while they have at most kExchangeBatch vectors, an item larger than
+    // that alone.
+    std::vector<std::vector<Index>> itemsOf(static_cast<std::size_t>(processes));
+    for (Index k = 0; k < static_cast<Index>(items.size()); ++k)
+    {
+        const Item &item = items[static_cast<std::size_t>(k)];
+        itemsOf[static_cast<std::size_t>(owner(m_column[static_cast<std::size_t>(item.first)]))].push_back(k);
+    }
+    std::vector<std::vector<Index>> bounds(static_cast<std::size_t>(processes));
+    Index rounds = 0;
+    for (int q = 0; q < processes; ++q)
+    {
+        const std::vector<Index> &own = itemsOf[static_cast<std::size_t>(q)];
+        std::vector<Index> &bound = bounds[static_cast<std::size_t>(q)];
+        bound.push_back(0);
+        Index inRound = 0;
+        for (Index k = 0; k < static_cast<Index>(own.size()); ++k)
+        {
+            const Index size = items[static_cast<std::size_t>(own[static_cast<std::size_t>(k)])].size();
+            if (inRound > 0 && inRound + size > kExchangeBatch)
             {
-                items.push_back(net);
-                offsets.push_back(offset + (net.first - run.first));
+                bound.push_back(k);
+                inRound = 0;
             }
-            offset += run.size();
+            inRound += size;
+        }
+        if (!own.empty())
+        {
+            bound.push_back(static_cast<Index>(own.size()));
+        }
+        rounds = std::max(rounds, static_cast<Index>(bound.size()) - 1);
+    }
+    // The items of process q in round r: own[begin .. end).
+    const auto roundOf = [&](int q, Index r, Index &begin, Index &end) {
+        const std::vector<Index> &bound = bounds[static_cast<std::size_t>(q)];
+        const bool any = r + 1 < static_cast<Index>(bound.size());
+        begin = any ? bound[static_cast<std::size_t>(r)] : 0;
+        end = any ? bound[static_cast<std::size_t>(r + 1)] : 0;
+    };
+
+    std::vector<double> computed, sendBuffer, receiveBuffer;
+    std::vector<Index> offsets;
+    std::vector<Index> sendCounts(static_cast<std::size_t>(processes)), sendDisplacements(sendCounts.size());
+    std::vector<Index> receiveCounts(sendCounts.size()), receiveDisplacements(sendCounts.size());
+    const std::vector<Index> &own = itemsOf[static_cast<std::size_t>(me)];
+    for (Index r = 0; r < rounds; ++r)
+    {
+        // 1. This process's items of the round, each into its part of computed (the block's rows per vector).
+        Index begin = 0, end = 0;
+        roundOf(me, r, begin, end);
+        offsets.clear();
+        Index total = 0, inRound = 0;
+        for (Index k = begin; k < end; ++k)
+        {
+            const Item &item = items[static_cast<std::size_t>(own[static_cast<std::size_t>(k)])];
+            offsets.push_back(total);
+            total += item.size() * m_blocks[static_cast<std::size_t>(blockOf(item.first))].size();
+            inRound += item.size();
+        }
+        statistics.largestRound = std::max(statistics.largestRound, inRound);
+        computed.resize(static_cast<std::size_t>(total));
+#pragma omp parallel for schedule(dynamic)
+        for (Index k = begin; k < end; ++k)
+        {
+            Statistics itemStatistics;
+            const Index offset = offsets[static_cast<std::size_t>(k - begin)];
+            computeItem(items[static_cast<std::size_t>(own[static_cast<std::size_t>(k)])], isolations,
+                        &computed[static_cast<std::size_t>(offset)], itemStatistics);
+#pragma omp critical(InverseIterationVectors)
+            {
+                statistics.separated.add(itemStatistics.separated);
+                statistics.groups.add(itemStatistics.groups);
+            }
+        }
+
+        // 2. Each vector's rows to their processes: by rank, within a rank in the order of the items, the
+        //    positions and the rows.
+        std::fill(sendCounts.begin(), sendCounts.end(), 0);
+        for (Index k = begin; k < end; ++k)
+        {
+            const Item &item = items[static_cast<std::size_t>(own[static_cast<std::size_t>(k)])];
+            const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
+            for (Index p = item.first; p < item.end; ++p)
+            {
+                const Index column = m_column[static_cast<std::size_t>(p)];
+                for (Index row = 0; row < rows; ++row)
+                {
+                    sendCounts[static_cast<std::size_t>(m_grid.rankOf(static_cast<int>(row),
+                                                                      static_cast<int>(column % cols)))] +=
+                        rowsIn(block.first, block.end, row, rows);
+                }
+            }
+        }
+        for (int q = 1; q < processes; ++q)
+        {
+            sendDisplacements[static_cast<std::size_t>(q)] =
+                sendDisplacements[static_cast<std::size_t>(q - 1)] + sendCounts[static_cast<std::size_t>(q - 1)];
+        }
+        sendBuffer.resize(static_cast<std::size_t>(sendDisplacements.back() + sendCounts.back()));
+        std::vector<Index> next = sendDisplacements;
+        for (Index k = begin; k < end; ++k)
+        {
+            const Item &item = items[static_cast<std::size_t>(own[static_cast<std::size_t>(k)])];
+            const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
+            for (Index p = item.first; p < item.end; ++p)
+            {
+                const Index offset = offsets[static_cast<std::size_t>(k - begin)] + (p - item.first) * block.size();
+                const double *vector = &computed[static_cast<std::size_t>(offset)];
+                const auto col = static_cast<int>(m_column[static_cast<std::size_t>(p)] % cols);
+                for (Index i = block.first; i < block.end; ++i)
+                {
+                    Index &at = next[static_cast<std::size_t>(m_grid.rankOf(static_cast<int>(i % rows), col))];
+                    sendBuffer[static_cast<std::size_t>(at++)] = vector[i - block.first];
+                }
+            }
+        }
+
+        // 3. What arrives: every process's vectors of the round in this grid column, their rows in this grid row.
+        for (int q = 0; q < processes; ++q)
+        {
+            Index count = 0;
+            Index first = 0, last = 0;
+            roundOf(q, r, first, last);
+            for (Index k = first; k < last; ++k)
+            {
+                const Item &item = items[static_cast<std::size_t>(
+                    itemsOf[static_cast<std::size_t>(q)][static_cast<std::size_t>(k)])];
+                const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
+                for (Index p = item.first; p < item.end; ++p)
+                {
+                    if (m_column[static_cast<std::size_t>(p)] % cols == myCol)
+                    {
+                        count += rowsIn(block.first, block.end, myRow, rows);
+                    }
+                }
+            }
+            receiveCounts[static_cast<std::size_t>(q)] = count;
+        }
+        for (int q = 1; q < processes; ++q)
+        {
+            receiveDisplacements[static_cast<std::size_t>(q)] = receiveDisplacements[static_cast<std::size_t>(q - 1)] +
+                                                                receiveCounts[static_cast<std::size_t>(q - 1)];
+        }
+        receiveBuffer.resize(static_cast<std::size_t>(receiveDisplacements.back() + receiveCounts.back()));
+        MPI::alltoallv(sendBuffer.data(), sendCounts.data(), sendDisplacements.data(), receiveBuffer.data(),
+                       receiveCounts.data(), receiveDisplacements.data(), comm);
+
+        // 4. Into Z, in the same order.
+        Index at = 0;
+        for (int q = 0; q < processes; ++q)
+        {
+            Index first = 0, last = 0;
+            roundOf(q, r, first, last);
+            for (Index k = first; k < last; ++k)
+            {
+                const Item &item = items[static_cast<std::size_t>(
+                    itemsOf[static_cast<std::size_t>(q)][static_cast<std::size_t>(k)])];
+                const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
+                for (Index p = item.first; p < item.end; ++p)
+                {
+                    const Index column = m_column[static_cast<std::size_t>(p)];
+                    if (column % cols != myCol)
+                    {
+                        continue;
+                    }
+                    double *local = &z[(column / cols) * ldz];
+                    for (Index i = firstOf(block.first, myRow, rows); i < block.end; i += rows)
+                    {
+                        local[i / rows] = receiveBuffer[static_cast<std::size_t>(at++)];
+                    }
+                }
+            }
         }
     }
 
-    // The vectors: single positions and sub-groups.
-    const auto itemCount = static_cast<Index>(items.size());
-#pragma omp parallel for schedule(dynamic)
-    for (Index k = 0; k < itemCount; ++k)
+    // 5. The eigenvalues of every process's items, on every process (in the order of its items).
+    std::vector<Index> counts(static_cast<std::size_t>(processes), 0);
+    std::vector<Index> displacements(static_cast<std::size_t>(processes), 0);
+    for (int q = 0; q < processes; ++q)
     {
-        const NetGroup &item = items[static_cast<std::size_t>(k)];
-        const Index offset = offsets[static_cast<std::size_t>(k)];
-        GroupStatistics statistics;
+        for (const Index k : itemsOf[static_cast<std::size_t>(q)])
+        {
+            counts[static_cast<std::size_t>(q)] += items[static_cast<std::size_t>(k)].size();
+        }
+        if (q > 0)
+        {
+            displacements[static_cast<std::size_t>(q)] =
+                displacements[static_cast<std::size_t>(q - 1)] + counts[static_cast<std::size_t>(q - 1)];
+        }
+    }
+    std::vector<double> mineW;
+    for (const Index k : own)
+    {
+        const Item &item = items[static_cast<std::size_t>(k)];
         for (Index p = item.first; p < item.end; ++p)
         {
-            std::fill(z + p * ldz, z + p * ldz + m_n, 0.0);
+            mineW.push_back(m_w[static_cast<std::size_t>(p)]);
         }
-        if (item.end - item.first == 1)
+    }
+    std::vector<double> gathered(static_cast<std::size_t>(m_n));
+    MPI::allgatherv(mineW.data(), gathered.data(), counts.data(), displacements.data(), comm);
+    Index at = 0;
+    for (int q = 0; q < processes; ++q)
+    {
+        for (const Index k : itemsOf[static_cast<std::size_t>(q)])
         {
-            const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
-            double w = 0.0;
-            groupVector(item.first, isolations[static_cast<std::size_t>(offset)], z + item.first * ldz + block.first,
-                        w, statistics);
-            m_w[static_cast<std::size_t>(item.first)] = w;
-        }
-        else
-        {
-            QuadDouble lo = isolations[static_cast<std::size_t>(offset)].lo;
-            QuadDouble hi = isolations[static_cast<std::size_t>(offset)].hi;
-            for (Index j = 1; j < item.end - item.first; ++j)
+            const Item &item = items[static_cast<std::size_t>(k)];
+            for (Index p = item.first; p < item.end; ++p)
             {
-                const Isolation &isolation = isolations[static_cast<std::size_t>(offset + j)];
-                lo = isolation.lo < lo ? isolation.lo : lo;
-                hi = isolation.hi > hi ? isolation.hi : hi;
+                m_w[static_cast<std::size_t>(p)] = gathered[static_cast<std::size_t>(at++)];
             }
-            netVectors(item, lo, hi, z, ldz, statistics);
         }
-#pragma omp critical(InverseIterationGrouped)
-        total.add(statistics);
     }
 
-    // The groups of the block path, each on one thread.
-    const auto blockCount = static_cast<Index>(blockRuns.size());
-#pragma omp parallel for schedule(dynamic)
-    for (Index k = 0; k < blockCount; ++k)
-    {
-        GroupStatistics statistics;
-        blockVectors(blockRuns[static_cast<std::size_t>(k)], z, ldz, statistics);
-#pragma omp critical(InverseIterationGrouped)
-        total.add(statistics);
-    }
+    // 6. The order of the eigenvalues (L17, Q29).
+    Index moved = 0, orderRounds = 0;
+    arrange(z, ldz, moved, orderRounds);
 
 #ifndef NDEBUG
-    // Q24 (c): every sub-group's vectors against all vectors of their group, in double-double.
-    for (const NetGroup &net : items)
+    checkNets(items, z, ldz);
+#endif
+    statistics.reduce(comm);
+    statistics.groups.absorbed += absorbed;
+    statistics.items = static_cast<Index>(items.size());
+    statistics.rounds = rounds;
+    statistics.moved = moved;
+    statistics.orderRounds = orderRounds;
+    return statistics;
+}
+
+void InverseIteration::arrange(double *z, Index ldz, Index &moved, Index &rounds)
+{
+    const Index cols = m_grid.cols();
+    const Index myCol = m_grid.myCol();
+    const Index localRows = rowsIn(0, m_n, m_grid.myRow(), m_grid.rows());
+
+    // Where every column goes (target), and the final columns.
+    const std::vector<Index> sorted = ascendingOrder(m_w);
+    std::vector<Index> target(static_cast<std::size_t>(m_n));
+    for (Index k = 0; k < m_n; ++k)
     {
-        if (net.end - net.first < 2)
+        const auto p = static_cast<std::size_t>(sorted[static_cast<std::size_t>(k)]);
+        target[static_cast<std::size_t>(m_column[p])] = k;
+        m_column[p] = k;
+    }
+
+    // The moves, cycle after cycle in the order of their first columns. A cycle a_0 -> a_1 -> ... -> a_(L-1) ->
+    // a_0 is taken from its end: a_(L-1) -> a_0 first (held by its receiver: a_0 is still to be sent), then
+    // a_(L-2) -> a_(L-1), ..., a_0 -> a_1, so every other column is sent before its place is overwritten.
+    std::vector<Move> moves;
+    std::vector<bool> seen(static_cast<std::size_t>(m_n), false);
+    std::vector<Index> cycle;
+    for (Index c = 0; c < m_n; ++c)
+    {
+        if (seen[static_cast<std::size_t>(c)] || target[static_cast<std::size_t>(c)] == c)
+        {
+            continue;
+        }
+        cycle.clear();
+        for (Index k = c; !seen[static_cast<std::size_t>(k)]; k = target[static_cast<std::size_t>(k)])
+        {
+            seen[static_cast<std::size_t>(k)] = true;
+            cycle.push_back(k);
+        }
+        const auto length = static_cast<Index>(cycle.size());
+        const Index end = static_cast<Index>(moves.size()) + length;
+        moves.push_back({.from = cycle.back(), .to = c, .cycleEnd = end, .closing = true});
+        for (Index i = length - 2; i >= 0; --i)
+        {
+            moves.push_back({.from = cycle[static_cast<std::size_t>(i)],
+                             .to = cycle[static_cast<std::size_t>(i + 1)],
+                             .cycleEnd = end,
+                             .closing = false});
+        }
+    }
+    moved = static_cast<Index>(moves.size());
+    rounds = Math::ceilDiv(moved, kExchangeBatch);
+
+    // Round r: moves[r kExchangeBatch ..], each column's local rows from its grid column to its target's, within
+    // the grid row (rowComm: rank = grid column), by grid column in the order of the moves. Without local rows
+    // nothing is copied (the buffers are empty), but the exchange is collective.
+    std::vector<double> sendBuffer, receiveBuffer;
+    std::vector<Index> sendCounts(static_cast<std::size_t>(cols)), sendDisplacements(sendCounts.size());
+    std::vector<Index> receiveCounts(sendCounts.size()), receiveDisplacements(sendCounts.size());
+    std::vector<Held> held;
+    for (Index r = 0; r < rounds; ++r)
+    {
+        const Index begin = r * kExchangeBatch;
+        const Index end = std::min(begin + kExchangeBatch, moved);
+        std::fill(sendCounts.begin(), sendCounts.end(), 0);
+        std::fill(receiveCounts.begin(), receiveCounts.end(), 0);
+        for (Index k = begin; k < end; ++k)
+        {
+            const Move &move = moves[static_cast<std::size_t>(k)];
+            if (move.from % cols == myCol)
+            {
+                sendCounts[static_cast<std::size_t>(move.to % cols)] += localRows;
+            }
+            if (move.to % cols == myCol)
+            {
+                receiveCounts[static_cast<std::size_t>(move.from % cols)] += localRows;
+            }
+        }
+        for (Index q = 1; q < cols; ++q)
+        {
+            const auto at = static_cast<std::size_t>(q);
+            sendDisplacements[at] = sendDisplacements[at - 1] + sendCounts[at - 1];
+            receiveDisplacements[at] = receiveDisplacements[at - 1] + receiveCounts[at - 1];
+        }
+        sendBuffer.resize(static_cast<std::size_t>(sendDisplacements.back() + sendCounts.back()));
+        receiveBuffer.resize(static_cast<std::size_t>(receiveDisplacements.back() + receiveCounts.back()));
+
+        std::vector<Index> next = sendDisplacements;
+        for (Index k = begin; k < end && localRows > 0; ++k)
+        {
+            const Move &move = moves[static_cast<std::size_t>(k)];
+            if (move.from % cols == myCol)
+            {
+                Index &at = next[static_cast<std::size_t>(move.to % cols)];
+                std::copy_n(&z[(move.from / cols) * ldz], localRows, &sendBuffer[static_cast<std::size_t>(at)]);
+                at += localRows;
+            }
+        }
+        MPI::alltoallv(sendBuffer.data(), sendCounts.data(), sendDisplacements.data(), receiveBuffer.data(),
+                       receiveCounts.data(), receiveDisplacements.data(), m_grid.rowComm());
+        next = receiveDisplacements;
+        for (Index k = begin; k < end && localRows > 0; ++k)
+        {
+            const Move &move = moves[static_cast<std::size_t>(k)];
+            if (move.to % cols != myCol)
+            {
+                continue;
+            }
+            Index &at = next[static_cast<std::size_t>(move.from % cols)];
+            const double *received = &receiveBuffer[static_cast<std::size_t>(at)];
+            at += localRows;
+            if (move.closing)
+            {
+                held.push_back(
+                    {.column = move.to, .cycleEnd = move.cycleEnd, .rows = {received, received + localRows}});
+            }
+            else
+            {
+                std::copy_n(received, localRows, &z[(move.to / cols) * ldz]);
+            }
+        }
+
+        // The held columns of the cycles completed in this round, into their places (their columns are sent).
+        for (auto entry = held.begin(); entry != held.end();)
+        {
+            if (entry->cycleEnd <= end)
+            {
+                std::copy_n(entry->rows.data(), localRows, &z[(entry->column / cols) * ldz]);
+                entry = held.erase(entry);
+            }
+            else
+            {
+                ++entry;
+            }
+        }
+    }
+}
+
+std::vector<double> InverseIteration::wholeColumn(const double *z, Index ldz, Index column) const
+{
+    const Index rows = m_grid.rows();
+    const Index cols = m_grid.cols();
+    std::vector<double> whole(static_cast<std::size_t>(m_n), 0.0);
+    if (column % cols == m_grid.myCol())
+    {
+        const double *local = &z[(column / cols) * ldz];
+        for (Index i = m_grid.myRow(); i < m_n; i += rows)
+        {
+            whole[static_cast<std::size_t>(i)] = local[i / rows];
+        }
+    }
+    // One process contributes each entry: the sum is exact.
+    MPI::allreduceInPlace(whole.data(), m_n, MPI_SUM, m_grid.comm());
+    return whole;
+}
+
+void InverseIteration::checkNets(const std::vector<Item> &items, const double *z, Index ldz) const
+{
+    for (const Item &net : items)
+    {
+        if (net.path != Path::Net)
         {
             continue;
         }
         const Run &run = *std::find_if(m_runs.begin(), m_runs.end(),
                                        [&net](const Run &candidate) { return candidate.end > net.first; });
+        std::vector<std::vector<double>> group;
+        for (Index q = run.first; q < run.end; ++q)
+        {
+            group.push_back(wholeColumn(z, ldz, m_column[static_cast<std::size_t>(q)]));
+        }
         double worst = 0.0;
         for (Index j = net.first; j < net.end; ++j)
         {
+            const std::vector<double> &zj = group[static_cast<std::size_t>(j - run.first)];
             for (Index q = run.first; q < run.end; ++q)
             {
+                const std::vector<double> &zq = group[static_cast<std::size_t>(q - run.first)];
                 DoubleDouble dot(0.0);
                 for (Index r = 0; r < m_n; ++r)
                 {
-                    dot += DoubleDouble::twoProduct(z[j * ldz + r], z[q * ldz + r]);
+                    dot += DoubleDouble::twoProduct(zj[static_cast<std::size_t>(r)], zq[static_cast<std::size_t>(r)]);
                 }
                 worst = std::max(worst, std::abs(dot.toDouble() - (j == q ? 1.0 : 0.0)));
             }
@@ -1302,8 +1819,6 @@ InverseIteration::GroupStatistics InverseIteration::grouped(double *z, Index ldz
                       m_grid.comm(), 2);
         }
     }
-#endif
-    return total;
 }
 
 std::vector<Index> InverseIteration::ascendingOrder(const std::vector<double> &w)

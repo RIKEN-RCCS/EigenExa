@@ -6,9 +6,11 @@
  *
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
  * (decision L1). Built step by step (optimisation.md, 6.4.5): so far the
- * splitting, the bisection, the grouping and, on one process, the vectors of
- * the separated eigenvalues and of the groups, by the block path or in 212
- * bits with the safety net (steps S3 to S9); the distribution follows.
+ * splitting, the bisection, the grouping, the vectors of the separated
+ * eigenvalues and of the groups, by the block path or in 212 bits with the
+ * safety net (steps S3 to S9), and their distribution over the processes
+ * into an element-cyclic Z, its columns in the order of the eigenvalues
+ * (S10a, S10b).
  *
  * Splitting (S5, L13). T is cut between rows i and i+1 where all three
  * couplings across the cut, e_i = T(i, i+1), f_i = T(i, i+2) and
@@ -94,7 +96,10 @@
  *     the eigenvector (B3.7, 1b), and usually stops after two.
  * The eigenvalue is the last rho, rounded to double; the vector is rounded
  * to double. Since every vector is a function of T and p, the result does
- * not depend on the numbers of processes and threads (L10).
+ * not depend on the numbers of processes and threads (L10). A block of one
+ * row is solved exactly: eigenvalue d, vector 1. Every block B = 0 is such a
+ * block (zero couplings are cut), where the iteration would overflow (S10a:
+ * NaN before).
  *
  * The path of a group (S9; L7). A group of c eigenvalues with brackets
  * spanning [low, high), W = high - low, takes the block path if
@@ -200,6 +205,63 @@
  * The order of the eigenvalues (L17): the positions sorted by eigenvalue,
  * ties in the order of the positions (ascendingOrder()).
  *
+ * The distribution (S10a, S10b; L6, L17, Q29). Z is element-cyclic
+ * (LocalLayout): row i on grid row i mod rows, column j on grid column
+ * j mod cols.
+ *  1. Columns. Position p goes to column m_column[p], its rank in the order
+ *     of the brackets' midpoints (ties by position; the same on every
+ *     process, L5). Within a block this is the order of the positions; the
+ *     final eigenvalues of different blocks within a few eps ||T|| can come
+ *     out in the other order, which step 6 repairs.
+ *  2. Items. The work is cut into items of consecutive positions, computed
+ *     on one thread each: a separated eigenvalue, a position of the 212-bit
+ *     path, a sub-group of the net, a group of the block path. Column j is
+ *     owned by the process in grid column j mod cols and grid row
+ *     (j div cols) mod rows (L6); an item belongs to the owner of its first
+ *     position's column, so every process computes about n / p vectors.
+ *  3. Isolations. Each process isolates the positions of the 212-bit path
+ *     whose columns it owns; the isolations are gathered on every process
+ *     (ten doubles each), which then all build the same sub-groups of the
+ *     net (L5).
+ *  4. Rounds. Each process takes its items in the order of their positions,
+ *     kExchangeBatch vectors' worth per round (an item larger than that
+ *     alone), computes them on its threads into a buffer of the blocks' rows
+ *     and sends each vector's rows to their processes, in one alltoallv over
+ *     the grid per round: a group's columns lie in several grid columns, so
+ *     the exchange is not confined to grid columns as L6 planned. Every
+ *     process knows every process's items, so the counts of every round are
+ *     computed, not exchanged. Only a vector's block rows travel; Z is zero
+ *     elsewhere.
+ *  5. Eigenvalues. Gathered on every process (m_w), as the D&C.
+ *  6. Order (L17, Q29). Every process sorts the positions by their final
+ *     eigenvalues, ties by position (ascendingOrder()), and m_column
+ *     becomes that rank: w ascends with the column, as the D&C's. The
+ *     columns whose place changes move to it; a move keeps a column's rows,
+ *     so it stays within a grid row (rowComm). Many columns can move: where
+ *     many blocks have eigenvalues within a few eps ||T|| of each other
+ *     (in the tests up to 190 of 200), in long cycles. A cycle
+ *     a_0 -> a_1 -> ... -> a_(L-1) -> a_0 is taken from its end, so that
+ *     every column is sent before its place is overwritten: a_(L-1) -> a_0,
+ *     which its receiver holds until the cycle's last move, then
+ *     a_(L-2) -> a_(L-1), ..., a_0 -> a_1. Rounds of one alltoallv over the
+ *     grid row take kExchangeBatch moves each, across cycles. Nothing
+ *     moves, and nothing is exchanged, when midpoints and final
+ *     eigenvalues agree in order.
+ * Memory per process: the round's vectors, the packed send buffer and the
+ * receive buffer, each about max(kExchangeBatch, largest item) times n
+ * doubles; on the block path also its V (kBlockBudget); the isolations of
+ * all positions of the 212-bit path (ten doubles each). The largest item is
+ * a group of the block path (within kBlockBudget) or a sub-group of the
+ * net, which its owner holds whole: unbounded, as it depends on the input
+ * (Q30 (b): such sub-groups are improbable, and where memory runs out the
+ * operating system stops the run; no limit of the stage's own refuses an
+ * input that would fit). The moves of step 6: two buffers of
+ * kExchangeBatch local columns, and at most two held columns. The result does not
+ * depend on the numbers of processes and threads (L10): every vector is a
+ * function of T and its position, and computed on one thread.
+ * Debug builds check every sub-group of the net against all vectors of its
+ * group (Q24 (c)) in the distributed Z: the group's columns are gathered.
+ *
  * OpenMP: as DivideAndConquer (D24): every member is called from one
  * thread, outside parallel regions; the members that compute in parallel
  * open their own regions.
@@ -210,6 +272,8 @@
 #include "QuadDouble.hpp"
 
 #include "EigenExa/Types.hpp"
+
+#include <mpi.h>
 
 #include <cstdint>
 #include <limits>
@@ -316,6 +380,13 @@ protected:
     static constexpr double kNetDamping = 0x1p-60;
     /// The largest |z_i^T z_j - delta_ij| of a sub-group's vectors that the check of debug builds accepts (Q24 (c)).
     static constexpr double kNetCheck = 1e-14;
+
+    // ---- The distribution (S10a; L6).
+
+    /// Vectors per process in one round of the exchange (L6): the size of the rounds' buffers (to be tuned).
+    static constexpr Index kExchangeBatch = 64;
+    /// An isolation travels as this many doubles: lo and hi (four each), the distance, isolated (1 or 0).
+    static constexpr Index kIsolationDoubles = 10;
 
     /// A run of consecutive positions first .. end - 1 of one block: a separated eigenvalue (size 1) or a group.
     struct Run
@@ -444,6 +515,9 @@ protected:
         int mostSteps = 0;
         Index unconverged = 0;
         double worstResidual = 0.0;  ///< in units of ||B||, before rounding
+
+        void add(const VectorStatistics &vector);
+        void add(const SeparatedStatistics &other);
     };
 
     /**
@@ -459,16 +533,6 @@ protected:
      *        (block size entries), @p w its eigenvalue.
      */
     VectorStatistics separatedVector(Index p, double *z, double &w) const;
-
-    /**
-     * @brief S6, on this process alone: the vectors of all runs of one
-     *        position into column p of @p z (n x n, leading dimension
-     *        @p ldz; zero outside the block), their eigenvalues into m_w[p];
-     *        the columns of positions in groups are left as they are, and
-     *        their m_w are the brackets' midpoints (until S8, S9). On all
-     *        threads (after group).
-     */
-    SeparatedStatistics separated(double *z, Index ldz);
 
     /// The interval of an isolated position (S8a; see the file comment).
     struct Isolation
@@ -530,9 +594,9 @@ protected:
 
     /**
      * @brief The vectors of a sub-group of the safety net, @p net with the
-     *        interval [lo, hi) of its isolations, into columns first .. end - 1
-     *        of @p z (n rows, leading dimension @p ldz), their eigenvalues into
-     *        m_w (see the file comment, 4).
+     *        interval [lo, hi) of its isolations, into columns 0 .. size - 1
+     *        of @p z (the block's rows, leading dimension @p ldz), their
+     *        eigenvalues into m_w (see the file comment, 4).
      */
     void netVectors(const NetGroup &net, const QuadDouble &lo, const QuadDouble &hi, double *z, Index ldz,
                     GroupStatistics &statistics);
@@ -556,22 +620,132 @@ protected:
 
     /**
      * @brief The block path for group @p run (see the file comment): its
-     *        vectors into columns run.first .. run.end - 1 of @p z (zero
-     *        outside the block), its eigenvalues into m_w. On the calling
-     *        thread (LAPACK and BLAS called from it).
+     *        vectors into columns 0 .. size - 1 of @p z (the block's rows,
+     *        leading dimension @p ldz), its eigenvalues into m_w. On the
+     *        calling thread (LAPACK and BLAS called from it).
      */
     void blockVectors(const Run &run, double *z, Index ldz, GroupStatistics &statistics);
 
+    /// How an item computes its vectors (S10a).
+    enum class Path
+    {
+        Separated,  ///< a separated eigenvalue: separatedVector (S6)
+        Bits212,    ///< one position of a group, isolated: groupVector (S8a)
+        Net,        ///< a sub-group of the safety net: netVectors (S8b)
+        Block       ///< a group of the block path: blockVectors (S9)
+    };
+
+    /// Consecutive positions first .. end - 1 of one block whose vectors one process computes on one thread (S10a).
+    struct Item
+    {
+        Index first = 0;
+        Index end = 0;
+        Path path = Path::Separated;
+        double rho = 0.0;     ///< Net: the damping per step
+        Index isolation = 0;  ///< Bits212, Net: the index of the first position's isolation (see plan())
+
+        Index size() const { return end - first; }
+    };
+
+    /// A column of Z that moves into the order of the eigenvalues (S10b; see arrange()).
+    struct Move
+    {
+        Index from = 0;
+        Index to = 0;
+        Index cycleEnd = 0;    ///< the end of its cycle's moves in the list of moves
+        bool closing = false;  ///< the cycle's move to its first column, held until the cycle's last move
+    };
+
+    /// The local rows of a column received by a closing move, until its cycle's last move.
+    struct Held
+    {
+        Index column = 0;
+        Index cycleEnd = 0;
+        std::vector<double> rows;
+    };
+
+    /// The statistics of vectors(), summed (or the largest) over all processes.
+    struct Statistics
+    {
+        SeparatedStatistics separated;
+        GroupStatistics groups;
+        Index items = 0;         ///< items of all processes
+        Index rounds = 0;        ///< rounds of the exchange
+        Index largestRound = 0;  ///< the most vectors one process computed in one round
+        Index moved = 0;         ///< columns moved into the order of the eigenvalues (S10b)
+        Index orderRounds = 0;   ///< rounds of those moves
+
+        /// Sums (or the largest values) over the processes of @p comm, on every process. Collective.
+        void reduce(MPI_Comm comm);
+    };
+
+    /// m_column := the column of Z of every position (see the file comment, distribution 1; after group).
+    void order();
+
+    /// The rank of the process that owns column @p column of Z (L6).
+    int owner(Index column) const;
+
+    /// The smallest i >= @p first (>= 0) with i mod @p period = @p residue (0 <= residue < period).
+    static Index firstOf(Index first, Index residue, Index period);
+
+    /// The number of rows i, first <= i < end, with i mod @p period = @p residue (0 <= residue < period).
+    static Index rowsIn(Index first, Index end, Index residue, Index period);
+
     /**
-     * @brief S8, S9, on this process alone: the vectors of all positions in
-     *        groups into column p of @p z (as separated()), their eigenvalues
-     *        into m_w[p] (after separated): every group by the block path or
-     *        the 212-bit path (takesBlockPath; all by the 212-bit path if
-     *        m_blockPath is false), the positions closer than quad-double
-     *        separates by the safety net. On all threads (a group of the
-     *        block path, and a sub-group of the net, on one thread).
+     * @brief The items of all processes, in the order of their positions
+     *        (see the file comment, distribution 2 and 3; after order): the
+     *        paths of the groups (takesBlockPath; all by the 212-bit path if
+     *        m_blockPath is false), this process's isolations, the gather of
+     *        all isolations into @p isolations (by the order of the
+     *        positions of the 212-bit path) and the sub-groups of the net.
+     *        Fails (Log::fail) as netGroups(). Collective.
+     * @param work      += the isolations' work on this process (counts, and
+     *                  positions not isolated).
+     * @param absorbed  += the absorptions of the net (the same on every
+     *                  process).
      */
-    GroupStatistics grouped(double *z, Index ldz);
+    std::vector<Item> plan(std::vector<Isolation> &isolations, GroupStatistics &work, Index &absorbed);
+
+    /**
+     * @brief The vectors of @p item into columns 0 .. size - 1 of @p z (its
+     *        block's rows, leading dimension the block's size), their
+     *        eigenvalues into m_w. On the calling thread.
+     */
+    void computeItem(const Item &item, const std::vector<Isolation> &isolations, double *z, Statistics &statistics);
+
+    /**
+     * @brief S10b: m_column := the rank of every position by its eigenvalue
+     *        (ascendingOrder(m_w)), and the columns of the element-cyclic Z
+     *        (local array @p z, leading dimension @p ldz) moved accordingly
+     *        (see the file comment, distribution 6; after the eigenvalues are
+     *        gathered). Collective.
+     * @param moved   := the number of columns moved.
+     * @param rounds  := the rounds of the moves.
+     */
+    void arrange(double *z, Index ldz, Index &moved, Index &rounds);
+
+    /**
+     * @brief S10a, S10b: the vectors of all positions into the element-cyclic
+     *        Z (local array @p z, leading dimension @p ldz, at least the local
+     *        rows; LocalLayout), column m_column[p] for position p, and all
+     *        eigenvalues into m_w on every process; w ascends with the column
+     *        (see the file comment, distribution). After group; on all
+     *        threads. Collective.
+     */
+    Statistics vectors(double *z, Index ldz);
+
+    /**
+     * @brief Column @p column of the element-cyclic Z, whole (n doubles), on
+     *        every process: for the check of the net. Collective.
+     */
+    std::vector<double> wholeColumn(const double *z, Index ldz, Index column) const;
+
+    /**
+     * @brief Q24 (c), debug builds: every sub-group of the net in @p items
+     *        against all vectors of its group, in the element-cyclic Z
+     *        (Log::fail beyond kNetCheck). Collective.
+     */
+    void checkNets(const std::vector<Item> &items, const double *z, Index ldz) const;
 
     /**
      * @brief The positions in the order of their eigenvalues @p w, ties in
@@ -603,8 +777,11 @@ protected:
     /// The runs of all positions, block by block (after group; the same on every process).
     std::vector<Run> m_runs;
 
-    /// The eigenvalues of all positions, block by block (after separated; see there).
+    /// The eigenvalues of all positions, block by block (after vectors(), on every process).
     std::vector<double> m_w;
+
+    /// The column of Z of every position (after order()).
+    std::vector<Index> m_column;
 
     /// Whether groups may take the block path (true); the tests set it false to send all to the 212-bit path.
     bool m_blockPath = true;

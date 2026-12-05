@@ -76,7 +76,7 @@ void BackTransformation::applySingleReflector(Index column, double scale, const 
     const int owner = m_layout.colOwner(column);
     if (owner == m_layout.myGridCol())
     {
-        const double *source = a + m_layout.localCol(column) * lda;
+        const double *source = &a[m_layout.localCol(column) * lda];
         std::copy(source, source + rows, reflector);
     }
     MPI::bcast(reflector, rows, owner, m_grid.rowComm());
@@ -96,13 +96,13 @@ void BackTransformation::applySingleReflector(Index column, double scale, const 
 #pragma omp for schedule(static)
             for (Index c = 0; c < remainder; ++c)
             {
-                products[c] = ddot_(&blasRows, z + c * ldz, &one, reflector, &one);
+                products[c] = ddot_(&blasRows, &z[c * ldz], &one, reflector, &one);
             }
 #pragma omp for schedule(static)
             for (Index c = remainder; c < cols; c += kGroupWidth)
             {
-                dgemv_("T", &blasRows, &groupWidth, &unit, z + c * ldz, &blasLdz, reflector, &one, &zero,
-                       products + c, &one, 1);
+                dgemv_("T", &blasRows, &groupWidth, &unit, &z[c * ldz], &blasLdz, reflector, &one, &zero,
+                       &products[c], &one, 1);
             }
         }
     }
@@ -125,12 +125,12 @@ void BackTransformation::applySingleReflector(Index column, double scale, const 
 #pragma omp for schedule(static)
             for (Index c = 0; c < remainder; ++c)
             {
-                daxpy_(&blasRows, products + c, reflector, &one, z + c * ldz, &one);
+                daxpy_(&blasRows, &products[c], reflector, &one, &z[c * ldz], &one);
             }
 #pragma omp for schedule(static)
             for (Index c = remainder; c < cols; c += kGroupWidth)
             {
-                dger_(&blasRows, &groupWidth, &unit, reflector, &one, products + c, &one, z + c * ldz, &blasLdz);
+                dger_(&blasRows, &groupWidth, &unit, reflector, &one, &products[c], &one, &z[c * ldz], &blasLdz);
             }
         }
     }
@@ -166,16 +166,17 @@ void BackTransformation::gatherBlock(Index first, const double *a, Index lda, do
     {
         if (m_layout.colOwner(first + j) == m_layout.myGridCol())
         {
-            const double *source = a + m_layout.localCol(first + j) * lda;
-            std::copy(source, source + rows, m_packed.data() + (j / cols) * rows);
+            const double *source = &a[m_layout.localCol(first + j) * lda];
+            std::copy(source, source + rows, &m_packed[static_cast<std::size_t>((j / cols) * rows)]);
         }
     }
     MPI::allgather(m_packed.data(), share, m_gathered.data(), m_grid.rowComm());
 
     for (Index j = 0; j < m_blockSize; ++j)
     {
-        const double *source = m_gathered.data() + (m_layout.colOwner(first + j) * slots + j / cols) * rows;
-        double *column = v + j * ldv;
+        const double *source =
+            &m_gathered[static_cast<std::size_t>((m_layout.colOwner(first + j) * slots + j / cols) * rows)];
+        double *column = &v[j * ldv];
         std::copy(source, source + rows, column);
         // Rows from global row first + j on are not part of the reflector.
         const Index kept = std::min(m_layout.localRowCount(first + j), rows);
@@ -191,7 +192,7 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
     const Index cols = m_layout.localCols();
     double *v = m_block.data();
     double *s = m_blockProducts.data();  // S, kSLeadingDimension x kSLeadingDimension
-    double *w = s + kWOffset;            // W, m x cols
+    double *w = &s[kWOffset];            // W, m x cols
 
     // S and W start from zero: S's upper triangle stays 0, and so does
     // everything on processes without rows of the block (the reference
@@ -235,15 +236,15 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
                 // Here the tiles end at m.
                 const Lapack::Int tileRows = static_cast<Lapack::Int>(std::min(kSTile, m - i0));
                 const Lapack::Int tileCols = static_cast<Lapack::Int>(std::min(kSTile, m - j0));
-                dgemm_("T", "N", &tileRows, &tileCols, &blasRows, &minusOne, v + i0 * ldv, &blasLdv, v + j0 * ldv,
-                       &blasLdv, &zero, s + i0 + j0 * kSLeadingDimension, &blasLds, 1, 1);
+                dgemm_("T", "N", &tileRows, &tileCols, &blasRows, &minusOne, &v[i0 * ldv], &blasLdv, &v[j0 * ldv],
+                       &blasLdv, &zero, &s[i0 + j0 * kSLeadingDimension], &blasLds, 1, 1);
             }
 #pragma omp for schedule(static)
             for (Index c0 = 0; c0 < cols; c0 += kWTileColumns)
             {
                 const Lapack::Int tileCols = static_cast<Lapack::Int>(std::min(kWTileColumns, cols - c0));
-                dgemm_("T", "N", &blasM, &tileCols, &blasRows, &one, v, &blasLdv, z + c0 * ldz, &blasLdz, &zero,
-                       w + c0 * m, &blasM, 1, 1);
+                dgemm_("T", "N", &blasM, &tileCols, &blasRows, &one, v, &blasLdv, &z[c0 * ldz], &blasLdz, &zero,
+                       &w[c0 * m], &blasM, 1, 1);
             }
         }
     }
@@ -272,7 +273,7 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
             if (count > 0)
             {
                 const Lapack::Int blasCount = static_cast<Lapack::Int>(count);
-                dtrsm_("R", "L", "N", "N", &blasCount, &blasM, &one, s, &blasLds, v + start, &blasLdv, 1, 1, 1, 1);
+                dtrsm_("R", "L", "N", "N", &blasCount, &blasM, &one, s, &blasLds, &v[start], &blasLdv, 1, 1, 1, 1);
             }
 #pragma omp barrier
 
@@ -284,8 +285,8 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
                 const Index c0 = (t / rowTiles) * kUpdateTileColumns;
                 const Lapack::Int tileRows = static_cast<Lapack::Int>(std::min(kUpdateTileRows, rows - r0));
                 const Lapack::Int tileCols = static_cast<Lapack::Int>(std::min(kUpdateTileColumns, cols - c0));
-                dgemm_("N", "N", &tileRows, &tileCols, &blasM, &one, v + r0, &blasLdv, w + c0 * m, &blasM, &one,
-                       z + r0 + c0 * ldz, &blasLdz, 1, 1);
+                dgemm_("N", "N", &tileRows, &tileCols, &blasM, &one, &v[r0], &blasLdv, &w[c0 * m], &blasM, &one,
+                       &z[r0 + c0 * ldz], &blasLdz, 1, 1);
             }
         }
     }

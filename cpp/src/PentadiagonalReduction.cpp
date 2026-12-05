@@ -62,7 +62,7 @@ void PentadiagonalReduction::initialise(double *a, Index lda, double *d, double 
     // local rows, which the reference zeroes too and nothing reads; D31).
     for (Index j = 0; j < m_layout.localCols(); ++j)
     {
-        double *column = a + j * lda;
+        double *column = &a[j * lda];
         std::fill(column + m_layout.localRowCount(m_layout.globalCol(j) + 1), column + m_layout.localRows(), 0.0);
     }
 }
@@ -72,8 +72,9 @@ void PentadiagonalReduction::loadPanel(double *a, Index lda, Index base, Index w
     const Index rows = m_layout.localRowCount(base + width);
     for (Index j = m_layout.localColCount(base); j < m_layout.localColCount(base + width); ++j)
     {
-        const double *column = a + j * lda;
-        std::copy(column, column + rows, m_panel.data() + (m_layout.globalCol(j) - base) * m_ldPanel);
+        const double *column = &a[j * lda];
+        std::copy(column, column + rows,
+                  &m_panel[static_cast<std::size_t>((m_layout.globalCol(j) - base) * m_ldPanel)]);
     }
 
     // The diagonal of the columns left of the panel's last one.
@@ -88,10 +89,10 @@ void PentadiagonalReduction::loadPanel(double *a, Index lda, Index base, Index w
     const Index rowsY = Math::ceilDiv(base + width, m_grid.cols());
     for (Index k = 0; k < width; ++k)
     {
-        std::fill_n(m_ux.data() + k * m_ldv, rowsX, 0.0);
-        std::fill_n(m_vx.data() + k * m_ldv, rowsX, 0.0);
-        std::fill_n(m_uy.data() + k * m_ldv, rowsY, 0.0);
-        std::fill_n(m_vy.data() + k * m_ldv, rowsY, 0.0);
+        std::fill_n(&m_ux[static_cast<std::size_t>(k * m_ldv)], rowsX, 0.0);
+        std::fill_n(&m_vx[static_cast<std::size_t>(k * m_ldv)], rowsX, 0.0);
+        std::fill_n(&m_uy[static_cast<std::size_t>(k * m_ldv)], rowsY, 0.0);
+        std::fill_n(&m_vy[static_cast<std::size_t>(k * m_ldv)], rowsY, 0.0);
     }
 }
 
@@ -100,8 +101,8 @@ void PentadiagonalReduction::storePanel(double *a, Index lda, Index base, Index 
     for (Index j = m_layout.localColCount(base); j < m_layout.localColCount(base + width); ++j)
     {
         const Index g = m_layout.globalCol(j);
-        const double *column = m_panel.data() + (g - base) * m_ldPanel;
-        std::copy(column, column + m_layout.localRowCount(g + 1), a + j * lda);
+        const double *column = &m_panel[static_cast<std::size_t>((g - base) * m_ldPanel)];
+        std::copy(column, column + m_layout.localRowCount(g + 1), &a[j * lda]);
     }
 
     for (Index g = m_layout.firstOwnDiagonal(0); g >= 0 && g < base; g += m_layout.diagonalPeriod())
@@ -116,7 +117,7 @@ void PentadiagonalReduction::finalise(double *a, Index lda, double *d, double *e
     // The subdiagonal elements of the columns left of the first panel, on
     // their owners (the other processes take 0).
     double *e1 = e;
-    double *e2 = e + lde;
+    double *e2 = &e[lde];
     const auto takeElement = [&](Index row, Index col) {
         if (m_layout.rowOwner(row) != m_layout.myGridRow() || m_layout.colOwner(col) != m_layout.myGridCol())
         {
@@ -164,9 +165,9 @@ void PentadiagonalReduction::finalise(double *a, Index lda, double *d, double *e
         const int ownerCol = m_layout.colOwner(1);
         if (m_grid.myCol() == ownerCol)
         {
-            MPI::bcast(e1 + 1, 1, ownerRow, m_grid.colComm());
+            MPI::bcast(&e1[1], 1, ownerRow, m_grid.colComm());
         }
-        MPI::bcast(e1 + 1, 1, ownerCol, m_grid.rowComm());
+        MPI::bcast(&e1[1], 1, ownerCol, m_grid.rowComm());
     }
 
     e1[0] = 0.0;
@@ -181,12 +182,12 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
 {
     const Index L = column - 1;  // the pair's reflectors have the rows 0 .. L - 1
     const Index slot = column - 1 - base;
-    double *w0 = m_panel.data() + slot * m_ldPanel;
-    double *w1 = w0 + m_ldPanel;
-    double *ux0 = m_ux.data() + slot * m_ldv;
-    double *ux1 = ux0 + m_ldv;
-    double *uy0 = m_uy.data() + slot * m_ldv;
-    double *uy1 = uy0 + m_ldv;
+    double *w0 = &m_panel[static_cast<std::size_t>(slot * m_ldPanel)];
+    double *w1 = &w0[m_ldPanel];
+    double *ux0 = &m_ux[static_cast<std::size_t>(slot * m_ldv)];
+    double *ux1 = &ux0[m_ldv];
+    double *uy0 = &m_uy[static_cast<std::size_t>(slot * m_ldv)];
+    double *uy1 = &uy0[m_ldv];
 
     // Local row of global row g, or -1 if another grid row owns it (eigen_owner_index).
     const auto ownRow = [this](Index g)
@@ -420,8 +421,8 @@ void PentadiagonalReduction::multiplyMatrix(double *a, Index lda, Index base, In
         m_threadProducts.resize(productsSize);
     }
 
-    double *vx0 = m_vx.data() + slot * m_ldv;
-    double *vx1 = vx0 + m_ldv;
+    double *vx0 = &m_vx[static_cast<std::size_t>(slot * m_ldv)];
+    double *vx1 = &vx0[m_ldv];
     double *packed = m_packed.data();
     const Index stride = kProductsPerThread * m_ldv;  // between the threads' vectors
 
@@ -431,9 +432,9 @@ void PentadiagonalReduction::multiplyMatrix(double *a, Index lda, Index base, In
         const int threads = omp_get_num_threads();
         double *products = threadProducts(thread);
         std::fill_n(products, rowLength, 0.0);
-        std::fill_n(products + m_ldv, rowLength, 0.0);
-        std::fill_n(products + 2 * m_ldv, columnLength, 0.0);
-        std::fill_n(products + 3 * m_ldv, columnLength, 0.0);
+        std::fill_n(&products[m_ldv], rowLength, 0.0);
+        std::fill_n(&products[2 * m_ldv], columnLength, 0.0);
+        std::fill_n(&products[3 * m_ldv], columnLength, 0.0);
 
         // 1. The rows below the diagonal that the shares of kShare columns read
         //    (the local rows only: the reference zeroes up to lda, but the
@@ -462,21 +463,22 @@ void PentadiagonalReduction::multiplyMatrix(double *a, Index lda, Index base, In
 #pragma omp for schedule(static) nowait
         for (Index r = 0; r < rowLength; ++r)
         {
-            vx0[r] = sumOverThreads(m_threadProducts.data() + r, stride, threads);
-            vx1[r] = sumOverThreads(m_threadProducts.data() + m_ldv + r, stride, threads);
+            vx0[r] = sumOverThreads(&m_threadProducts[static_cast<std::size_t>(r)], stride, threads);
+            vx1[r] = sumOverThreads(&m_threadProducts[static_cast<std::size_t>(m_ldv + r)], stride, threads);
         }
 #pragma omp for schedule(static)
         for (Index c = 0; c < columnLength; ++c)
         {
-            packed[c] = sumOverThreads(m_threadProducts.data() + 2 * m_ldv + c, stride, threads);
-            packed[columnLength + c] = sumOverThreads(m_threadProducts.data() + 3 * m_ldv + c, stride, threads);
+            packed[c] = sumOverThreads(&m_threadProducts[static_cast<std::size_t>(2 * m_ldv + c)], stride, threads);
+            packed[columnLength + c] =
+                sumOverThreads(&m_threadProducts[static_cast<std::size_t>(3 * m_ldv + c)], stride, threads);
         }
     }
 
     // 4. U^T u over the grid column; added, with D u, at my diagonal elements.
     MPI::allreduceInPlace(packed, 2 * columnLength, MPI_SUM, m_grid.colComm());
-    const double *uy0 = m_uy.data() + slot * m_ldv;
-    const double *uy1 = uy0 + m_ldv;
+    const double *uy0 = &m_uy[static_cast<std::size_t>(slot * m_ldv)];
+    const double *uy1 = &uy0[m_ldv];
     for (Index g = m_layout.firstOwnDiagonal(0); g >= 0 && g < L; g += m_layout.diagonalPeriod())
     {
         const Index row = m_layout.localRow(g);
@@ -488,7 +490,7 @@ void PentadiagonalReduction::multiplyMatrix(double *a, Index lda, Index base, In
 
     // 5. v over the grid row, both vectors in one message.
     std::copy(vx0, vx0 + rowLength, packed);
-    std::copy(vx1, vx1 + rowLength, packed + rowLength);
+    std::copy(vx1, vx1 + rowLength, &packed[rowLength]);
     MPI::allreduceInPlace(packed, 2 * rowLength, MPI_SUM, m_grid.rowComm());
     std::copy(packed, packed + rowLength, vx0);
     std::copy(packed + rowLength, packed + 2 * rowLength, vx1);
@@ -501,14 +503,14 @@ void PentadiagonalReduction::accumulateProducts(const double *a, Index lda, Inde
     {
         return;
     }
-    const double *ux0 = m_ux.data() + slot * m_ldv;
-    const double *ux1 = ux0 + m_ldv;
-    const double *uy0 = m_uy.data() + slot * m_ldv;
-    const double *uy1 = uy0 + m_ldv;
+    const double *ux0 = &m_ux[static_cast<std::size_t>(slot * m_ldv)];
+    const double *ux1 = &ux0[m_ldv];
+    const double *uy0 = &m_uy[static_cast<std::size_t>(slot * m_ldv)];
+    const double *uy1 = &uy0[m_ldv];
     double *rows0 = threadProducts(thread);  // U u_0, U u_1 by local row
-    double *rows1 = rows0 + m_ldv;
-    double *cols0 = rows1 + m_ldv;  // U^T u_0, U^T u_1 by local column
-    double *cols1 = cols0 + m_ldv;
+    double *rows1 = &rows0[m_ldv];
+    double *cols0 = &rows1[m_ldv];  // U^T u_0, U^T u_1 by local column
+    double *cols1 = &cols0[m_ldv];
 
     // Rows above the diagonal of the last column.
     const Index rowCount = m_layout.localRowCount(m_layout.globalCol(columnCount - 1));
@@ -531,8 +533,8 @@ void PentadiagonalReduction::accumulateProducts(const double *a, Index lda, Inde
             for (Index chunk = blockStart; chunk < end; chunk += kRowChunk)
             {
                 const Index count = std::min(end, chunk + kRowChunk) - chunk;
-                accumulateColumn(a + c * lda + chunk, ux0 + chunk, ux1 + chunk, uy0[c], uy1[c], count, rows0 + chunk,
-                                 rows1 + chunk, cols0[c], cols1[c]);
+                accumulateColumn(&a[c * lda + chunk], &ux0[chunk], &ux1[chunk], uy0[c], uy1[c], count, &rows0[chunk],
+                                 &rows1[chunk], cols0[c], cols1[c]);
             }
         }
 
@@ -557,8 +559,8 @@ void PentadiagonalReduction::accumulateProducts(const double *a, Index lda, Inde
                 const Index count = std::min(end, chunk + kRowChunk) - chunk;
                 for (Index g = 0; g < kGroupsPerShare; ++g)
                 {
-                    accumulateGroup(a + (c + g * kUnroll) * lda + chunk, lda, ux0 + chunk, ux1 + chunk, y0[g], y1[g],
-                                    count, rows0 + chunk, rows1 + chunk, w0[g], w1[g]);
+                    accumulateGroup(&a[(c + g * kUnroll) * lda + chunk], lda, &ux0[chunk], &ux1[chunk], y0[g], y1[g],
+                                    count, &rows0[chunk], &rows1[chunk], w0[g], w1[g]);
                 }
             }
             for (Index g = 0; g < kGroupsPerShare; ++g)
@@ -604,9 +606,9 @@ void PentadiagonalReduction::accumulateGroup(const double *__restrict a, Index l
 {
     static_assert(kUnroll == 4, "accumulateGroup is written out for groups of 4 columns");
     const double *a0 = a;
-    const double *a1 = a0 + lda;
-    const double *a2 = a1 + lda;
-    const double *a3 = a2 + lda;
+    const double *a1 = &a0[lda];
+    const double *a2 = &a1[lda];
+    const double *a3 = &a2[lda];
 
     // The accumulators of the dot products as arrays (u_0 and u_1 each in one):
     // so GCC vectorizes the in-order sums over two columns at a time, as
@@ -658,10 +660,10 @@ void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index
     const Index slot = column - 1 - base;
     const Index previous = width - slot - 2;  // columns of the panel's previous pairs, slots slot + 2 ..
     const Index rows = m_layout.localRowCount(L);
-    const double *uF = m_ux.data() + slot * m_ldv;  // the pair's first column
-    const double *uS = uF + m_ldv;                  // and its second
-    double *vF = m_vx.data() + slot * m_ldv;
-    double *vS = vF + m_ldv;
+    const double *uF = &m_ux[static_cast<std::size_t>(slot * m_ldv)];  // the pair's first column
+    const double *uS = &uF[m_ldv];                  // and its second
+    double *vF = &m_vx[static_cast<std::size_t>(slot * m_ldv)];
+    double *vS = &vF[m_ldv];
     double *products = m_updateProducts.data();  // 4 per column, as the reference's u_t(1:4, *)
 
     // 1. v's padding.
@@ -702,8 +704,8 @@ void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index
 #pragma omp for schedule(static)
                 for (Index p = 0; p < previous; ++p)
                 {
-                    const double *ul = m_ux.data() + (slot + 2 + p) * m_ldv;
-                    const double *vl = m_vx.data() + (slot + 2 + p) * m_ldv;
+                    const double *ul = &m_ux[static_cast<std::size_t>((slot + 2 + p) * m_ldv)];
+                    const double *vl = &m_vx[static_cast<std::size_t>((slot + 2 + p) * m_ldv)];
                     double vlS = 0.0;  // v_l^T u_S
                     double ulS = 0.0;  // u_l^T u_S
                     double vlF = 0.0;  // v_l^T u_F
@@ -715,7 +717,7 @@ void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index
                         vlF = vlF + vl[r] * uF[r];
                         ulF = ulF + ul[r] * uF[r];
                     }
-                    double *sums = products + 4 * (p + 2);
+                    double *sums = &products[4 * (p + 2)];
                     sums[0] = sums[0] + vlS;
                     sums[1] = sums[1] + ulS;
                     sums[2] = sums[2] + vlF;
@@ -740,7 +742,7 @@ void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index
         double cSS = 0.0;
         for (Index p = 0; p < previous; ++p)
         {
-            const double *sums = products + 4 * (p + 2);
+            const double *sums = &products[4 * (p + 2)];
             const double vlS = sums[0];
             const double ulS = sums[1];
             const double vlF = sums[2];
@@ -764,8 +766,8 @@ void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index
             double f = vF[r];
             for (Index p = 0; p < previous; p += 2)
             {
-                const double *sums0 = products + 4 * (p + 2);
-                const double *sums1 = sums0 + 4;
+                const double *sums0 = &products[4 * (p + 2)];
+                const double *sums1 = &sums0[4];
                 const double ul0 = m_ux[static_cast<std::size_t>((slot + 2 + p) * m_ldv + r)];
                 const double vl0 = m_vx[static_cast<std::size_t>((slot + 2 + p) * m_ldv + r)];
                 const double ul1 = m_ux[static_cast<std::size_t>((slot + 3 + p) * m_ldv + r)];
@@ -802,8 +804,8 @@ void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index
     }
 
     // 5. v to the column distribution; padding.
-    double *vyF = m_vy.data() + slot * m_ldv;
-    m_redistribution.rowsToColumns(L, vF, vS, vyF, vyF + m_ldv);
+    double *vyF = &m_vy[static_cast<std::size_t>(slot * m_ldv)];
+    m_redistribution.rowsToColumns(L, vF, vS, vyF, &vyF[m_ldv]);
     m_redistribution.padRows(vS, L);
     m_redistribution.padRows(vF, L);
 }
@@ -815,19 +817,19 @@ void PentadiagonalReduction::updatePanel(Index base, Index column)
     const Index rows = m_layout.localRowCount(L);
     const Index firstColumn = m_layout.localColCount(base);
     const Index endColumn = m_layout.localColCount(L);  // global columns base .. L - 1
-    const double *__restrict uxF = m_ux.data() + slot * m_ldv;
-    const double *__restrict uxS = uxF + m_ldv;
-    const double *__restrict vxF = m_vx.data() + slot * m_ldv;
-    const double *__restrict vxS = vxF + m_ldv;
-    const double *uyF = m_uy.data() + slot * m_ldv;
-    const double *uyS = uyF + m_ldv;
-    const double *vyF = m_vy.data() + slot * m_ldv;
-    const double *vyS = vyF + m_ldv;
+    const double *__restrict uxF = &m_ux[static_cast<std::size_t>(slot * m_ldv)];
+    const double *__restrict uxS = &uxF[m_ldv];
+    const double *__restrict vxF = &m_vx[static_cast<std::size_t>(slot * m_ldv)];
+    const double *__restrict vxS = &vxF[m_ldv];
+    const double *uyF = &m_uy[static_cast<std::size_t>(slot * m_ldv)];
+    const double *uyS = &uyF[m_ldv];
+    const double *vyF = &m_vy[static_cast<std::size_t>(slot * m_ldv)];
+    const double *vyS = &vyF[m_ldv];
 
 #pragma omp parallel for schedule(static)
     for (Index c = firstColumn; c < endColumn; ++c)
     {
-        double *__restrict w = m_panel.data() + (m_layout.globalCol(c) - base) * m_ldPanel;
+        double *__restrict w = &m_panel[static_cast<std::size_t>((m_layout.globalCol(c) - base) * m_ldPanel)];
         const double ySv = vyS[c];
         const double ySu = uyS[c];
         const double yFv = vyF[c];
@@ -880,10 +882,10 @@ void PentadiagonalReduction::updateTrailingMatrix(double *a, Index lda, Index ba
         const auto [r0, rows, c0, cols] = blocks[static_cast<std::size_t>(b)];
         const Lapack::Int blasRows = static_cast<Lapack::Int>(rows);
         const Lapack::Int blasCols = static_cast<Lapack::Int>(cols);
-        double *block = a + r0 + c0 * lda;
-        dgemm_("N", "T", &blasRows, &blasCols, &blasK, &minusOne, ux + r0, &blasLdv, vy + c0, &blasLdv, &one, block,
+        double *block = &a[r0 + c0 * lda];
+        dgemm_("N", "T", &blasRows, &blasCols, &blasK, &minusOne, &ux[r0], &blasLdv, &vy[c0], &blasLdv, &one, block,
                &blasLda, 1, 1);
-        dgemm_("N", "T", &blasRows, &blasCols, &blasK, &minusOne, vx + r0, &blasLdv, uy + c0, &blasLdv, &one, block,
+        dgemm_("N", "T", &blasRows, &blasCols, &blasK, &minusOne, &vx[r0], &blasLdv, &uy[c0], &blasLdv, &one, block,
                &blasLda, 1, 1);
     }
 }

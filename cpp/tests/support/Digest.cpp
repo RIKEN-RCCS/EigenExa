@@ -4,6 +4,9 @@
  */
 #include "Digest.hpp"
 
+#include "TestMatrix.hpp"
+
+#include <cstring>
 #include <vector>
 
 namespace EigenExa::Testing
@@ -29,9 +32,32 @@ std::uint64_t Digest::ofLocalMatrix(const double *a, Index rows, Index cols, Ind
     std::uint64_t state = kOffsetBasis;
     for (Index j = 0; j < cols; ++j)
     {
-        state = ofDoubles(a + j * ld, rows, state);
+        state = ofDoubles(&a[j * ld], rows, state);
     }
     return state;
+}
+
+std::uint64_t Digest::ofEntry(Index row, Index column, double value)
+{
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const std::uint64_t where = TestMatrix::splitMix64(TestMatrix::splitMix64(static_cast<std::uint64_t>(row)) ^
+                                                       static_cast<std::uint64_t>(column));
+    return TestMatrix::splitMix64(where ^ bits);
+}
+
+std::uint64_t Digest::ofDistributedMatrix(const double *a, Index ld, const LocalLayout &layout, MPI_Comm comm)
+{
+    std::uint64_t sum = 0;
+    for (Index c = 0; c < layout.localCols(); ++c)
+    {
+        for (Index r = 0; r < layout.localRows(); ++r)
+        {
+            sum += ofEntry(layout.globalRow(r), layout.globalCol(c), a[r + c * ld]);
+        }
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &sum, 1, MPI_UINT64_T, MPI_SUM, comm);
+    return sum;
 }
 
 std::uint64_t Digest::overProcesses(std::uint64_t local, MPI_Comm comm)

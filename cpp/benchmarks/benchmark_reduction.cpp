@@ -200,7 +200,7 @@ public:
                 std::vector<MPI_Request> reqRecv(static_cast<std::size_t>(nprocess));
                 for (int irank = 1; irank < nprocess; ++irank)
                 {
-                    MPI_Irecv(rbuff + static_cast<std::size_t>(irank) * length, count, MPI_DOUBLE, irank, irank, comm,
+                    MPI_Irecv(&rbuff[static_cast<std::size_t>(irank) * length], count, MPI_DOUBLE, irank, irank, comm,
                               &reqRecv[static_cast<std::size_t>(irank)]);
                 }
                 for (int irank = 1; irank < nprocess; ++irank)
@@ -209,7 +209,7 @@ public:
                 }
                 for (int irank = 1; irank < nprocess; ++irank)
                 {
-                    accumulate(n, rbuff + static_cast<std::size_t>(irank) * length, buff, buffC, kahan, nullptr);
+                    accumulate(n, &rbuff[static_cast<std::size_t>(irank) * length], buff, buffC, kahan, nullptr);
                 }
             }
             else

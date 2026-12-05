@@ -187,8 +187,8 @@ public:
             bool untouched = true;
             for (Index j = 0; j < m; ++j)
             {
-                const double *reference = vReference.data() + j * ldv;
-                const double *port = vPort.data() + j * ldv;
+                const double *reference = &vReference[static_cast<std::size_t>(j * ldv)];
+                const double *port = &vPort[static_cast<std::size_t>(j * ldv)];
                 same = same && Checks::sameBits(port, reference, rows);
                 untouched = untouched && std::all_of(port + rows, port + ldv, [](double x) { return x == 0.0; });
             }

@@ -265,6 +265,18 @@ class is complete).
       ...
   {
   ```
+- Pointers into arrays are formed by subscripts, never by pointer
+  arithmetic (Kon, route P's step S10a review): `&z[j * ldz]`, not
+  `z + j * ldz`; `&v[static_cast<std::size_t>(k * ld)]` for a
+  `std::vector`, not `v.data() + k * ld` (`v.data()` alone for the start).
+  For a `std::vector` the index must lie inside it (`operator[]` requires
+  it, and hardened builds check it), so a segment that may be empty at
+  the end is addressed by index instead (`VectorRedistribution`). The one
+  exception: the end of a range that an algorithm or a container takes as
+  two pointers stays `p + n` (`std::copy(source, source + rows, out)`,
+  `std::vector<double> x(z, z + n)`). It is one past the last element, so
+  `&p[n - 1]` would drop that element, and `&p[n]` is not allowed for a
+  `std::vector` (Kon, S10a review).
 - `*`, `&` and `&&` of a declarator belong to the name, not to the type
   (Kon, after step 7.2): `double *a`, `const ProcessGrid &grid`,
   `char **argv`, `PentaSolver(PentaSolver &&other)`, `const auto &x`,

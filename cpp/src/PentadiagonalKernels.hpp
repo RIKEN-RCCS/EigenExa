@@ -283,7 +283,7 @@ public:
         }
         for (Index r = n - 1; r >= 0; --r)
         {
-            const Real *upper = factors.upper.data() + 5 * r;
+            const Real *upper = &factors.upper[static_cast<std::size_t>(5 * r)];
             Real value = b[r];
             for (Index c = 1; c < 5 && r + c < n; ++c)
             {

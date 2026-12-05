@@ -115,7 +115,7 @@ private:
         std::vector<double> zCompact(static_cast<std::size_t>(compactLd * layout.colCapacity()));
         for (Index j = 0; j < layout.localCols(); ++j)
         {
-            std::copy_n(z.data() + j * ld, layout.localRows(), zCompact.begin() + j * compactLd);
+            std::copy_n(&z.data()[j * ld], layout.localRows(), &zCompact[static_cast<std::size_t>(j * compactLd)]);
         }
         const std::vector<double> aCompact = TestMatrix::local(n, kSeed, layout, compactLd);
         const ProcessGrid grid(MPI_COMM_WORLD, solver.options().gridOrder);

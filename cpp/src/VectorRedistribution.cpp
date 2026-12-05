@@ -97,12 +97,12 @@ void VectorRedistribution::rowsToColumns(Index length, const double *x0, const d
     for (std::size_t row = 0; row < rows; ++row)
     {
         const Index count = m_counts[row] / 2;
-        const double *received = m_receive.data() + m_displacements[row];
+        const Index received = m_displacements[row];  // in m_receive; the segment may be empty at its end
         for (Index k = 0; k < count; ++k)
         {
             const Index localCol = (m_firstShared[row] + k * m_period) / cols;
-            y0[localCol] = received[k];
-            y1[localCol] = received[count + k];
+            y0[localCol] = m_receive[static_cast<std::size_t>(received + k)];
+            y1[localCol] = m_receive[static_cast<std::size_t>(received + count + k)];
         }
     }
 
