@@ -215,23 +215,26 @@
  *     out in the other order, which step 6 repairs.
  *  2. Items. The work is cut into items of consecutive positions, computed
  *     on one thread each: a separated eigenvalue, a position of the 212-bit
- *     path, a sub-group of the net, a group of the block path. Column j is
- *     owned by the process in grid column j mod cols and grid row
- *     (j div cols) mod rows (L6); an item belongs to the owner of its first
- *     position's column, so every process computes about n / p vectors.
- *  3. Isolations. Each process isolates the positions of the 212-bit path
- *     whose columns it owns; the isolations are gathered on every process
- *     (ten doubles each), which then all build the same sub-groups of the
- *     net (L5).
- *  4. Rounds. Each process takes its items in the order of their positions,
- *     kExchangeBatch vectors' worth per round (an item larger than that
- *     alone), computes them on its threads into a buffer of the blocks' rows
- *     and sends each vector's rows to their processes, in one alltoallv over
- *     the grid per round: a group's columns lie in several grid columns, so
- *     the exchange is not confined to grid columns as L6 planned. Every
- *     process knows every process's items, so the counts of every round are
- *     computed, not exchanged. Only a vector's block rows travel; Z is zero
- *     elsewhere.
+ *     path, a sub-group of the net, a group of the block path.
+ *  3. Isolations. The positions of the 212-bit path are dealt round-robin
+ *     (position k of them to process k mod p); the isolations are gathered
+ *     on every process (ten doubles each), which then all build the same
+ *     sub-groups of the net (L5).
+ *  4. Rounds (Q31). The items, in the order of their positions, are cut
+ *     into rounds of about p kExchangeBatch vectors (an item that would
+ *     exceed it opens the next round). Within a round, the items in the
+ *     order of their estimated cost (cost(): vectors x block rows x a
+ *     weight of the path), largest first, each go to the process with the
+ *     least estimated work in the round (ties: the lower rank) among those
+ *     with fewer than kRoundShare kExchangeBatch vectors of it, so that the
+ *     rounds are balanced and a process's buffers bounded. Each process
+ *     computes its items of the round on its threads into a buffer of the
+ *     blocks' rows and sends each vector's rows to their processes, in one
+ *     alltoallv over the grid per round. Every process knows the whole
+ *     plan, so the counts of every round are computed, not exchanged. Only a
+ *     vector's block rows travel; Z is zero elsewhere. (S10a gave an item to
+ *     the owner of its first column, L6: all pairs then fell to one grid
+ *     column, Kon's run of S11.)
  *  5. Eigenvalues. Gathered on every process (m_w), as the D&C.
  *  6. Order (L17, Q29). Every process sorts the positions by their final
  *     eigenvalues, ties by position (ascendingOrder()), and m_column
@@ -248,8 +251,8 @@
  *     moves, and nothing is exchanged, when midpoints and final
  *     eigenvalues agree in order.
  * Memory per process: the round's vectors, the packed send buffer and the
- * receive buffer, each about max(kExchangeBatch, largest item) times n
- * doubles; on the block path also its V (kBlockBudget); the isolations of
+ * receive buffer, each at most kRoundShare kExchangeBatch vectors plus one
+ * item, times n doubles; on the block path also its V (kBlockBudget); the isolations of
  * all positions of the 212-bit path (ten doubles each). The largest item is
  * a group of the block path (within kBlockBudget) or a sub-group of the
  * net, which its owner holds whole: unbounded, as it depends on the input
@@ -457,6 +460,13 @@ protected:
     static constexpr Index kExchangeBatch = 64;
     /// An isolation travels as this many doubles: lo and hi (four each), the distance, isolated (1 or 0).
     static constexpr Index kIsolationDoubles = 10;
+    /// A process takes items of a round while it holds fewer than this times kExchangeBatch of its vectors (Q31).
+    static constexpr Index kRoundShare = 2;
+    // The estimated cost of a vector per row of its block, by path, relative to a separated eigenvalue, to balance
+    // the rounds (Q31): from Kon's run at n = 10000 (S11; core-seconds per vector).
+    static constexpr double kCostSeparated = 1.0;
+    static constexpr double kCostBlock = 1.3;  ///< per vector of a group of the block path (pairs)
+    static constexpr double kCost212 = 21.0;   ///< per vector of the 212-bit path and of the net
 
     /// A run of consecutive positions first .. end - 1 of one block: a separated eigenvalue (size 1) or a group.
     struct Run
@@ -694,8 +704,18 @@ protected:
     /// m_column := the column of Z of every position (see the file comment, distribution 1; after group).
     void order();
 
-    /// The rank of the process that owns column @p column of Z (L6).
-    int owner(Index column) const;
+    /// The estimated cost of @p item (see kCostSeparated): vectors x block rows x the weight of its path.
+    double cost(const Item &item) const;
+
+    /**
+     * @brief The rounds of @p items (in the order of their positions) and the
+     *        process of every item (see the file comment, distribution 4;
+     *        the same on every process).
+     * @param roundStarts  := the first item of every round, then
+     *                     items.size().
+     * @return The rank of the process of every item.
+     */
+    std::vector<int> assign(const std::vector<Item> &items, std::vector<Index> &roundStarts) const;
 
     /// The smallest i >= @p first (>= 0) with i mod @p period = @p residue (0 <= residue < period).
     static Index firstOf(Index first, Index residue, Index period);

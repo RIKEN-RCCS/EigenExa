@@ -15,8 +15,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
+#include <queue>
 #include <string>
+#include <utility>
 
 namespace EigenExa
 {
@@ -1216,11 +1219,101 @@ void BisectAndInvIter::order()
     }
 }
 
-int BisectAndInvIter::owner(Index column) const
+double BisectAndInvIter::cost(const Item &item) const
 {
-    const Index rows = m_grid.rows();
-    const Index cols = m_grid.cols();
-    return m_grid.rankOf(static_cast<int>((column / cols) % rows), static_cast<int>(column % cols));
+    double weight = kCostSeparated;
+    switch (item.path)
+    {
+    case Path::Separated:
+        weight = kCostSeparated;
+        break;
+    case Path::Bits212:
+    case Path::Net:
+        weight = kCost212;
+        break;
+    case Path::Block:
+        weight = kCostBlock;
+        break;
+    }
+    const Index rows = m_blocks[static_cast<std::size_t>(blockOf(item.first))].size();
+    return weight * static_cast<double>(item.size()) * static_cast<double>(rows);
+}
+
+std::vector<int> BisectAndInvIter::assign(const std::vector<Item> &items, std::vector<Index> &roundStarts) const
+{
+    const int processes = m_grid.size();
+    const auto count = static_cast<Index>(items.size());
+    const Index roundVectors = static_cast<Index>(processes) * kExchangeBatch;
+    const Index share = kRoundShare * kExchangeBatch;
+
+    // The rounds: about p kExchangeBatch vectors each, in the order of the positions.
+    roundStarts.assign(1, 0);
+    Index inRound = 0;
+    for (Index k = 0; k < count; ++k)
+    {
+        const Index size = items[static_cast<std::size_t>(k)].size();
+        if (inRound > 0 && inRound + size > roundVectors)
+        {
+            roundStarts.push_back(k);
+            inRound = 0;
+        }
+        inRound += size;
+    }
+    if (count > 0)
+    {
+        roundStarts.push_back(count);
+    }
+
+    // Each round: its items by estimated cost, largest first (ties in the order of the positions), each to the
+    // process with the least estimated work among those with fewer than `share` vectors of the round (ties: the
+    // lower rank). A full process stays full for the rest of the round, so it leaves the heap.
+    std::vector<int> assignment(static_cast<std::size_t>(count), 0);
+    std::vector<double> costs(static_cast<std::size_t>(count));
+    for (Index k = 0; k < count; ++k)
+    {
+        costs[static_cast<std::size_t>(k)] = cost(items[static_cast<std::size_t>(k)]);
+    }
+    using Load = std::pair<double, int>;  // (estimated work, rank)
+    std::vector<Index> order;
+    std::vector<Index> vectors(static_cast<std::size_t>(processes));
+    for (std::size_t r = 0; r + 1 < roundStarts.size(); ++r)
+    {
+        order.clear();
+        for (Index k = roundStarts[r]; k < roundStarts[r + 1]; ++k)
+        {
+            order.push_back(k);
+        }
+        std::stable_sort(order.begin(), order.end(), [&costs](Index a, Index b) {
+            return costs[static_cast<std::size_t>(a)] > costs[static_cast<std::size_t>(b)];
+        });
+        std::priority_queue<Load, std::vector<Load>, std::greater<Load>> open;
+        for (int q = 0; q < processes; ++q)
+        {
+            open.push({0.0, q});
+        }
+        std::fill(vectors.begin(), vectors.end(), 0);
+        for (const Index k : order)
+        {
+            if (open.empty())
+            {
+                // Not reached: a round has at most p kExchangeBatch vectors plus one item, below p `share`.
+                for (int q = 0; q < processes; ++q)
+                {
+                    open.push({0.0, q});
+                }
+            }
+            const auto [load, process] = open.top();
+            open.pop();
+            assignment[static_cast<std::size_t>(k)] = process;
+            Index &held = vectors[static_cast<std::size_t>(process)];
+            held += items[static_cast<std::size_t>(k)].size();
+            if (held < share)
+            {
+                open.push({load + costs[static_cast<std::size_t>(k)], process});
+            }
+        }
+    }
+    return assignment;
 }
 
 Index BisectAndInvIter::firstOf(Index first, Index residue, Index period)
@@ -1263,14 +1356,15 @@ std::vector<BisectAndInvIter::Item> BisectAndInvIter::plan(std::vector<Isolation
         }
     }
 
-    // Each process isolates the positions whose columns it owns; packed by owner, in the order of the positions.
+    // The positions are dealt round-robin (Q31); each process isolates its own, packed by process, in the order of
+    // the positions.
     const auto count = static_cast<Index>(positions.size());
     std::vector<int> owners(static_cast<std::size_t>(count));
     std::vector<Index> counts(static_cast<std::size_t>(processes), 0);
     std::vector<Index> mine;
     for (Index k = 0; k < count; ++k)
     {
-        const int process = owner(m_column[static_cast<std::size_t>(positions[static_cast<std::size_t>(k)])]);
+        const auto process = static_cast<int>(k % processes);
         owners[static_cast<std::size_t>(k)] = process;
         counts[static_cast<std::size_t>(process)] += kIsolationDoubles;
         if (process == me)
@@ -1410,45 +1504,32 @@ BisectAndInvIter::Statistics BisectAndInvIter::vectors(double *z, Index ldz)
         std::fill_n(&z[c * ldz], localRows, 0.0);
     }
 
-    // Every process's items (indices into items), and its rounds: round r is itemsOf[q][bounds[q][r] ..
-    // bounds[q][r + 1]); a round holds items while they have at most kExchangeBatch vectors, an item larger than
-    // that alone.
+    // The rounds and the processes of the items (Q31, assign()); every process's items (indices into items) in
+    // the order of the rounds and of their positions: round r of process q is itemsOf[q][bounds[q][r] ..
+    // bounds[q][r + 1]), possibly empty.
+    std::vector<Index> roundStarts;
+    const std::vector<int> assignment = assign(items, roundStarts);
+    const auto rounds = static_cast<Index>(roundStarts.size()) - 1;
     std::vector<std::vector<Index>> itemsOf(static_cast<std::size_t>(processes));
-    for (Index k = 0; k < static_cast<Index>(items.size()); ++k)
+    std::vector<std::vector<Index>> bounds(static_cast<std::size_t>(processes), std::vector<Index>{0});
+    for (Index r = 0; r < rounds; ++r)
     {
-        const Item &item = items[static_cast<std::size_t>(k)];
-        itemsOf[static_cast<std::size_t>(owner(m_column[static_cast<std::size_t>(item.first)]))].push_back(k);
-    }
-    std::vector<std::vector<Index>> bounds(static_cast<std::size_t>(processes));
-    Index rounds = 0;
-    for (int q = 0; q < processes; ++q)
-    {
-        const std::vector<Index> &own = itemsOf[static_cast<std::size_t>(q)];
-        std::vector<Index> &bound = bounds[static_cast<std::size_t>(q)];
-        bound.push_back(0);
-        Index inRound = 0;
-        for (Index k = 0; k < static_cast<Index>(own.size()); ++k)
+        for (Index k = roundStarts[static_cast<std::size_t>(r)]; k < roundStarts[static_cast<std::size_t>(r + 1)];
+             ++k)
         {
-            const Index size = items[static_cast<std::size_t>(own[static_cast<std::size_t>(k)])].size();
-            if (inRound > 0 && inRound + size > kExchangeBatch)
-            {
-                bound.push_back(k);
-                inRound = 0;
-            }
-            inRound += size;
+            itemsOf[static_cast<std::size_t>(assignment[static_cast<std::size_t>(k)])].push_back(k);
         }
-        if (!own.empty())
+        for (int q = 0; q < processes; ++q)
         {
-            bound.push_back(static_cast<Index>(own.size()));
+            bounds[static_cast<std::size_t>(q)].push_back(
+                static_cast<Index>(itemsOf[static_cast<std::size_t>(q)].size()));
         }
-        rounds = std::max(rounds, static_cast<Index>(bound.size()) - 1);
     }
-    // The items of process q in round r: own[begin .. end).
+    // The items of process q in round r: itemsOf[q][begin .. end).
     const auto roundOf = [&](int q, Index r, Index &begin, Index &end) {
         const std::vector<Index> &bound = bounds[static_cast<std::size_t>(q)];
-        const bool any = r + 1 < static_cast<Index>(bound.size());
-        begin = any ? bound[static_cast<std::size_t>(r)] : 0;
-        end = any ? bound[static_cast<std::size_t>(r + 1)] : 0;
+        begin = bound[static_cast<std::size_t>(r)];
+        end = bound[static_cast<std::size_t>(r + 1)];
     };
 
     std::vector<double> computed, sendBuffer, receiveBuffer;

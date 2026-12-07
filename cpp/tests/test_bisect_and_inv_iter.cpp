@@ -78,6 +78,9 @@
  *    positions (S10b: the D&C's order); the T whose columns were moved into
  *    it are listed, and the moves must have run over more than one round
  *    somewhere (deflating and reduced rank 1 move most of their columns);
+ *  - assign() (Q31, checkAssignment): every item and every process served,
+ *    a process's share of a round bounded, the rounds balanced up to the
+ *    largest item;
  *  - the same bits, Z and w, as the stage on one process (MPI_COMM_SELF)
  *    with one thread (L10), and the same digests (Digest::ofDistributedMatrix
  *    of Z on the grid, Digest::ofDoubles of w). Rank 0 prints a digest of
@@ -814,11 +817,73 @@ public:
         }
     }
 
+    /**
+     * Q31: assign() on items made up over T's positions (after stage.group()):
+     * pairs on the block path, every seventh item one position of the 212-bit
+     * path. Every item has a process, every process items (if there are as
+     * many items as processes; S10a gave all pairs to one grid column), a
+     * process holds fewer than kRoundShare kExchangeBatch vectors of a round
+     * before its last item, and in a round where no process reached that,
+     * the estimated work of the busiest and the least busy process differs
+     * by at most the largest item's (the greedy choice of the least busy).
+     */
+    static void checkAssignment(const ProcessGrid &grid, const BisectAndInvIterTest &stage, const std::string &where)
+    {
+        const Index n = stage.m_n;
+        std::vector<Item> items;
+        for (Index p = 0; p < n;)
+        {
+            const bool single = items.size() % 7 == 6 || p + 1 == n || stage.blockOf(p) != stage.blockOf(p + 1);
+            const Index size = single ? 1 : 2;
+            items.push_back({.first = p, .end = p + size, .path = single ? Path::Bits212 : Path::Block});
+            p += size;
+        }
+        std::vector<Index> roundStarts;
+        const std::vector<int> assignment = stage.assign(items, roundStarts);
+        const int processes = grid.size();
+        const Index share = kRoundShare * kExchangeBatch;
+        bool valid = roundStarts.front() == 0 && roundStarts.back() == static_cast<Index>(items.size());
+        bool bounded = true, balanced = true;
+        std::vector<Index> itemsOfProcess(static_cast<std::size_t>(processes), 0);
+        for (std::size_t r = 0; r + 1 < roundStarts.size(); ++r)
+        {
+            std::vector<double> load(static_cast<std::size_t>(processes), 0.0);
+            std::vector<Index> held(static_cast<std::size_t>(processes), 0);
+            double largest = 0.0;
+            for (Index k = roundStarts[r]; k < roundStarts[r + 1]; ++k)
+            {
+                const int q = assignment[static_cast<std::size_t>(k)];
+                if (q < 0 || q >= processes)
+                {
+                    valid = false;
+                    continue;
+                }
+                const Item &item = items[static_cast<std::size_t>(k)];
+                bounded = bounded && held[static_cast<std::size_t>(q)] < share;
+                held[static_cast<std::size_t>(q)] += item.size();
+                load[static_cast<std::size_t>(q)] += stage.cost(item);
+                largest = std::max(largest, stage.cost(item));
+                ++itemsOfProcess[static_cast<std::size_t>(q)];
+            }
+            if (*std::max_element(held.begin(), held.end()) < share)
+            {
+                const auto [least, most] = std::minmax_element(load.begin(), load.end());
+                balanced = balanced && *most - *least <= largest;
+            }
+        }
+        const bool everyone = static_cast<Index>(items.size()) < processes ||
+                              std::count(itemsOfProcess.begin(), itemsOfProcess.end(), 0) == 0;
+        Checks::check(valid && everyone, where + ": assign() left items or processes without one");
+        Checks::check(bounded, where + ": assign() gave a process more than kRoundShare kExchangeBatch vectors");
+        Checks::check(balanced, where + ": assign() unbalanced beyond the largest item");
+    }
+
     /// The vectors of @p band (after stage.group()), the paths free and all groups in 212 bits.
     static void checkVectorsBothWays(const ProcessGrid &grid, BisectAndInvIterTest &stage, const Band &band,
                                      const std::string &where)
     {
         Accuracy accuracy;
+        checkAssignment(grid, stage, where);
         checkVectors(grid, stage, band, where, true, accuracy);
         checkVectors(grid, stage, band, where + ", all groups in 212 bits", false, accuracy);
         if (band.n == 200 && grid.order() == GridOrder::ColumnMajor)
