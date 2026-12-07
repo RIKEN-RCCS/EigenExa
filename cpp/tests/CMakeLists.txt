@@ -103,27 +103,27 @@ add_test(NAME pentadiagonal_kernels
                  $<TARGET_FILE:test_pentadiagonal_kernels> ${MPIEXEC_POSTFLAGS})
 set_tests_properties(pentadiagonal_kernels PROPERTIES PROCESSORS 1 ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 600)
 
-# --- Route P's stage (src/InverseIteration.hpp; optimisation.md, 6.4), part
+# --- Route P's stage (src/BisectAndInvIter.hpp; optimisation.md, 6.4), part
 # by part: so far up to the 212-bit path and its safety net (S3 to S8). Also
 # with 3 threads on one process and 2 threads on each of 6 processes (the
 # results must not change).
-add_executable(test_inverse_iteration test_inverse_iteration.cpp)
-target_link_libraries(test_inverse_iteration PRIVATE eigenexa_test_support)
-eigenexa_add_mpi_test(inverse_iteration test_inverse_iteration)
+add_executable(test_bisect_and_inv_iter test_bisect_and_inv_iter.cpp)
+target_link_libraries(test_bisect_and_inv_iter PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(bisect_and_inv_iter test_bisect_and_inv_iter)
 # The whole adversarial matrices of B3.7 1e (sawtooth 30 x 8, dimerised 24 peaks): minutes, one process.
-add_test(NAME inverse_iteration.adversarial
+add_test(NAME bisect_and_inv_iter.adversarial
          COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
-                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_inverse_iteration> ${MPIEXEC_POSTFLAGS} --adversarial)
-set_tests_properties(inverse_iteration.adversarial PROPERTIES PROCESSORS 1 TIMEOUT 1800)
-add_test(NAME inverse_iteration.np1.threads3
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_bisect_and_inv_iter> ${MPIEXEC_POSTFLAGS} --adversarial)
+set_tests_properties(bisect_and_inv_iter.adversarial PROPERTIES PROCESSORS 1 TIMEOUT 1800)
+add_test(NAME bisect_and_inv_iter.np1.threads3
          COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
-                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_inverse_iteration> ${MPIEXEC_POSTFLAGS})
-set_tests_properties(inverse_iteration.np1.threads3 PROPERTIES
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_bisect_and_inv_iter> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(bisect_and_inv_iter.np1.threads3 PROPERTIES
     PROCESSORS 3 ENVIRONMENT "OMP_NUM_THREADS=3;OMP_WAIT_POLICY=passive" TIMEOUT 300)
-add_test(NAME inverse_iteration.np6.threads2
+add_test(NAME bisect_and_inv_iter.np6.threads2
          COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
-                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_inverse_iteration> ${MPIEXEC_POSTFLAGS})
-set_tests_properties(inverse_iteration.np6.threads2 PROPERTIES
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_bisect_and_inv_iter> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(bisect_and_inv_iter.np6.threads2 PROPERTIES
     PROCESSORS 12 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 600)
 
 # --- One dimension of a block-cyclic distribution (src/BlockCyclic.hpp;
@@ -324,13 +324,13 @@ set_tests_properties(penta_solver_log_timings PROPERTIES
     PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
     PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, divide-and-conquer [0-9.]+ s, back-transformation [0-9.]+ s, total [0-9.]+ s"
     FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
-# The same with the inverse iteration for T: its statistics, then the times with its parts (rank 0 only).
-add_test(NAME penta_solver_log_timings_ii
+# The same with B&II for T: its statistics, then the times with its parts (rank 0 only).
+add_test(NAME penta_solver_log_timings_bii
          COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
-                 $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} --log-timings-ii)
-set_tests_properties(penta_solver_log_timings_ii PROPERTIES
+                 $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} --log-timings-bii)
+set_tests_properties(penta_solver_log_timings_bii PROPERTIES
     PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
-    PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: inverse iteration n = 100: [0-9]+ blocks; .*${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, inverse iteration [0-9.]+ s \\(bisection [0-9.]+ s, grouping [0-9.]+ s, vectors [0-9.]+ s, exchange [0-9.]+ s, order [0-9.]+ s\\), back-transformation [0-9.]+ s, total [0-9.]+ s"
+    PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: B&II n = 100: [0-9]+ blocks; .*${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, B&II [0-9.]+ s \\(bisection [0-9.]+ s, grouping [0-9.]+ s, vectors [0-9.]+ s, exchange [0-9.]+ s, order [0-9.]+ s\\), back-transformation [0-9.]+ s, total [0-9.]+ s"
     FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
 eigenexa_add_failure_test(penta_solver_nan test_penta_solver 2 2 --nan
     "Scaling: the matrix contains NaN or infinite elements")

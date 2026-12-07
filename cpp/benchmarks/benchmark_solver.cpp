@@ -4,7 +4,7 @@
  *        time (total and per stage), memory, accuracy.
  *
  * Usage (under mpiexec):
- *   benchmark_solver [--impl penta|reference] [--penta-eigensolver dc|ii] [--n N] [--seed S]
+ *   benchmark_solver [--impl penta|reference] [--penta-eigensolver dc|bii] [--n N] [--seed S]
  *                    [--magnitude M] [--order C|R] [--mf M] [--mb M] [--repeat R] [--check]
  *                    [--eigenvalues FILE] [--tol-residual T] [--tol-orthogonality T]
  *                    [--check-samples K] [--digest] [--log-timings] [--spectrum FAMILY]
@@ -14,7 +14,7 @@
  *   --penta-eigensolver
  *                    PentaSolver's method for the pentadiagonal T
  *                    (Options::pentaEigensolver): dc, the divide-and-conquer
- *                    (default), or ii, the inverse iteration (optimisation.md,
+ *                    (default), or bii, B&II (optimisation.md,
  *                    route P)
  *   --n, --seed      test matrix (support/TestMatrix.hpp); default 1000, 1
  *   --magnitude      the matrix is the test matrix times M (default 1), e.g. to
@@ -37,12 +37,12 @@
  *                    with the build settings that decide the bits (integers,
  *                    FMA contraction, kernel variant): digests are comparable
  *                    only between runs with the same three and the same
- *                    numbers of processes and threads (with ii the eigenvalues
+ *                    numbers of processes and threads (with bii the eigenvalues
  *                    and the eigenvectors of T are the same on every grid, but
  *                    the reduction's and back-transformation's are not)
  *   --log-timings    PentaSolver's Options::logTimings: an INFO line with the
- *                    stage times after every solve, with ii also one with the
- *                    inverse iteration's statistics (blocks, paths, rounds)
+ *                    stage times after every solve, with bii also one with
+ *                    B&II's statistics (blocks, paths, rounds)
  *   --spectrum       instead of the test matrix, the matrix with the known
  *                    eigenvalues of one of the tests' families
  *                    (support/KnownSpectrum.hpp; Spectrum::families(), its
@@ -60,8 +60,8 @@
  * penta_eigenproblem, backtransform: stage times of PentaSolver in the
  * fastest repeat (PentaSolver::Timings, maximum over the processes); -1 for
  * the reference, whose stage times need a timer build (cpp/README.md). With
- * ii also ii_bisection, ii_grouping, ii_vectors, ii_exchange, ii_order: the
- * parts of penta_eigenproblem (PentaSolver::InverseIterationTimings, each the
+ * bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange, bii_order: the
+ * parts of penta_eigenproblem (PentaSolver::BisectAndInvIterTimings, each the
  * maximum over the processes). peak_rss_mib: peak
  * resident memory of the largest process, measured right after the solves
  * (before the accuracy check).
@@ -127,7 +127,7 @@ private:
         double tolResidual = 1e-12;
         double tolOrthogonality = 1e-12;
         bool digest = false;
-        std::string pentaEigensolver = "dc";  // dc or ii
+        std::string pentaEigensolver = "dc";  // dc or bii
         bool logTimings = false;
         std::string spectrum;  // empty: the test matrix; otherwise a key of spectrumKey()
     };
@@ -241,13 +241,13 @@ private:
         {
             Log::fail(kProgram + ": --impl must be penta or reference", MPI_COMM_WORLD, 2);
         }
-        if (o.pentaEigensolver != "dc" && o.pentaEigensolver != "ii")
+        if (o.pentaEigensolver != "dc" && o.pentaEigensolver != "bii")
         {
-            Log::fail(kProgram + ": --penta-eigensolver must be dc or ii", MPI_COMM_WORLD, 2);
+            Log::fail(kProgram + ": --penta-eigensolver must be dc or bii", MPI_COMM_WORLD, 2);
         }
         if (o.impl == "reference" && o.pentaEigensolver != "dc")
         {
-            Log::fail(kProgram + ": --penta-eigensolver ii needs --impl penta", MPI_COMM_WORLD, 2);
+            Log::fail(kProgram + ": --penta-eigensolver bii needs --impl penta", MPI_COMM_WORLD, 2);
         }
         if (!o.spectrum.empty())
         {
@@ -299,7 +299,7 @@ private:
                 options.reductionBlockSize = o.mForward;
                 options.backTransformBlockSize = o.mBackward;
                 options.gridOrder = EigenExa::ProcessGrid::orderFromLetter(o.order);
-                options.pentaEigensolver = o.pentaEigensolver == "ii" ? PentaSolver::PentaEigensolver::InverseIteration
+                options.pentaEigensolver = o.pentaEigensolver == "bii" ? PentaSolver::PentaEigensolver::BisectAndInvIter
                                                                       : PentaSolver::PentaEigensolver::DivideAndConquer;
                 options.logTimings = o.logTimings;
                 m_penta = std::make_unique<PentaSolver>(MPI_COMM_WORLD, options);
@@ -383,10 +383,10 @@ public:
         bool passed = true;
         double bestTime = std::numeric_limits<double>::infinity();
         double sumTime = 0.0;
-        // scaling, reduction, the eigenproblem of T, back-transformation; the inverse iteration's parts.
+        // scaling, reduction, the eigenproblem of T, back-transformation; B&II's parts.
         constexpr int kStages = 9;
         double bestStages[kStages] = {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0};
-        const bool inverseIteration = o.impl == "penta" && o.pentaEigensolver == "ii";
+        const bool bisectAndInvIter = o.impl == "penta" && o.pentaEigensolver == "bii";
         double peakRss = 0.0;
         double residual = -1.0, orthogonality = -1.0;
         double eigenvalueError = -1.0;  // with --spectrum
@@ -450,7 +450,7 @@ public:
                 const double t = MPI_Wtime() - t0;
 
                 // Stage times: maximum over the processes.
-                const PentaSolver::InverseIterationTimings &parts = timings.inverseIteration;
+                const PentaSolver::BisectAndInvIterTimings &parts = timings.bisectAndInvIter;
                 double stages[kStages] = {timings.scaling,           timings.reduction, timings.pentaEigenproblem,
                                           timings.backTransformation, parts.bisection,   parts.grouping,
                                           parts.vectors,              parts.exchange,    parts.order};
@@ -467,10 +467,10 @@ public:
                     if (o.impl == "penta")
                     {
                         std::printf(" (scaling %.3f, reduction %.3f, %s %.3f, back-transformation %.3f)", stages[0],
-                                    stages[1], inverseIteration ? "inverse iteration" : "D&C", stages[2], stages[3]);
-                        if (inverseIteration)
+                                    stages[1], bisectAndInvIter ? "B&II" : "D&C", stages[2], stages[3]);
+                        if (bisectAndInvIter)
                         {
-                            std::printf("; inverse iteration: bisection %.3f, grouping %.3f, vectors %.3f, exchange "
+                            std::printf("; B&II: bisection %.3f, grouping %.3f, vectors %.3f, exchange "
                                         "%.3f, order %.3f",
                                         stages[4], stages[5], stages[6], stages[7], stages[8]);
                         }
@@ -570,9 +570,9 @@ public:
                         static_cast<unsigned long long>(o.seed), size, gridRows, gridCols, o.order,
                         omp_get_max_threads(), bestTime, sumTime / o.repeat, 1e-9 * nominalFlops / bestTime,
                         bestStages[0], bestStages[1], bestStages[2], bestStages[3], peakRss, residual, orthogonality);
-            if (inverseIteration)
+            if (bisectAndInvIter)
             {
-                std::printf(" ii_bisection=%.6f ii_grouping=%.6f ii_vectors=%.6f ii_exchange=%.6f ii_order=%.6f",
+                std::printf(" bii_bisection=%.6f bii_grouping=%.6f bii_vectors=%.6f bii_exchange=%.6f bii_order=%.6f",
                             bestStages[4], bestStages[5], bestStages[6], bestStages[7], bestStages[8]);
             }
             if (!o.spectrum.empty())

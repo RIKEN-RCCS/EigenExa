@@ -54,16 +54,16 @@ foreach(impl IN LISTS _eigenexa_solver_impls)
     endforeach()
 endforeach()
 
-# The same with the inverse iteration for T (--penta-eigensolver ii; route P,
+# The same with B&II for T (--penta-eigensolver bii; route P,
 # S11), in every build.
 foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
     foreach(n IN ITEMS 64 257)
-        set(_name penta_ii_accuracy.n${n}.np${np})
-        set(_w "${CMAKE_CURRENT_BINARY_DIR}/eigenvalues_penta_ii_n${n}_np${np}.bin")
+        set(_name penta_bii_accuracy.n${n}.np${np})
+        set(_w "${CMAKE_CURRENT_BINARY_DIR}/eigenvalues_penta_bii_n${n}_np${np}.bin")
         add_test(NAME ${_name}
                  COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
                          $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
-                         --penta-eigensolver ii --n ${n} --seed 5 --check --eigenvalues ${_w})
+                         --penta-eigensolver bii --n ${n} --seed 5 --check --eigenvalues ${_w})
         set_tests_properties(${_name} PROPERTIES
             PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300
             FIXTURES_SETUP ${_name})

@@ -1,9 +1,9 @@
 /**
- * @file InverseIteration.cpp
- * @brief Bisection and inverse iteration for the pentadiagonal T: route P
- *        (see InverseIteration.hpp).
+ * @file BisectAndInvIter.cpp
+ * @brief Bisection and inverse iteration (B&II) for the pentadiagonal T: route P
+ *        (see BisectAndInvIter.hpp).
  */
-#include "InverseIteration.hpp"
+#include "BisectAndInvIter.hpp"
 
 #include "EigenExa/Log.hpp"
 #include "Lapack.hpp"
@@ -21,14 +21,14 @@
 namespace EigenExa
 {
 
-InverseIteration::InverseIteration(const ProcessGrid &grid, Index n) :
+BisectAndInvIter::BisectAndInvIter(const ProcessGrid &grid, Index n) :
     m_grid(grid),
     m_n(n)
 {
     // nop.
 }
 
-InverseIteration::Interval InverseIteration::startInterval(const PentadiagonalBand &band)
+BisectAndInvIter::Interval BisectAndInvIter::startInterval(const PentadiagonalBand &band)
 {
     const Index n = band.n;
     Interval interval;
@@ -61,12 +61,12 @@ InverseIteration::Interval InverseIteration::startInterval(const PentadiagonalBa
     return interval;
 }
 
-bool InverseIteration::isCut(const PentadiagonalBand &band, Index i, double tau)
+bool BisectAndInvIter::isCut(const PentadiagonalBand &band, Index i, double tau)
 {
     return std::abs(band.e[i]) <= tau && std::abs(band.f[i]) <= tau && (i == 0 || std::abs(band.f[i - 1]) <= tau);
 }
 
-void InverseIteration::split(const PentadiagonalBand &band)
+void BisectAndInvIter::split(const PentadiagonalBand &band)
 {
     const Index n = band.n;
     m_norm = startInterval(band).norm;
@@ -104,35 +104,35 @@ void InverseIteration::split(const PentadiagonalBand &band)
     }
 }
 
-PentadiagonalBand InverseIteration::blockBand(const Block &block) const
+PentadiagonalBand BisectAndInvIter::blockBand(const Block &block) const
 {
     const auto first = static_cast<std::size_t>(block.first);
     return {block.size(), &m_d[first], &m_e[first], &m_f[first]};
 }
 
-Index InverseIteration::blockOf(Index position) const
+Index BisectAndInvIter::blockOf(Index position) const
 {
     const auto after = std::upper_bound(m_blocks.begin(), m_blocks.end(), position,
                                         [](Index p, const Block &block) { return p < block.first; });
     return static_cast<Index>(after - m_blocks.begin()) - 1;
 }
 
-double InverseIteration::countPivmin(double eps, double norm)
+double BisectAndInvIter::countPivmin(double eps, double norm)
 {
     return std::max(eps * eps * norm, std::numeric_limits<double>::min());
 }
 
-double InverseIteration::solvePivmin(double eps, double norm)
+double BisectAndInvIter::solvePivmin(double eps, double norm)
 {
     return std::max(eps * norm, std::numeric_limits<double>::min());
 }
 
-double InverseIteration::bracketWidth(double norm)
+double BisectAndInvIter::bracketWidth(double norm)
 {
     return 2.0 * kEps * norm;
 }
 
-Index InverseIteration::bracket(const PentadiagonalBand &band, const Interval &start, Index i, double &lower,
+Index BisectAndInvIter::bracket(const PentadiagonalBand &band, const Interval &start, Index i, double &lower,
                                 double &upper)
 {
     const double pivmin = countPivmin(kEps, start.norm);
@@ -163,7 +163,7 @@ Index InverseIteration::bracket(const PentadiagonalBand &band, const Interval &s
     return counts;
 }
 
-Index InverseIteration::bisectRange(Index first, Index last, double *lower, double *upper) const
+Index BisectAndInvIter::bisectRange(Index first, Index last, double *lower, double *upper) const
 {
     Index counts = 0;
 #pragma omp parallel for schedule(static) reduction(+ : counts)
@@ -175,7 +175,7 @@ Index InverseIteration::bisectRange(Index first, Index last, double *lower, doub
     return counts;
 }
 
-void InverseIteration::bisect(const PentadiagonalBand &band)
+void BisectAndInvIter::bisect(const PentadiagonalBand &band)
 {
     const Index n = band.n;
     const MPI_Comm comm = m_grid.comm();
@@ -184,7 +184,7 @@ void InverseIteration::bisect(const PentadiagonalBand &band)
     // The same numbers on every process: all fail together, or none.
     if (!(m_norm <= 0.25 * std::numeric_limits<double>::max()))
     {
-        Log::fail("InverseIteration: the bound of T's eigenvalues by Gershgorin's discs is not finite or too large "
+        Log::fail("BisectAndInvIter: the bound of T's eigenvalues by Gershgorin's discs is not finite or too large "
                   "for the bisection (" + std::to_string(m_norm) + ")",
                   comm, 2);
     }
@@ -196,7 +196,7 @@ void InverseIteration::bisect(const PentadiagonalBand &band)
         const Index belowHigh = PentadiagonalKernels::count<double>(view, block.start.high, pivmin);
         if (belowLow != 0 || belowHigh != block.size())
         {
-            Log::fail("InverseIteration: the counts at the ends of Gershgorin's interval of rows " +
+            Log::fail("BisectAndInvIter: the counts at the ends of Gershgorin's interval of rows " +
                           std::to_string(block.first) + " .. " + std::to_string(block.end - 1) + " are " +
                           std::to_string(belowLow) + " and " + std::to_string(belowHigh) + " instead of 0 and " +
                           std::to_string(block.size()) + " (non-finite entries in T, or broken arithmetic)",
@@ -227,7 +227,7 @@ void InverseIteration::bisect(const PentadiagonalBand &band)
     MPI::allgatherv(upper.data(), m_upper.data(), counts.data(), displacements.data(), comm);
 }
 
-std::vector<InverseIteration::Run> InverseIteration::findGroups(const double *lower, const double *upper, Index n,
+std::vector<BisectAndInvIter::Run> BisectAndInvIter::findGroups(const double *lower, const double *upper, Index n,
                                                                 double norm)
 {
     std::vector<Run> runs;
@@ -244,7 +244,7 @@ std::vector<InverseIteration::Run> InverseIteration::findGroups(const double *lo
     return runs;
 }
 
-void InverseIteration::group()
+void BisectAndInvIter::group()
 {
     m_runs.clear();
     for (const Block &block : m_blocks)
@@ -259,7 +259,7 @@ void InverseIteration::group()
     }
 }
 
-double InverseIteration::startValue(Index position, Index row)
+double BisectAndInvIter::startValue(Index position, Index row)
 {
     const auto splitMix64 = [](std::uint64_t x) {
         x += 0x9E3779B97F4A7C15ULL;
@@ -274,7 +274,7 @@ double InverseIteration::startValue(Index position, Index row)
     return static_cast<double>(mantissa) * 0x1p-52;
 }
 
-InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, double *z, double &w) const
+BisectAndInvIter::VectorStatistics BisectAndInvIter::separatedVector(Index p, double *z, double &w) const
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
     const PentadiagonalBand band = blockBand(block);
@@ -384,7 +384,7 @@ InverseIteration::VectorStatistics InverseIteration::separatedVector(Index p, do
     return statistics;
 }
 
-void InverseIteration::SeparatedStatistics::add(const VectorStatistics &vector)
+void BisectAndInvIter::SeparatedStatistics::add(const VectorStatistics &vector)
 {
     ++vectors;
     steps += vector.steps;
@@ -393,7 +393,7 @@ void InverseIteration::SeparatedStatistics::add(const VectorStatistics &vector)
     worstResidual = std::max(worstResidual, vector.residual);
 }
 
-void InverseIteration::GroupStatistics::add(const GroupStatistics &other)
+void BisectAndInvIter::GroupStatistics::add(const GroupStatistics &other)
 {
     vectors += other.vectors;
     countsDD += other.countsDD;
@@ -418,12 +418,12 @@ void InverseIteration::GroupStatistics::add(const GroupStatistics &other)
     blockSteps = std::max(blockSteps, other.blockSteps);
 }
 
-double InverseIteration::shiftDistance(double width, double norm, double eps)
+double BisectAndInvIter::shiftDistance(double width, double norm, double eps)
 {
     return std::max(kShiftWidths * width, kShiftFloor * eps * norm);
 }
 
-double InverseIteration::blockRho(const Run &run) const
+double BisectAndInvIter::blockRho(const Run &run) const
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(run.first))];
     const double norm = block.start.norm;
@@ -446,7 +446,7 @@ double InverseIteration::blockRho(const Run &run) const
     return (delta + (high - low)) / (gap - delta);
 }
 
-bool InverseIteration::takesBlockPath(const Run &run) const
+bool BisectAndInvIter::takesBlockPath(const Run &run) const
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(run.first))];
     const Index c = run.size();
@@ -454,7 +454,7 @@ bool InverseIteration::takesBlockPath(const Run &run) const
            static_cast<double>(block.size()) * static_cast<double>(c) * sizeof(double) <= kBlockBudget;
 }
 
-void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupStatistics &statistics)
+void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupStatistics &statistics)
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(run.first))];
     const PentadiagonalBand band = blockBand(block);
@@ -467,8 +467,8 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
     const int needed = static_cast<int>(std::ceil(std::log(kBlockDamping) / std::log(rho)));
     const int steps = std::min(kBlockMaxSteps, std::max(kMinSteps, needed)) + 1;
     const MPI_Comm comm = m_grid.comm();
-    const Lapack::Int m = Lapack::toInt(n, "InverseIteration: block rows", comm);
-    const Lapack::Int columns = Lapack::toInt(c, "InverseIteration: group size", comm);
+    const Lapack::Int m = Lapack::toInt(n, "BisectAndInvIter: block rows", comm);
+    const Lapack::Int columns = Lapack::toInt(c, "BisectAndInvIter: group size", comm);
 
     // One shift below the group, one factorisation in double-double.
     const DoubleDouble mu = DoubleDouble(low) - DoubleDouble(shiftDistance(high - low, norm, kEps));
@@ -564,7 +564,7 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
             &info, 1, 1);
 
     // z := V Y; the eigenvalues mu + theta.
-    const Lapack::Int ldzInt = Lapack::toInt(ldz, "InverseIteration: ldz", comm);
+    const Lapack::Int ldzInt = Lapack::toInt(ldz, "BisectAndInvIter: ldz", comm);
     dgemm_("N", "N", &m, &columns, &columns, &alpha, v.data(), &m, h.data(), &columns, &beta, z, &ldzInt, 1, 1);
 
     // Gram-Schmidt twice in double-double (Q28): column j against the final columns before it.
@@ -613,7 +613,7 @@ void InverseIteration::blockVectors(const Run &run, double *z, Index ldz, GroupS
     statistics.blockSteps = std::max(statistics.blockSteps, steps);
 }
 
-InverseIteration::Isolation InverseIteration::isolate(Index p, GroupStatistics &statistics) const
+BisectAndInvIter::Isolation BisectAndInvIter::isolate(Index p, GroupStatistics &statistics) const
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
     const PentadiagonalBand band = blockBand(block);
@@ -710,7 +710,7 @@ InverseIteration::Isolation InverseIteration::isolate(Index p, GroupStatistics &
     return isolation;
 }
 
-void InverseIteration::groupVector(Index p, const Isolation &isolation, double *z, double &w,
+void BisectAndInvIter::groupVector(Index p, const Isolation &isolation, double *z, double &w,
                                    GroupStatistics &statistics) const
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
@@ -896,7 +896,7 @@ void InverseIteration::groupVector(Index p, const Isolation &isolation, double *
     statistics.unconverged += converged ? 0 : 1;
 }
 
-std::vector<InverseIteration::NetGroup> InverseIteration::netGroups(const Run &run,
+std::vector<BisectAndInvIter::NetGroup> BisectAndInvIter::netGroups(const Run &run,
                                                                    const std::vector<Isolation> &isolations,
                                                                    GroupStatistics &statistics) const
 {
@@ -1023,7 +1023,7 @@ std::vector<InverseIteration::NetGroup> InverseIteration::netGroups(const Run &r
             const double width = (hi - lo).toDouble();
             if (!(net.rho <= kBlockRho) || width > kEps * norm)
             {
-                Log::fail("InverseIteration: " + std::to_string(net.end - net.first) + " eigenvalues of rows " +
+                Log::fail("BisectAndInvIter: " + std::to_string(net.end - net.first) + " eigenvalues of rows " +
                               std::to_string(block.first) + " .. " + std::to_string(block.end - 1) +
                               " closer than quad-double separates cannot be computed: their sub-group is " +
                               (width > kEps * norm ? "wider than eps ||B||" : "too close to its neighbours") +
@@ -1037,7 +1037,7 @@ std::vector<InverseIteration::NetGroup> InverseIteration::netGroups(const Run &r
     return result;
 }
 
-void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, const QuadDouble &hi, double *z,
+void BisectAndInvIter::netVectors(const NetGroup &net, const QuadDouble &lo, const QuadDouble &hi, double *z,
                                   Index ldz, GroupStatistics &statistics)
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(net.first))];
@@ -1146,7 +1146,7 @@ void InverseIteration::netVectors(const NetGroup &net, const QuadDouble &lo, con
     statistics.netSteps = std::max(statistics.netSteps, steps);
 }
 
-void InverseIteration::SeparatedStatistics::add(const SeparatedStatistics &other)
+void BisectAndInvIter::SeparatedStatistics::add(const SeparatedStatistics &other)
 {
     vectors += other.vectors;
     steps += other.steps;
@@ -1155,7 +1155,7 @@ void InverseIteration::SeparatedStatistics::add(const SeparatedStatistics &other
     worstResidual = std::max(worstResidual, other.worstResidual);
 }
 
-void InverseIteration::Statistics::reduce(MPI_Comm comm)
+void BisectAndInvIter::Statistics::reduce(MPI_Comm comm)
 {
     Index *const sums[] = {&separated.vectors,         &separated.steps,         &separated.unconverged,
                            &groups.vectors,            &groups.countsDD,         &groups.countsQD,
@@ -1200,7 +1200,7 @@ void InverseIteration::Statistics::reduce(MPI_Comm comm)
     MPI::allreduceInPlace(&separated.worstResidual, 1, MPI_MAX, comm);
 }
 
-void InverseIteration::order()
+void BisectAndInvIter::order()
 {
     std::vector<double> middle(static_cast<std::size_t>(m_n));
     for (Index p = 0; p < m_n; ++p)
@@ -1216,25 +1216,25 @@ void InverseIteration::order()
     }
 }
 
-int InverseIteration::owner(Index column) const
+int BisectAndInvIter::owner(Index column) const
 {
     const Index rows = m_grid.rows();
     const Index cols = m_grid.cols();
     return m_grid.rankOf(static_cast<int>((column / cols) % rows), static_cast<int>(column % cols));
 }
 
-Index InverseIteration::firstOf(Index first, Index residue, Index period)
+Index BisectAndInvIter::firstOf(Index first, Index residue, Index period)
 {
     return first + ((residue - first % period) % period + period) % period;
 }
 
-Index InverseIteration::rowsIn(Index first, Index end, Index residue, Index period)
+Index BisectAndInvIter::rowsIn(Index first, Index end, Index residue, Index period)
 {
     const Index start = firstOf(first, residue, period);
     return start < end ? (end - 1 - start) / period + 1 : 0;
 }
 
-std::vector<InverseIteration::Item> InverseIteration::plan(std::vector<Isolation> &isolations, GroupStatistics &work,
+std::vector<BisectAndInvIter::Item> BisectAndInvIter::plan(std::vector<Isolation> &isolations, GroupStatistics &work,
                                                            Index &absorbed)
 {
     const int processes = m_grid.size();
@@ -1301,7 +1301,7 @@ std::vector<InverseIteration::Item> InverseIteration::plan(std::vector<Isolation
         }
         values[8] = isolation.distance;
         values[9] = isolation.isolated ? 1.0 : 0.0;
-#pragma omp critical(InverseIterationPlan)
+#pragma omp critical(BisectAndInvIterPlan)
         work.add(statistics);
     }
     std::vector<double> gathered(static_cast<std::size_t>(count * kIsolationDoubles));
@@ -1341,7 +1341,7 @@ std::vector<InverseIteration::Item> InverseIteration::plan(std::vector<Isolation
     return items;
 }
 
-void InverseIteration::computeItem(const Item &item, const std::vector<Isolation> &isolations, double *z,
+void BisectAndInvIter::computeItem(const Item &item, const std::vector<Isolation> &isolations, double *z,
                                    Statistics &statistics)
 {
     const Block &block = m_blocks[static_cast<std::size_t>(blockOf(item.first))];
@@ -1377,7 +1377,7 @@ void InverseIteration::computeItem(const Item &item, const std::vector<Isolation
     }
 }
 
-InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
+BisectAndInvIter::Statistics BisectAndInvIter::vectors(double *z, Index ldz)
 {
     const MPI_Comm comm = m_grid.comm();
     const int processes = m_grid.size();
@@ -1480,7 +1480,7 @@ InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
             const Index offset = offsets[static_cast<std::size_t>(k - begin)];
             computeItem(items[static_cast<std::size_t>(own[static_cast<std::size_t>(k)])], isolations,
                         &computed[static_cast<std::size_t>(offset)], itemStatistics);
-#pragma omp critical(InverseIterationVectors)
+#pragma omp critical(BisectAndInvIterVectors)
             {
                 statistics.separated.add(itemStatistics.separated);
                 statistics.groups.add(itemStatistics.groups);
@@ -1648,7 +1648,7 @@ InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
     return statistics;
 }
 
-void InverseIteration::arrange(double *z, Index ldz, Index &moved, Index &rounds)
+void BisectAndInvIter::arrange(double *z, Index ldz, Index &moved, Index &rounds)
 {
     const Index cols = m_grid.cols();
     const Index myCol = m_grid.myCol();
@@ -1781,7 +1781,7 @@ void InverseIteration::arrange(double *z, Index ldz, Index &moved, Index &rounds
     }
 }
 
-std::string InverseIteration::Statistics::describe() const
+std::string BisectAndInvIter::Statistics::describe() const
 {
     const auto perVector = [](Index work, Index vectors) {
         return vectors > 0 ? static_cast<double>(work) / static_cast<double>(vectors) : 0.0;
@@ -1805,11 +1805,11 @@ std::string InverseIteration::Statistics::describe() const
     return line;
 }
 
-void InverseIteration::solve(const PentadiagonalBand &band, double *w, double *z, Index ldz)
+void BisectAndInvIter::solve(const PentadiagonalBand &band, double *w, double *z, Index ldz)
 {
     if (band.n != m_n)
     {
-        Log::fail("InverseIteration::solve: T has " + std::to_string(band.n) + " rows, the stage was prepared for " +
+        Log::fail("BisectAndInvIter::solve: T has " + std::to_string(band.n) + " rows, the stage was prepared for " +
                       std::to_string(m_n),
                   m_grid.comm(), 1);
     }
@@ -1827,7 +1827,7 @@ void InverseIteration::solve(const PentadiagonalBand &band, double *w, double *z
     }
 }
 
-std::vector<double> InverseIteration::wholeColumn(const double *z, Index ldz, Index column) const
+std::vector<double> BisectAndInvIter::wholeColumn(const double *z, Index ldz, Index column) const
 {
     const Index rows = m_grid.rows();
     const Index cols = m_grid.cols();
@@ -1845,7 +1845,7 @@ std::vector<double> InverseIteration::wholeColumn(const double *z, Index ldz, In
     return whole;
 }
 
-void InverseIteration::checkNets(const std::vector<Item> &items, const double *z, Index ldz) const
+void BisectAndInvIter::checkNets(const std::vector<Item> &items, const double *z, Index ldz) const
 {
     for (const Item &net : items)
     {
@@ -1877,14 +1877,14 @@ void InverseIteration::checkNets(const std::vector<Item> &items, const double *z
         }
         if (!(worst <= kNetCheck))
         {
-            Log::fail("InverseIteration: the check of the safety net failed (rows " + std::to_string(net.first) +
+            Log::fail("BisectAndInvIter: the check of the safety net failed (rows " + std::to_string(net.first) +
                           " .. " + std::to_string(net.end - 1) + ": " + std::to_string(worst) + ")",
                       m_grid.comm(), 2);
         }
     }
 }
 
-std::vector<Index> InverseIteration::ascendingOrder(const std::vector<double> &w)
+std::vector<Index> BisectAndInvIter::ascendingOrder(const std::vector<double> &w)
 {
     std::vector<Index> order(w.size());
     for (std::size_t k = 0; k < order.size(); ++k)

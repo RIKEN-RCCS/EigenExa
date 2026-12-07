@@ -220,14 +220,17 @@ class is complete).
 Extended in route P's step S11 (optimisation.md, L1; Kon): the method for
 the eigenproblem of the pentadiagonal T is an option,
 `Options::pentaEigensolver` = `PentaEigensolver::DivideAndConquer` (the
-default) or `PentaEigensolver::InverseIteration`; the stage time
+default) or `PentaEigensolver::BisectAndInvIter`; the stage time
 `Timings::divideAndConquer` is renamed `Timings::pentaEigenproblem` (the
 subproblem it solves, not the generic "eigensolver" of the whole library),
-and `Timings::inverseIteration` (`InverseIterationTimings`) holds the parts
-of the inverse iteration (bisection, grouping, vectors, exchange, order;
-zero with the divide-and-conquer). The benchmark's `RESULT` field `dc`
-became `penta_eigenproblem`, with `penta_eigensolver=dc|ii` and, for ii,
-`ii_bisection` .. `ii_order`.
+and `Timings::bisectAndInvIter` (`BisectAndInvIterTimings`) holds the parts
+of B&II (bisection, grouping, vectors, exchange, order; zero with the
+divide-and-conquer). The benchmark's `RESULT` field `dc` became
+`penta_eigenproblem`, with `penta_eigensolver=dc|bii` and, for bii,
+`bii_bisection` .. `bii_order`. The method was first called
+`InverseIteration`; renamed after S11 (Kon) to `BisectAndInvIter`, "B&II":
+bisection and inverse iteration, the name of its two halves, beside
+`DivideAndConquer`, "D&C" (D11 has the exception for the abbreviation).
 
 ### D10. Language, build, layout of the code. **Agreed**
 
@@ -253,7 +256,11 @@ became `penta_eigenproblem`, with `penta_eigensolver=dc|ii` and, for ii,
   (`pointer + leading dimension`, `operator()(i, j)`), never by hand-written
   offset arithmetic.
 - Descriptive names. A glossary (section 4) maps Fortran names to C++ names,
-  so the Fortran can still be read side by side.
+  so the Fortran can still be read side by side. One deliberate exception
+  (Kon, after route P's S11): `BisectAndInvIter`, "B&II", the bisection
+  and inverse iteration for the pentadiagonal T, abbreviated to mirror
+  `DivideAndConquer`, "D&C": the same length, "And" at the same place, and
+  both name their method by its verbs (bisect, and inverse-iterate).
 - Classes: private and protected data members are named `m_` + camelCase
   (`m_size`, `m_blacsContext`); the `private` (or `protected`, see the
   tests below) section comes before the `public` one (Kon, step 1.2 review). Plain data structs with public fields

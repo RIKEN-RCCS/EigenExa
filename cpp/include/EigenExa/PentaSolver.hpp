@@ -50,15 +50,16 @@ class PentaSolver
 public:
     /**
      * The method for the eigenproblem of the pentadiagonal matrix T
-     * (optimisation.md, route P, L1): the reference's divide-and-conquer, or
-     * bisection and inverse iteration, which needs memory independent of the
-     * input and gives the same bits on every grid. The divide-and-conquer is
-     * the default until the inverse iteration has run at scale.
+     * (optimisation.md, route P, L1): the reference's divide-and-conquer
+     * (D&C), or bisection and inverse iteration (B&II), which needs memory
+     * independent of the input and gives the same bits on every grid. The
+     * D&C is the default until B&II has run at scale. (The abbreviated
+     * BisectAndInvIter mirrors DivideAndConquer: doc/C++PORT.md, D11.)
      */
     enum class PentaEigensolver
     {
         DivideAndConquer,
-        InverseIteration
+        BisectAndInvIter
     };
 
     /// Tuning parameters; the defaults are those of the reference.
@@ -72,11 +73,11 @@ public:
     };
 
     /**
-     * @brief Wall-clock times of the parts of the inverse iteration in one
-     *        solve() on the calling process, in seconds (MPI_Wtime, no extra
+     * @brief Wall-clock times of the parts of B&II in one solve() on the
+     *        calling process, in seconds (MPI_Wtime, no extra
      *        synchronisation); all zero with the divide-and-conquer.
      */
-    struct InverseIterationTimings
+    struct BisectAndInvIterTimings
     {
         double bisection = 0.0;  ///< The splitting of T and the brackets of all eigenvalues.
         double grouping = 0.0;   ///< The groups, their paths, the isolations (with their gather), the safety net.
@@ -99,7 +100,7 @@ public:
         double pentaEigenproblem = 0.0;   ///< The eigenproblem of T (Options::pentaEigensolver), with its input.
         double backTransformation = 0.0;  ///< Back-transformation of the eigenvectors.
         double total = 0.0;               ///< The whole solve(), including the argument checks.
-        InverseIterationTimings inverseIteration;  ///< The parts of pentaEigenproblem with the inverse iteration.
+        BisectAndInvIterTimings bisectAndInvIter;  ///< The parts of pentaEigenproblem with B&II.
     };
 
 private:
@@ -165,9 +166,9 @@ public:
      * Fails (Log::fail) if A contains a NaN or an infinite element, if lda
      * or ldz is below layout(n).ld(), if the processes run different numbers
      * of OpenMP threads, if a size exceeds the integers of LP64 libraries,
-     * or if the divide-and-conquer fails; with the inverse iteration also on
-     * the rare inputs it does not support (a sub-group of its safety net
-     * without a margin or wider than eps ||T||; optimisation.md, Q26).
+     * or if the divide-and-conquer fails; with B&II also on the rare inputs
+     * it does not support (a sub-group of its safety net without a margin or
+     * wider than eps ||T||; optimisation.md, Q26).
      *
      * @param n   Matrix size (n >= 0; nothing is done for n = 0).
      * @param a   In: local part of A (full storage: both triangles).

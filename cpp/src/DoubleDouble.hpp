@@ -6,7 +6,7 @@
  * A DoubleDouble is the unevaluated sum hi + lo of two doubles with
  * |lo| <= ulp(hi) / 2, about 106 significant bits: unit roundoff
  * u_dd = 2^-106, i.e. relative errors of a few 1e-32 per operation (double:
- * u = 2^-53, about 1.1e-16). Route P's eigenvectors (InverseIteration) use
+ * u = 2^-53, about 1.1e-16). Route P's eigenvectors (BisectAndInvIter) use
  * it in the band solves, where double precision would cost orthogonality
  * (optimisation.md, 6.2.2 and 6.3, B3.4).
  *

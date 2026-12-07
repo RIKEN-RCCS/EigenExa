@@ -1,13 +1,13 @@
 /**
- * @file test_inverse_iteration.cpp
- * @brief Tests of route P's stage (src/InverseIteration.hpp; optimisation.md,
+ * @file test_bisect_and_inv_iter.cpp
+ * @brief Tests of route P's stage (src/BisectAndInvIter.hpp; optimisation.md,
  *        6.4), part by part as the stage is built: so far the splitting,
  *        the bisection, the grouping, and the vectors of the separated
  *        eigenvalues and of the groups (the block path, 212 bits, the safety
  *        net), distributed over the processes in the order of the
  *        eigenvalues (steps S3 to S10b).
  *
- * The test class derives from InverseIteration: the stage's parts and
+ * The test class derives from BisectAndInvIter: the stage's parts and
  * buffers are its protected members.
  *
  * Matrices: every T of TestBands::all (23 kinds, reduced and direct) for
@@ -84,7 +84,7 @@
  *    those of the direct T (paths free, both grid orders), the same for
  *    every grid and number of threads of a build (the reduced T depend on
  *    the reduction's number of threads).
- * With the argument "--adversarial" (CTest inverse_iteration.adversarial,
+ * With the argument "--adversarial" (CTest bisect_and_inv_iter.adversarial,
  * one process): instead of all the above, the whole adversarial matrices of
  * B3.7 1e, sawtooth 30 x 8 (n = 481) and dimerised 24 peaks (n = 1073),
  * grid order C, all checks but the run on one process with one thread:
@@ -105,7 +105,7 @@
 #include "Digest.hpp"
 #include "DivideAndConquer.hpp"
 #include "DoubleDouble.hpp"
-#include "InverseIteration.hpp"
+#include "BisectAndInvIter.hpp"
 #include "Math.hpp"
 #include "PentadiagonalKernels.hpp"
 #include "ProcessGrid.hpp"
@@ -130,8 +130,8 @@
 namespace EigenExa::Testing
 {
 
-/// The tests of InverseIteration; one object per run of the stage.
-class InverseIterationTest : public InverseIteration
+/// The tests of BisectAndInvIter; one object per run of the stage.
+class BisectAndInvIterTest : public BisectAndInvIter
 {
 private:
     using Band = TestBands::Band;
@@ -238,8 +238,8 @@ private:
     }
 
 public:
-    InverseIterationTest(const ProcessGrid &grid, Index n) :
-        InverseIteration(grid, n)
+    BisectAndInvIterTest(const ProcessGrid &grid, Index n) :
+        BisectAndInvIter(grid, n)
     {
         // nop.
     }
@@ -247,7 +247,7 @@ public:
     // ---- S5. Splitting ---------------------------------------------------------------
 
     /// The checks of the splitting (see the file comment) on the stage's blocks and split copy of @p band.
-    static void checkSplit(const InverseIterationTest &stage, const PentadiagonalBand &band, const std::string &where)
+    static void checkSplit(const BisectAndInvIterTest &stage, const PentadiagonalBand &band, const std::string &where)
     {
         const Index n = band.n;
         const double tau = kEps * stage.m_norm;
@@ -304,7 +304,7 @@ public:
     {
         const ProcessGrid alone(MPI_COMM_SELF, GridOrder::ColumnMajor);
         const Index n = static_cast<Index>(d.size());
-        InverseIterationTest stage(alone, n);
+        BisectAndInvIterTest stage(alone, n);
         const PentadiagonalBand band{n, d.data(), e.data(), f.data()};
         stage.split(band);
         std::string sizes;
@@ -339,7 +339,7 @@ public:
     {
         const Index n = band.n;
         const PentadiagonalBand view = band.view();
-        InverseIterationTest stage(grid, n);
+        BisectAndInvIterTest stage(grid, n);
         stage.bisect(view);
         checkSplit(stage, view, where);
         const std::vector<double> &lower = stage.m_lower;
@@ -603,7 +603,7 @@ public:
      * or all groups in 212 bits, into an element-cyclic Z filled with NaN
      * before, then gathered whole on every process.
      */
-    static Gathered solveVectors(const ProcessGrid &grid, InverseIterationTest &stage, bool blockPath)
+    static Gathered solveVectors(const ProcessGrid &grid, BisectAndInvIterTest &stage, bool blockPath)
     {
         const Index n = stage.m_n;
         const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(),
@@ -640,7 +640,7 @@ public:
      * The checks of S6, S8, S9 and S10a (see the file comment) after
      * stage.group(): the paths free (@p blockPath) or all groups in 212 bits.
      */
-    static void checkVectors(const ProcessGrid &grid, InverseIterationTest &stage, const Band &band,
+    static void checkVectors(const ProcessGrid &grid, BisectAndInvIterTest &stage, const Band &band,
                              const std::string &where, bool blockPath, Accuracy &accuracy)
     {
         const Index n = band.n;
@@ -744,7 +744,7 @@ public:
         if (!m_adversarial)
         {
             const ProcessGrid alone(MPI_COMM_SELF, GridOrder::ColumnMajor);
-            InverseIterationTest single(alone, n);
+            BisectAndInvIterTest single(alone, n);
             single.bisect(view);
             single.group();
             const int threads = omp_get_max_threads();
@@ -815,7 +815,7 @@ public:
     }
 
     /// The vectors of @p band (after stage.group()), the paths free and all groups in 212 bits.
-    static void checkVectorsBothWays(const ProcessGrid &grid, InverseIterationTest &stage, const Band &band,
+    static void checkVectorsBothWays(const ProcessGrid &grid, BisectAndInvIterTest &stage, const Band &band,
                                      const std::string &where)
     {
         Accuracy accuracy;
@@ -882,7 +882,7 @@ public:
     }
 
     /// checkRuns for every block of the stage: its runs are those of the block, and none crosses a block's end.
-    static void checkStageRuns(const InverseIterationTest &stage, const std::string &where)
+    static void checkStageRuns(const BisectAndInvIterTest &stage, const std::string &where)
     {
         const std::vector<Run> &runs = stage.m_runs;
         std::size_t k = 0;
@@ -1133,26 +1133,26 @@ public:
                             a.pairDC);
             }
         }
-        const int result = Checks::summarise("inverse iteration");
+        const int result = Checks::summarise("B&II");
         MPI_Finalize();
         return result;
     }
 };
 
-InverseIterationTest::Worst InverseIterationTest::m_worst;
-int InverseIterationTest::m_rank = 0;
-std::map<std::string, InverseIterationTest::Groups> InverseIterationTest::m_groups;
-std::vector<std::string> InverseIterationTest::m_names;
-int InverseIterationTest::m_groupingCases = 0;
-std::map<std::string, InverseIterationTest::Accuracy> InverseIterationTest::m_accuracy;
-std::vector<std::string> InverseIterationTest::m_nets;
-std::vector<std::string> InverseIterationTest::m_moved;
-std::uint64_t InverseIterationTest::m_digest = Digest::empty();
-bool InverseIterationTest::m_adversarial = false;
+BisectAndInvIterTest::Worst BisectAndInvIterTest::m_worst;
+int BisectAndInvIterTest::m_rank = 0;
+std::map<std::string, BisectAndInvIterTest::Groups> BisectAndInvIterTest::m_groups;
+std::vector<std::string> BisectAndInvIterTest::m_names;
+int BisectAndInvIterTest::m_groupingCases = 0;
+std::map<std::string, BisectAndInvIterTest::Accuracy> BisectAndInvIterTest::m_accuracy;
+std::vector<std::string> BisectAndInvIterTest::m_nets;
+std::vector<std::string> BisectAndInvIterTest::m_moved;
+std::uint64_t BisectAndInvIterTest::m_digest = Digest::empty();
+bool BisectAndInvIterTest::m_adversarial = false;
 
 }  // namespace EigenExa::Testing
 
 int main(int argc, char **argv)
 {
-    return EigenExa::Testing::InverseIterationTest::run(argc, argv);
+    return EigenExa::Testing::BisectAndInvIterTest::run(argc, argv);
 }

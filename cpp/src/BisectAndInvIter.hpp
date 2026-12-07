@@ -1,8 +1,8 @@
 /**
- * @file InverseIteration.hpp
+ * @file BisectAndInvIter.hpp
  * @brief Eigenvalues and eigenvectors of the pentadiagonal T by bisection
- *        and inverse iteration: route P (library-internal; optimisation.md,
- *        6.4).
+ *        and inverse iteration, B&II: route P (library-internal;
+ *        optimisation.md, 6.4).
  *
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
  * (decision L1). Built step by step (optimisation.md, 6.4.5): so far the
@@ -286,8 +286,8 @@ namespace EigenExa
 
 class ProcessGrid;
 
-/// Bisection and inverse iteration for one matrix size: route P.
-class InverseIteration
+/// Bisection and inverse iteration (B&II) for one matrix size: route P.
+class BisectAndInvIter
 {
 public:
     // ---- What a solve did: the types of statistics(), and its times.
@@ -355,7 +355,7 @@ public:
     };
 
     /// The times of the parts of one solve() (PentaSolver reports them).
-    using Timings = PentaSolver::InverseIterationTimings;
+    using Timings = PentaSolver::BisectAndInvIterTimings;
 
 protected:
     // ---- Precisions. Powers of two are written as hexadecimal literals: 0x1p-105 is 2^-105 exactly.
@@ -810,10 +810,10 @@ public:
      * @param grid  Process grid; must outlive this object.
      * @param n     Matrix size, n >= 0.
      */
-    InverseIteration(const ProcessGrid &grid, Index n);
+    BisectAndInvIter(const ProcessGrid &grid, Index n);
 
-    InverseIteration(const InverseIteration &) = delete;
-    InverseIteration &operator=(const InverseIteration &) = delete;
+    BisectAndInvIter(const BisectAndInvIter &) = delete;
+    BisectAndInvIter &operator=(const BisectAndInvIter &) = delete;
 
     /**
      * @brief All eigenvalues and eigenvectors of T (S11): bisect, group,

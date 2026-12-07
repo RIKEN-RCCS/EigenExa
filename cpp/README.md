@@ -132,15 +132,15 @@ Frobenius norm of A), with a Makefile (section 4).
 - `Options`: `reductionBlockSize` (48, even), `backTransformBlockSize`
   (128), `gridOrder` (`ColumnMajor` or `RowMajor`, how ranks fill the
   grid), `pentaEigensolver` (`DivideAndConquer`, the default, or
-  `InverseIteration`: the method for the eigenproblem of the pentadiagonal
-  matrix; the inverse iteration needs memory independent of the input and
-  gives the same eigenvalues and eigenvectors of it on every grid),
-  `logTimings` (false; prints the stage times of every solve, with the
-  inverse iteration also its statistics).
+  `BisectAndInvIter`: the method for the eigenproblem of the pentadiagonal
+  matrix; B&II, bisection and inverse iteration, needs memory independent
+  of the input and gives the same eigenvalues and eigenvectors of it on
+  every grid), `logTimings` (false; prints the stage times of every solve,
+  with B&II also its statistics).
 - `lastTimings()`: wall-clock times of the stages of the last solve on this
   process (scaling, reduction, `pentaEigenproblem`, back-transformation,
-  total; with the inverse iteration also its parts in `inverseIteration`:
-  bisection, grouping, vectors, exchange, order).
+  total; with B&II also its parts in `bisectAndInvIter`: bisection,
+  grouping, vectors, exchange, order).
 
 `EigenExa::Version::buildInfo()` (`EigenExa/Version.hpp`) describes the
 build, e.g. `EigenExa::PentaSolver 1.0.0 (ILP64)`; worth logging.
@@ -399,22 +399,22 @@ For `PentaSolver` it also reports the time of each stage. The last output
 line is a machine-readable summary (`RESULT impl=penta penta_eigensolver=dc
 n=... time=... scaling=... reduction=... penta_eigenproblem=...
 backtransform=... peak_rss_mib=... residual=...`; the stage times are -1
-for the reference). With `--penta-eigensolver ii` the pentadiagonal T is
-solved by bisection and inverse iteration instead of the divide-and-conquer
+for the reference). With `--penta-eigensolver bii` the pentadiagonal T is
+solved by bisection and inverse iteration (B&II) instead of the divide-and-conquer
 (`PentaSolver::Options::pentaEigensolver`), and the summary adds the times of
-its parts (`ii_bisection=... ii_grouping=... ii_vectors=... ii_exchange=...
-ii_order=...`).
+its parts (`bii_bisection=... bii_grouping=... bii_vectors=... bii_exchange=...
+bii_order=...`).
 
 ```sh
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check
-mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check --penta-eigensolver ii --log-timings
+mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check --penta-eigensolver bii --log-timings
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --impl reference --n 4000 --check
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 20000 --repeat 3
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 2000 --eigenvalues w.bin
 python3 cpp/tests/python/eigenexa_check.py eigenvalues --file w.bin --n 2000 --seed 1
 ```
 
-Options: `--impl penta|reference`, `--penta-eigensolver dc|ii` (dc),
+Options: `--impl penta|reference`, `--penta-eigensolver dc|bii` (dc),
 `--n` (default 1000), `--seed` (1),
 `--magnitude M` (the test matrix times `M`, default 1; e.g. to exercise the
 scaling),

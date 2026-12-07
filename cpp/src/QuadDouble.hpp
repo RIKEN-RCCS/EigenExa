@@ -8,7 +8,7 @@
  * ulp(x[i]) / 2): 4 x 53 = 212 significant bits. The accurate operations
  * below are correct to a few 2^-209 relative (the QD library's eps,
  * qd_real::_eps = 2^-209). Route P computes the vectors of clustered
- * eigenvalues with it (InverseIteration's 212-bit path, L15; optimisation.md,
+ * eigenvalues with it (BisectAndInvIter's 212-bit path, L15; optimisation.md,
  * 6.3, B3.7), where double-double cannot separate them.
  *
  * The operations are transcribed from the QD library by Y. Hida, X. S. Li
