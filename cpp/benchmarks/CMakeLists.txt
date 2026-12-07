@@ -54,6 +54,29 @@ foreach(impl IN LISTS _eigenexa_solver_impls)
     endforeach()
 endforeach()
 
+# The same with the inverse iteration for T (--penta-eigensolver ii; route P,
+# S11), in every build.
+foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
+    foreach(n IN ITEMS 64 257)
+        set(_name penta_ii_accuracy.n${n}.np${np})
+        set(_w "${CMAKE_CURRENT_BINARY_DIR}/eigenvalues_penta_ii_n${n}_np${np}.bin")
+        add_test(NAME ${_name}
+                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
+                         $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
+                         --penta-eigensolver ii --n ${n} --seed 5 --check --eigenvalues ${_w})
+        set_tests_properties(${_name} PROPERTIES
+            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300
+            FIXTURES_SETUP ${_name})
+        if(EIGENEXA_PYTHON_TESTS)
+            add_test(NAME ${_name}.eigenvalues
+                     COMMAND ${Python3_EXECUTABLE}
+                             "${PROJECT_SOURCE_DIR}/tests/python/eigenexa_check.py"
+                             eigenvalues --file ${_w} --n ${n} --seed 5)
+            set_tests_properties(${_name}.eigenvalues PROPERTIES FIXTURES_REQUIRED ${_name})
+        endif()
+    endforeach()
+endforeach()
+
 # The sampled accuracy check (--check-samples, step 6.4), for every process
 # count; the output must say that the measures were estimated.
 foreach(np IN LISTS EIGENEXA_TEST_NPROCS)

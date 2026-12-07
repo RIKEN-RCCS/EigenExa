@@ -7,6 +7,7 @@
 #include "BackTransformation.hpp"
 #include "DivideAndConquer.hpp"
 #include "EigenExa/Log.hpp"
+#include "InverseIteration.hpp"
 #include "Lapack.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
@@ -82,11 +83,24 @@ void PentaSolver::checkThreads() const
 
 void PentaSolver::logStageTimes(Index n) const
 {
-    char line[256];
+    char method[256];
+    if (m_options.pentaEigensolver == PentaEigensolver::InverseIteration)
+    {
+        const InverseIterationTimings &parts = m_timings.inverseIteration;
+        std::snprintf(method, sizeof(method),
+                      "inverse iteration %.3f s (bisection %.3f s, grouping %.3f s, vectors %.3f s, exchange %.3f s, "
+                      "order %.3f s)",
+                      m_timings.pentaEigenproblem, parts.bisection, parts.grouping, parts.vectors, parts.exchange,
+                      parts.order);
+    }
+    else
+    {
+        std::snprintf(method, sizeof(method), "divide-and-conquer %.3f s", m_timings.pentaEigenproblem);
+    }
+    char line[512];
     std::snprintf(line, sizeof(line),
-                  "solve n = %lld: scaling %.3f s, reduction %.3f s, divide-and-conquer %.3f s, "
-                  "back-transformation %.3f s, total %.3f s",
-                  static_cast<long long>(n), m_timings.scaling, m_timings.reduction, m_timings.divideAndConquer,
+                  "solve n = %lld: scaling %.3f s, reduction %.3f s, %s, back-transformation %.3f s, total %.3f s",
+                  static_cast<long long>(n), m_timings.scaling, m_timings.reduction, method,
                   m_timings.backTransformation, m_timings.total);
     Log::info(line, m_grid->comm());
 }
@@ -115,9 +129,13 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     // The integers of the linked libraries (LP64), before any work: the
     // leading dimensions, and the stage with the largest arrays addressed
     // by them, the divide-and-conquer (steps 6.0, 6.4).
+    const bool inverseIteration = m_options.pentaEigensolver == PentaEigensolver::InverseIteration;
     Lapack::toInt(lda, "PentaSolver::solve: lda", comm);
     Lapack::toInt(ldz, "PentaSolver::solve: ldz", comm);
-    DivideAndConquer::checkIntegerLimits(*m_grid, n);
+    if (!inverseIteration)
+    {
+        DivideAndConquer::checkIntegerLimits(*m_grid, n);
+    }
 
     // The former body of eigen_sx (src/eigen_sx.F), mode 'A'.
 
@@ -145,6 +163,8 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     // Subdiagonals as the divide-and-conquer expects them (e2 in eigen_sx):
     // first part e[1 .. n-1], second part e[lde+2 .. lde+n-1], zero-padded.
     // The index arithmetic reproduces the reference exactly, also for n <= 2.
+    // The inverse iteration takes the same (PentadiagonalBand: n entries
+    // each, zero-padded).
     std::vector<double> shifted(static_cast<std::size_t>(2 * lde));
     for (Index i = 0; i < n - 1; ++i)
     {
@@ -158,21 +178,36 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     shifted[static_cast<std::size_t>(lde + n - 2)] = 0.0;
     shifted[static_cast<std::size_t>(lde + n - 1)] = 0.0;
 
-    // Divide-and-conquer: eigenvalues w and eigenvectors z of T.
-    for (Index i = 0; i < n; ++i)
+    if (inverseIteration)
     {
-        w[i] = d[static_cast<std::size_t>(i)];
+        // Bisection and inverse iteration: eigenvalues w and eigenvectors z of T (optimisation.md, route P).
+        InverseIteration stage(*m_grid, n);
+        stage.solve({.n = n, .d = d.data(), .e = shifted.data(), .f = &shifted[static_cast<std::size_t>(lde)]}, w,
+                    z, ldz);
+        m_timings.inverseIteration = stage.timings();
+        if (m_options.logTimings)
+        {
+            Log::info("inverse iteration n = " + std::to_string(n) + ": " + stage.statistics().describe(), comm);
+        }
     }
-    DivideAndConquer divideAndConquer(*m_grid, n, ldz);
-    const Index info = divideAndConquer.solve(w, shifted.data(), lde, z);
-    if (info != 0)
+    else
     {
-        Log::fail("PentaSolver::solve: the divide-and-conquer failed (info = " + std::to_string(info) + ")", comm,
-                  2);
+        // Divide-and-conquer: eigenvalues w and eigenvectors z of T.
+        for (Index i = 0; i < n; ++i)
+        {
+            w[i] = d[static_cast<std::size_t>(i)];
+        }
+        DivideAndConquer divideAndConquer(*m_grid, n, ldz);
+        const Index info = divideAndConquer.solve(w, shifted.data(), lde, z);
+        if (info != 0)
+        {
+            Log::fail("PentaSolver::solve: the divide-and-conquer failed (info = " + std::to_string(info) + ")", comm,
+                      2);
+        }
     }
 
     t1 = MPI_Wtime();
-    m_timings.divideAndConquer = t1 - t0;
+    m_timings.pentaEigenproblem = t1 - t0;
 
     // Back-transformation: Z := Q Z, with the reflectors left in A and the
     // second half of e (normalised in place).

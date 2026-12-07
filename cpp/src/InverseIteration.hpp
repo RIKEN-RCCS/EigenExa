@@ -271,12 +271,14 @@
 #include "PentadiagonalKernels.hpp"
 #include "QuadDouble.hpp"
 
+#include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
 
 #include <mpi.h>
 
 #include <cstdint>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace EigenExa
@@ -287,6 +289,74 @@ class ProcessGrid;
 /// Bisection and inverse iteration for one matrix size: route P.
 class InverseIteration
 {
+public:
+    // ---- What a solve did: the types of statistics(), and its times.
+
+    /// How the vector of one separated eigenvalue went (S6).
+    struct VectorStatistics
+    {
+        int steps = 0;           ///< solves in double-double
+        bool converged = false;  ///< the residual reached kRayleighResidual ||B||
+        double residual = 0.0;   ///< ||T z - rho z|| / (||z|| ||B||) in double-double, before rounding
+    };
+
+    /// The statistics of the separated eigenvalues (S6), summed over their vectors.
+    struct SeparatedStatistics
+    {
+        Index vectors = 0;
+        Index steps = 0;         ///< solves in double-double, all vectors
+        int mostSteps = 0;
+        Index unconverged = 0;
+        double worstResidual = 0.0;  ///< in units of ||B||, before rounding
+
+        void add(const VectorStatistics &vector);
+        void add(const SeparatedStatistics &other);
+    };
+
+    /// The work of the 212-bit path and the safety net (S8), summed over their vectors.
+    struct GroupStatistics
+    {
+        Index vectors = 0;
+        Index countsDD = 0, countsQD = 0;      ///< counts in double-double and quad-double
+        Index widenings = 0;                   ///< intervals widened for the counts of a more precise type
+        Index factorisationsDD = 0, solvesDD = 0;
+        Index products = 0;                    ///< T x with rho and the residual in quad-double
+        Index factorisationsQD = 0;            ///< factorisation and solve in quad-double
+        Index quadDoubleVectors = 0;           ///< vectors by Rayleigh quotient iteration in quad-double
+        int mostSteps = 0;
+        Index unconverged = 0;
+        Index notIsolated = 0;                 ///< positions not isolated above kIsolationFloor ||B||
+        Index nets = 0, netVectors = 0, largestNet = 0;  ///< sub-groups of the safety net and their vectors
+        Index absorbed = 0;                    ///< neighbours absorbed by a sub-group for its margin
+        int netSteps = 0;                      ///< the most steps of a sub-group
+        Index blockGroups = 0, blockVectors = 0, largestBlock = 0;  ///< groups of the block path, their vectors
+        int blockSteps = 0;                    ///< the most steps of a group on the block path
+
+        void add(const GroupStatistics &other);
+    };
+
+    /// The statistics of vectors(), summed (or the largest) over all processes.
+    struct Statistics
+    {
+        SeparatedStatistics separated;
+        GroupStatistics groups;
+        Index blocks = 0;        ///< blocks of T after the splitting
+        Index items = 0;         ///< items of all processes
+        Index rounds = 0;        ///< rounds of the exchange
+        Index largestRound = 0;  ///< the most vectors one process computed in one round
+        Index moved = 0;         ///< columns moved into the order of the eigenvalues (S10b)
+        Index orderRounds = 0;   ///< rounds of those moves
+
+        /// Sums (or the largest values) over the processes of @p comm, on every process. Collective.
+        void reduce(MPI_Comm comm);
+
+        /// One line for the log: the blocks, the paths and their work, the rounds, the moved columns.
+        std::string describe() const;
+    };
+
+    /// The times of the parts of one solve() (PentaSolver reports them).
+    using Timings = PentaSolver::InverseIterationTimings;
+
 protected:
     // ---- Precisions. Powers of two are written as hexadecimal literals: 0x1p-105 is 2^-105 exactly.
 
@@ -499,27 +569,6 @@ protected:
     /// m_runs := the runs of every block, in positions of T (after bisect). Local: every process gets the same.
     void group();
 
-    /// How the vector of one separated eigenvalue went (S6).
-    struct VectorStatistics
-    {
-        int steps = 0;           ///< solves in double-double
-        bool converged = false;  ///< the residual reached kRayleighResidual ||B||
-        double residual = 0.0;   ///< ||T z - rho z|| / (||z|| ||B||) in double-double, before rounding
-    };
-
-    /// The statistics of all separated eigenvalues of one call of separated().
-    struct SeparatedStatistics
-    {
-        Index vectors = 0;
-        Index steps = 0;         ///< solves in double-double, all vectors
-        int mostSteps = 0;
-        Index unconverged = 0;
-        double worstResidual = 0.0;  ///< in units of ||B||, before rounding
-
-        void add(const VectorStatistics &vector);
-        void add(const SeparatedStatistics &other);
-    };
-
     /**
      * @brief Element @p row of the start vector of position @p position
      *        (L10): SplitMix64 of the seed, the position and the row (the
@@ -540,28 +589,6 @@ protected:
         QuadDouble lo, hi;       ///< eigenvalue i is alone in [lo, hi)
         double distance = 0.0;   ///< a lower bound of its distance to the other eigenvalues (at least hi - lo)
         bool isolated = false;   ///< false: not isolated above kIsolationFloor ||B|| (the safety net, S8b)
-    };
-
-    /// The work of the 212-bit path and the safety net (S8), summed over their vectors.
-    struct GroupStatistics
-    {
-        Index vectors = 0;
-        Index countsDD = 0, countsQD = 0;      ///< counts in double-double and quad-double
-        Index widenings = 0;                   ///< intervals widened for the counts of a more precise type
-        Index factorisationsDD = 0, solvesDD = 0;
-        Index products = 0;                    ///< T x with rho and the residual in quad-double
-        Index factorisationsQD = 0;            ///< factorisation and solve in quad-double
-        Index quadDoubleVectors = 0;           ///< vectors by Rayleigh quotient iteration in quad-double
-        int mostSteps = 0;
-        Index unconverged = 0;
-        Index notIsolated = 0;                 ///< positions not isolated above kIsolationFloor ||B||
-        Index nets = 0, netVectors = 0, largestNet = 0;  ///< sub-groups of the safety net and their vectors
-        Index absorbed = 0;                    ///< neighbours absorbed by a sub-group for its margin
-        int netSteps = 0;                      ///< the most steps of a sub-group
-        Index blockGroups = 0, blockVectors = 0, largestBlock = 0;  ///< groups of the block path, their vectors
-        int blockSteps = 0;                    ///< the most steps of a group on the block path
-
-        void add(const GroupStatistics &other);
     };
 
     /// The isolation of position @p p (in a group; after group; see the file comment).
@@ -662,21 +689,6 @@ protected:
         Index column = 0;
         Index cycleEnd = 0;
         std::vector<double> rows;
-    };
-
-    /// The statistics of vectors(), summed (or the largest) over all processes.
-    struct Statistics
-    {
-        SeparatedStatistics separated;
-        GroupStatistics groups;
-        Index items = 0;         ///< items of all processes
-        Index rounds = 0;        ///< rounds of the exchange
-        Index largestRound = 0;  ///< the most vectors one process computed in one round
-        Index moved = 0;         ///< columns moved into the order of the eigenvalues (S10b)
-        Index orderRounds = 0;   ///< rounds of those moves
-
-        /// Sums (or the largest values) over the processes of @p comm, on every process. Collective.
-        void reduce(MPI_Comm comm);
     };
 
     /// m_column := the column of Z of every position (see the file comment, distribution 1; after group).
@@ -786,6 +798,12 @@ protected:
     /// Whether groups may take the block path (true); the tests set it false to send all to the 212-bit path.
     bool m_blockPath = true;
 
+    /// The times of the parts of the last solve(); vectors() adds those of its parts.
+    Timings m_timings;
+
+    /// What the last solve() did.
+    Statistics m_statistics;
+
 public:
     /**
      * @brief Prepares the stage for n x n matrices on @p grid.
@@ -796,6 +814,24 @@ public:
 
     InverseIteration(const InverseIteration &) = delete;
     InverseIteration &operator=(const InverseIteration &) = delete;
+
+    /**
+     * @brief All eigenvalues and eigenvectors of T (S11): bisect, group,
+     *        vectors (see the file comment). Fails (Log::fail) as bisect()
+     *        and plan(). Collective over the grid; on all threads.
+     * @param band  T, the same bits on every process; band.n = n.
+     * @param w     Out: the n eigenvalues in ascending order, on every process.
+     * @param z     Out: the local part of the eigenvectors, element-cyclic
+     *              (LocalLayout of the grid), column j belonging to w[j].
+     * @param ldz   Leading dimension of @p z, at least the local rows.
+     */
+    void solve(const PentadiagonalBand &band, double *w, double *z, Index ldz);
+
+    /// The times of the parts of the last solve() on this process.
+    const Timings &timings() const { return m_timings; }
+
+    /// What the last solve() did, summed over the processes (on every process).
+    const Statistics &statistics() const { return m_statistics; }
 };
 
 }  // namespace EigenExa

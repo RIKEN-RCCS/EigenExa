@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <string>
 
@@ -1386,11 +1387,20 @@ InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
     const Index myRow = m_grid.myRow();
     const Index myCol = m_grid.myCol();
     Statistics statistics;
+    // The parts' times (m_timings): each lap() is the time since the last.
+    double lapStart = MPI_Wtime();
+    const auto lap = [&lapStart]() {
+        const double now = MPI_Wtime();
+        const double elapsed = now - lapStart;
+        lapStart = now;
+        return elapsed;
+    };
     order();
     m_w.assign(static_cast<std::size_t>(m_n), 0.0);
     std::vector<Isolation> isolations;
     Index absorbed = 0;
     const std::vector<Item> items = plan(isolations, statistics.groups, absorbed);
+    m_timings.grouping += lap();
 
     // Z := 0: only the vectors' block rows arrive.
     const Index localRows = rowsIn(0, m_n, myRow, rows);
@@ -1446,6 +1456,7 @@ InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
     std::vector<Index> sendCounts(static_cast<std::size_t>(processes)), sendDisplacements(sendCounts.size());
     std::vector<Index> receiveCounts(sendCounts.size()), receiveDisplacements(sendCounts.size());
     const std::vector<Index> &own = itemsOf[static_cast<std::size_t>(me)];
+    m_timings.exchange += lap();
     for (Index r = 0; r < rounds; ++r)
     {
         // 1. This process's items of the round, each into its part of computed (the block's rows per vector).
@@ -1475,6 +1486,7 @@ InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
                 statistics.groups.add(itemStatistics.groups);
             }
         }
+        m_timings.vectors += lap();
 
         // 2. Each vector's rows to their processes: by rank, within a rank in the order of the items, the
         //    positions and the rows.
@@ -1574,6 +1586,7 @@ InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
                 }
             }
         }
+        m_timings.exchange += lap();
     }
 
     // 5. The eigenvalues of every process's items, on every process (in the order of its items).
@@ -1615,15 +1628,19 @@ InverseIteration::Statistics InverseIteration::vectors(double *z, Index ldz)
         }
     }
 
+    m_timings.exchange += lap();
+
     // 6. The order of the eigenvalues (L17, Q29).
     Index moved = 0, orderRounds = 0;
     arrange(z, ldz, moved, orderRounds);
+    m_timings.order += lap();
 
 #ifndef NDEBUG
     checkNets(items, z, ldz);
 #endif
     statistics.reduce(comm);
     statistics.groups.absorbed += absorbed;
+    statistics.blocks = static_cast<Index>(m_blocks.size());
     statistics.items = static_cast<Index>(items.size());
     statistics.rounds = rounds;
     statistics.moved = moved;
@@ -1761,6 +1778,52 @@ void InverseIteration::arrange(double *z, Index ldz, Index &moved, Index &rounds
                 ++entry;
             }
         }
+    }
+}
+
+std::string InverseIteration::Statistics::describe() const
+{
+    const auto perVector = [](Index work, Index vectors) {
+        return vectors > 0 ? static_cast<double>(work) / static_cast<double>(vectors) : 0.0;
+    };
+    char line[512];
+    std::snprintf(line, sizeof(line),
+                  "%lld blocks; %lld separated eigenvalues (%.1f double-double steps per vector); 212-bit path %lld "
+                  "vectors (%.1f + %.1f counts in double-double + quad-double per vector, %lld by quad-double "
+                  "Rayleigh quotients), safety net %lld sub-groups (%lld vectors, largest %lld, %lld absorbed); block "
+                  "path %lld groups (%lld vectors, largest %lld); %lld items in %lld rounds (%lld vectors in one "
+                  "round at most); %lld columns moved into the order in %lld rounds",
+                  static_cast<long long>(blocks), static_cast<long long>(separated.vectors),
+                  perVector(separated.steps, separated.vectors), static_cast<long long>(groups.vectors),
+                  perVector(groups.countsDD, groups.vectors), perVector(groups.countsQD, groups.vectors),
+                  static_cast<long long>(groups.quadDoubleVectors), static_cast<long long>(groups.nets),
+                  static_cast<long long>(groups.netVectors), static_cast<long long>(groups.largestNet),
+                  static_cast<long long>(groups.absorbed), static_cast<long long>(groups.blockGroups),
+                  static_cast<long long>(groups.blockVectors), static_cast<long long>(groups.largestBlock),
+                  static_cast<long long>(items), static_cast<long long>(rounds), static_cast<long long>(largestRound),
+                  static_cast<long long>(moved), static_cast<long long>(orderRounds));
+    return line;
+}
+
+void InverseIteration::solve(const PentadiagonalBand &band, double *w, double *z, Index ldz)
+{
+    if (band.n != m_n)
+    {
+        Log::fail("InverseIteration::solve: T has " + std::to_string(band.n) + " rows, the stage was prepared for " +
+                      std::to_string(m_n),
+                  m_grid.comm(), 1);
+    }
+    m_timings = Timings{};
+    const double start = MPI_Wtime();
+    bisect(band);
+    const double bisected = MPI_Wtime();
+    m_timings.bisection = bisected - start;
+    group();
+    m_timings.grouping = MPI_Wtime() - bisected;
+    m_statistics = vectors(z, ldz);
+    for (Index p = 0; p < m_n; ++p)
+    {
+        w[m_column[static_cast<std::size_t>(p)]] = m_w[static_cast<std::size_t>(p)];
     }
 }
 

@@ -217,6 +217,18 @@ options come from a second constructor rather than a default argument
 default member initialisers (they are not available until the enclosing
 class is complete).
 
+Extended in route P's step S11 (optimisation.md, L1; Kon): the method for
+the eigenproblem of the pentadiagonal T is an option,
+`Options::pentaEigensolver` = `PentaEigensolver::DivideAndConquer` (the
+default) or `PentaEigensolver::InverseIteration`; the stage time
+`Timings::divideAndConquer` is renamed `Timings::pentaEigenproblem` (the
+subproblem it solves, not the generic "eigensolver" of the whole library),
+and `Timings::inverseIteration` (`InverseIterationTimings`) holds the parts
+of the inverse iteration (bisection, grouping, vectors, exchange, order;
+zero with the divide-and-conquer). The benchmark's `RESULT` field `dc`
+became `penta_eigenproblem`, with `penta_eigensolver=dc|ii` and, for ii,
+`ii_bisection` .. `ii_order`.
+
 ### D10. Language, build, layout of the code. **Agreed**
 
 - C++20, OpenMP, MPI. Main compiler: Intel oneAPI ICPX.

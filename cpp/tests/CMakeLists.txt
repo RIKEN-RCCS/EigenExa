@@ -324,6 +324,14 @@ set_tests_properties(penta_solver_log_timings PROPERTIES
     PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
     PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, divide-and-conquer [0-9.]+ s, back-transformation [0-9.]+ s, total [0-9.]+ s"
     FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
+# The same with the inverse iteration for T: its statistics, then the times with its parts (rank 0 only).
+add_test(NAME penta_solver_log_timings_ii
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                 $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} --log-timings-ii)
+set_tests_properties(penta_solver_log_timings_ii PROPERTIES
+    PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
+    PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: inverse iteration n = 100: [0-9]+ blocks; .*${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s, inverse iteration [0-9.]+ s \\(bisection [0-9.]+ s, grouping [0-9.]+ s, vectors [0-9.]+ s, exchange [0-9.]+ s, order [0-9.]+ s\\), back-transformation [0-9.]+ s, total [0-9.]+ s"
+    FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
 eigenexa_add_failure_test(penta_solver_nan test_penta_solver 2 2 --nan
     "Scaling: the matrix contains NaN or infinite elements")
 # LP64: the D&C's limit checked before the solve starts (step 6.4); maps

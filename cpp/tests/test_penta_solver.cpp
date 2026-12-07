@@ -21,9 +21,17 @@
  *    orthogonality;
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
  *  - the stage times (lastTimings()) are non-negative and add up to at most
- *    the total.
+ *    the total; the inverse iteration's parts at most its stage (zero with
+ *    the divide-and-conquer);
+ *  - every case again with the inverse iteration for T
+ *    (Options::pentaEigensolver; optimisation.md, route P): the residual and
+ *    the orthogonality error below 1e-12, the eigenvalues ascending and
+ *    within kEigenvalueTolerance of the divide-and-conquer's, relative to
+ *    the largest |eigenvalue|.
  *
- * --log-timings: one solve with Options::logTimings (CTest checks the INFO line).
+ * --log-timings: one solve with Options::logTimings (CTest checks the INFO line);
+ * --log-timings-ii: the same with the inverse iteration for T (CTest checks the
+ * INFO line of the times, with the inverse iteration's parts).
  *
  * Other modes end the job through Log::fail; CTest checks the message:
  *   --nan                a NaN in the matrix;
@@ -118,12 +126,20 @@ private:
                    std::vector<double>(static_cast<std::size_t>(ld * layout.colCapacity()))};
         solver.solve(n, a.data(), ld, s.w.data(), s.z.data(), ld);
 
-        // Stage times: non-negative, and together not more than the total.
+        // Stage times: non-negative, and together not more than the total; so the inverse iteration's parts
+        // within its stage (all zero with the divide-and-conquer).
         const PentaSolver::Timings &t = solver.lastTimings();
-        Checks::check(t.scaling >= 0.0 && t.reduction >= 0.0 && t.divideAndConquer >= 0.0 &&
+        Checks::check(t.scaling >= 0.0 && t.reduction >= 0.0 && t.pentaEigenproblem >= 0.0 &&
                           t.backTransformation >= 0.0 &&
-                          t.scaling + t.reduction + t.divideAndConquer + t.backTransformation <= t.total,
+                          t.scaling + t.reduction + t.pentaEigenproblem + t.backTransformation <= t.total,
                       "stage times, n = " + std::to_string(n));
+        const PentaSolver::InverseIterationTimings &parts = t.inverseIteration;
+        const double partsSum = parts.bisection + parts.grouping + parts.vectors + parts.exchange + parts.order;
+        Checks::check(parts.bisection >= 0.0 && parts.grouping >= 0.0 && parts.vectors >= 0.0 &&
+                          parts.exchange >= 0.0 && parts.order >= 0.0 && partsSum <= t.pentaEigenproblem &&
+                          (options.pentaEigensolver == PentaSolver::PentaEigensolver::InverseIteration ||
+                           partsSum == 0.0),
+                      "times of the inverse iteration's parts, n = " + std::to_string(n));
 
         const ProcessGrid grid(MPI_COMM_WORLD, options.gridOrder);
         a = TestMatrix::local(n, seed, layout, ld, magnitude);
@@ -132,16 +148,17 @@ private:
         return s;
     }
 
-#if EIGENEXA_TEST_WITH_REFERENCE
-
     /**
-     * Tolerance of the eigenvalues where the reference's reduction sums by
-     * hand, relative to the largest |eigenvalue|: both pentadiagonal T are
+     * Tolerance of the eigenvalues, relative to the largest |eigenvalue|:
+     * where the reference's reduction sums by hand, both pentadiagonal T are
      * orthogonally similar to A up to the backward error of the reduction
      * (about n eps ||A||_2; the eigenvalues of T differed by at most 1.5e-14
-     * relative for n <= 1000 in step 4.6).
+     * relative for n <= 1000 in step 4.6); between the divide-and-conquer
+     * and the inverse iteration on the same T, their errors (a few eps ||T||).
      */
     static constexpr double kEigenvalueTolerance = 1e-12;
+
+#if EIGENEXA_TEST_WITH_REFERENCE
 
     /// Solves with the reference's eigen_sx (eigen_init / eigen_free around it).
     static Solution solveWithReference(Index n, std::uint64_t seed, const PentaSolver::Options &options, Index extraLd,
@@ -231,8 +248,40 @@ private:
 #endif  // EIGENEXA_TEST_WITH_REFERENCE
 
     /**
+     * Case @p c solved again with the inverse iteration for T
+     * (Options::pentaEigensolver): the residual and the orthogonality error,
+     * the eigenvalues ascending and within kEigenvalueTolerance (relative to
+     * the largest |eigenvalue|) of the divide-and-conquer's @p dc, which
+     * solves the same T.
+     */
+    static void checkInverseIteration(const Case &c, PentaSolver::Options options, Index n, std::uint64_t seed,
+                                      const Solution &dc, const std::string &where)
+    {
+        options.pentaEigensolver = PentaSolver::PentaEigensolver::InverseIteration;
+        double residual = 0.0, orthogonality = 0.0;
+        const Solution ii = solveWithPentaSolver(n, seed, options, c.extraLd, c.magnitude, residual, orthogonality);
+        const std::string at = where + ", inverse iteration";
+        Checks::check(residual < 1e-12, at + ": residual " + std::to_string(residual));
+        Checks::check(orthogonality < 1e-12, at + ": orthogonality " + std::to_string(orthogonality));
+        bool ascending = true;
+        double difference = 0.0;
+        for (std::size_t i = 0; i < ii.w.size(); ++i)
+        {
+            ascending = ascending && (i == 0 || ii.w[i - 1] <= ii.w[i]);
+            const double d = std::abs(ii.w[i] - dc.w[i]);
+            difference = std::max(difference, std::isnan(d) ? HUGE_VAL : d);
+        }
+        const double scale = std::max(std::abs(dc.w.front()), std::abs(dc.w.back()));
+        Checks::check(ascending, at + ": eigenvalues not ascending");
+        Checks::check(difference <= kEigenvalueTolerance * scale,
+                      at + ": eigenvalues differ from the divide-and-conquer's (max difference " +
+                          std::to_string(difference) + ", largest |eigenvalue| " + std::to_string(scale) + ")");
+    }
+
+    /**
      * All cases: the residual and the orthogonality error in every build;
-     * with the reference, also the comparison with eigen_sx.
+     * with the reference, also the comparison with eigen_sx; every case
+     * again with the inverse iteration (checkInverseIteration).
      */
     static void solveCases()
     {
@@ -290,6 +339,7 @@ private:
                 Checks::check(residual < 1e-12, where + ": residual " + std::to_string(residual));
                 Checks::check(orthogonality < 1e-12, where + ": orthogonality " + std::to_string(orthogonality));
                 ++solves;
+                checkInverseIteration(c, options, n, seed, port, where);
 #if EIGENEXA_TEST_WITH_REFERENCE
                 if (c.sameAsReference)
                 {
@@ -369,12 +419,17 @@ public:
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
         MPI_Comm_rank(MPI_COMM_WORLD, &m_rank);
 
-        if (argc > 1 && std::strcmp(argv[1], "--log-timings") == 0)
+        const bool logInverseIteration = argc > 1 && std::strcmp(argv[1], "--log-timings-ii") == 0;
+        if (argc > 1 && (std::strcmp(argv[1], "--log-timings") == 0 || logInverseIteration))
         {
             // One solve with Options::logTimings; CTest checks the INFO line.
             {
                 PentaSolver::Options options;
                 options.logTimings = true;
+                if (logInverseIteration)
+                {
+                    options.pentaEigensolver = PentaSolver::PentaEigensolver::InverseIteration;
+                }
                 PentaSolver solver(MPI_COMM_WORLD, options);
                 const Index n = 100;
                 const LocalLayout layout = solver.layout(n);

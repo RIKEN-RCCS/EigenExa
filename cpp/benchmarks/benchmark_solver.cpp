@@ -4,12 +4,18 @@
  *        time (total and per stage), memory, accuracy.
  *
  * Usage (under mpiexec):
- *   benchmark_solver [--impl penta|reference] [--n N] [--seed S] [--magnitude M] [--order C|R]
- *                    [--mf M] [--mb M] [--repeat R] [--check] [--eigenvalues FILE]
- *                    [--tol-residual T] [--tol-orthogonality T] [--check-samples K] [--digest]
+ *   benchmark_solver [--impl penta|reference] [--penta-eigensolver dc|ii] [--n N] [--seed S]
+ *                    [--magnitude M] [--order C|R] [--mf M] [--mb M] [--repeat R] [--check]
+ *                    [--eigenvalues FILE] [--tol-residual T] [--tol-orthogonality T]
+ *                    [--check-samples K] [--digest] [--log-timings] [--spectrum FAMILY]
  *
  *   --impl           solver: PentaSolver (penta, default) or the reference's eigen_sx
  *                    (reference: only in builds with the reference, n < 2^31)
+ *   --penta-eigensolver
+ *                    PentaSolver's method for the pentadiagonal T
+ *                    (Options::pentaEigensolver): dc, the divide-and-conquer
+ *                    (default), or ii, the inverse iteration (optimisation.md,
+ *                    route P)
  *   --n, --seed      test matrix (support/TestMatrix.hpp); default 1000, 1
  *   --magnitude      the matrix is the test matrix times M (default 1), e.g. to
  *                    exercise the scaling stage
@@ -31,7 +37,18 @@
  *                    with the build settings that decide the bits (integers,
  *                    FMA contraction, kernel variant): digests are comparable
  *                    only between runs with the same three and the same
- *                    numbers of processes and threads
+ *                    numbers of processes and threads (with ii the eigenvalues
+ *                    and the eigenvectors of T are the same on every grid, but
+ *                    the reduction's and back-transformation's are not)
+ *   --log-timings    PentaSolver's Options::logTimings: an INFO line with the
+ *                    stage times after every solve, with ii also one with the
+ *                    inverse iteration's statistics (blocks, paths, rounds)
+ *   --spectrum       instead of the test matrix, the matrix with the known
+ *                    eigenvalues of one of the tests' families
+ *                    (support/KnownSpectrum.hpp; Spectrum::families(), its
+ *                    name with '_' for ' ', e.g. cluster_1e-10, rank_5,
+ *                    all_scales; the reflectors from --seed); adds the largest
+ *                    eigenvalue error, relative to the largest |eigenvalue|
  *
  * The last line of the output is a machine-readable summary, e.g.
  *   RESULT impl=penta n=1000 p=4 grid=2x2 threads=1 time=0.84 ... reduction=0.31 ...
@@ -40,9 +57,12 @@
  * between barriers. nominal_gflops: (10/3) n^3 / time, i.e. the reduction
  * (4/3 n^3) and the back-transformation (2 n^3), without the data-dependent
  * D&C, so that it is comparable between implementations. scaling, reduction,
- * dc, backtransform: stage times of PentaSolver in the fastest repeat
- * (PentaSolver::Timings, maximum over the processes); -1 for the reference,
- * whose stage times need a timer build (cpp/README.md). peak_rss_mib: peak
+ * penta_eigenproblem, backtransform: stage times of PentaSolver in the
+ * fastest repeat (PentaSolver::Timings, maximum over the processes); -1 for
+ * the reference, whose stage times need a timer build (cpp/README.md). With
+ * ii also ii_bisection, ii_grouping, ii_vectors, ii_exchange, ii_order: the
+ * parts of penta_eigenproblem (PentaSolver::InverseIterationTimings, each the
+ * maximum over the processes). peak_rss_mib: peak
  * resident memory of the largest process, measured right after the solves
  * (before the accuracy check).
  */
@@ -50,6 +70,7 @@
 #include "EigenExa/Config.hpp"
 #include "EigenExa/Log.hpp"
 #include "EigenExa/PentaSolver.hpp"
+#include "KnownSpectrum.hpp"
 #include "ProcessGrid.hpp"
 #include "RawFile.hpp"
 #include "ResidentMemory.hpp"
@@ -76,8 +97,10 @@ namespace EigenExa::Benchmarks
 {
 
 using Testing::Digest;
+using Testing::KnownSpectrumMatrix;
 using Testing::RawFile;
 using Testing::ResidentMemory;
+using Testing::Spectrum;
 using Testing::TestMatrix;
 using Testing::Verification;
 
@@ -104,7 +127,34 @@ private:
         double tolResidual = 1e-12;
         double tolOrthogonality = 1e-12;
         bool digest = false;
+        std::string pentaEigensolver = "dc";  // dc or ii
+        bool logTimings = false;
+        std::string spectrum;  // empty: the test matrix; otherwise a key of spectrumKey()
     };
+
+    /// The key of a family of known spectra on the command line: its name with '_' for ' '.
+    static std::string spectrumKey(const Spectrum &spectrum)
+    {
+        std::string key = spectrum.name();
+        std::replace(key.begin(), key.end(), ' ', '_');
+        return key;
+    }
+
+    /// The family of the key @p key (spectrumKey); ends the job (Log::fail, error code 2) on an unknown one.
+    static Spectrum spectrumOf(const std::string &key)
+    {
+        std::string keys;
+        for (const Spectrum &spectrum : Spectrum::families())
+        {
+            if (spectrumKey(spectrum) == key)
+            {
+                return spectrum;
+            }
+            keys += " " + spectrumKey(spectrum);
+        }
+        Log::fail(kProgram + ": unknown --spectrum " + key + " (known:" + keys + ")", MPI_COMM_WORLD, 2);
+        return Spectrum::uniform();
+    }
 
     /// The options from the command line; ends the job (Log::fail, error code 2) on a wrong one.
     static Options parse(int argc, char **argv)
@@ -170,6 +220,18 @@ private:
             {
                 o.digest = true;
             }
+            else if (arg == "--penta-eigensolver" && hasValue)
+            {
+                o.pentaEigensolver = argv[++i];
+            }
+            else if (arg == "--log-timings")
+            {
+                o.logTimings = true;
+            }
+            else if (arg == "--spectrum" && hasValue)
+            {
+                o.spectrum = argv[++i];
+            }
             else
             {
                 Log::fail(kProgram + ": unknown or incomplete option: " + arg, MPI_COMM_WORLD, 2);
@@ -178,6 +240,18 @@ private:
         if (o.impl != "penta" && o.impl != "reference")
         {
             Log::fail(kProgram + ": --impl must be penta or reference", MPI_COMM_WORLD, 2);
+        }
+        if (o.pentaEigensolver != "dc" && o.pentaEigensolver != "ii")
+        {
+            Log::fail(kProgram + ": --penta-eigensolver must be dc or ii", MPI_COMM_WORLD, 2);
+        }
+        if (o.impl == "reference" && o.pentaEigensolver != "dc")
+        {
+            Log::fail(kProgram + ": --penta-eigensolver ii needs --impl penta", MPI_COMM_WORLD, 2);
+        }
+        if (!o.spectrum.empty())
+        {
+            spectrumOf(o.spectrum);
         }
         if (o.impl == "reference" && !EIGENEXA_TEST_WITH_REFERENCE)
         {
@@ -225,6 +299,9 @@ private:
                 options.reductionBlockSize = o.mForward;
                 options.backTransformBlockSize = o.mBackward;
                 options.gridOrder = EigenExa::ProcessGrid::orderFromLetter(o.order);
+                options.pentaEigensolver = o.pentaEigensolver == "ii" ? PentaSolver::PentaEigensolver::InverseIteration
+                                                                      : PentaSolver::PentaEigensolver::DivideAndConquer;
+                options.logTimings = o.logTimings;
                 m_penta = std::make_unique<PentaSolver>(MPI_COMM_WORLD, options);
                 const LocalLayout layout = m_penta->layout(o.n);
                 m_gridRows = layout.gridRows();
@@ -285,7 +362,7 @@ private:
             eigenexa_reference_sx(static_cast<int>(m_options.n), a, static_cast<int>(m_ld), w, z,
                                   static_cast<int>(m_ld), m_options.mForward, m_options.mBackward);
 #endif
-            return PentaSolver::Timings{-1.0, -1.0, -1.0, -1.0, -1.0};
+            return PentaSolver::Timings{-1.0, -1.0, -1.0, -1.0, -1.0, {-1.0, -1.0, -1.0, -1.0, -1.0}};
         }
     };
 
@@ -306,9 +383,13 @@ public:
         bool passed = true;
         double bestTime = std::numeric_limits<double>::infinity();
         double sumTime = 0.0;
-        double bestStages[4] = {-1.0, -1.0, -1.0, -1.0};
+        // scaling, reduction, the eigenproblem of T, back-transformation; the inverse iteration's parts.
+        constexpr int kStages = 9;
+        double bestStages[kStages] = {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0};
+        const bool inverseIteration = o.impl == "penta" && o.pentaEigensolver == "ii";
         double peakRss = 0.0;
         double residual = -1.0, orthogonality = -1.0;
+        double eigenvalueError = -1.0;  // with --spectrum
         std::uint64_t digestW = 0, digestZ = 0;
         int gridRows = 0, gridCols = 0;
 
@@ -334,10 +415,29 @@ public:
             }
 
             // The test matrix times the magnitude.
+            // The matrix with a known spectrum (--spectrum), formed once: its constructor costs O(n^2).
+            std::unique_ptr<KnownSpectrumMatrix> known;
+            if (!o.spectrum.empty())
+            {
+                known = std::make_unique<KnownSpectrumMatrix>(spectrumOf(o.spectrum).values(o.n), o.seed);
+            }
+            const LocalLayout local(o.n, gridRows, gridCols, solver.myRow(), solver.myCol(), o.mBackward);
             const auto fill = [&]()
             {
-                TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, solver.myRow(), solver.myCol(), a.data(), ld,
-                                      o.magnitude);
+                if (!known)
+                {
+                    TestMatrix::fillLocal(o.n, o.seed, gridRows, gridCols, solver.myRow(), solver.myCol(), a.data(),
+                                          ld, o.magnitude);
+                    return;
+                }
+                known->fillLocal(gridRows, gridCols, solver.myRow(), solver.myCol(), a.data(), ld);
+                for (Index c = 0; c < local.localCols() && o.magnitude != 1.0; ++c)
+                {
+                    for (Index r = 0; r < local.localRows(); ++r)
+                    {
+                        a[static_cast<std::size_t>(r + c * ld)] *= o.magnitude;
+                    }
+                }
             };
 
             for (int r = 0; r < o.repeat; ++r)
@@ -350,13 +450,15 @@ public:
                 const double t = MPI_Wtime() - t0;
 
                 // Stage times: maximum over the processes.
-                double stages[4] = {timings.scaling, timings.reduction, timings.divideAndConquer,
-                                    timings.backTransformation};
-                MPI_Allreduce(MPI_IN_PLACE, stages, 4, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+                const PentaSolver::InverseIterationTimings &parts = timings.inverseIteration;
+                double stages[kStages] = {timings.scaling,           timings.reduction, timings.pentaEigenproblem,
+                                          timings.backTransformation, parts.bisection,   parts.grouping,
+                                          parts.vectors,              parts.exchange,    parts.order};
+                MPI_Allreduce(MPI_IN_PLACE, stages, kStages, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
                 if (t < bestTime)
                 {
                     bestTime = t;
-                    std::copy(stages, stages + 4, bestStages);
+                    std::copy(stages, stages + kStages, bestStages);
                 }
                 sumTime += t;
                 if (rank == 0 && (o.repeat > 1 || o.impl == "penta"))
@@ -364,8 +466,14 @@ public:
                     std::printf("  solve %d: %.3f s", r + 1, t);
                     if (o.impl == "penta")
                     {
-                        std::printf(" (scaling %.3f, reduction %.3f, D&C %.3f, back-transformation %.3f)", stages[0],
-                                    stages[1], stages[2], stages[3]);
+                        std::printf(" (scaling %.3f, reduction %.3f, %s %.3f, back-transformation %.3f)", stages[0],
+                                    stages[1], inverseIteration ? "inverse iteration" : "D&C", stages[2], stages[3]);
+                        if (inverseIteration)
+                        {
+                            std::printf("; inverse iteration: bisection %.3f, grouping %.3f, vectors %.3f, exchange "
+                                        "%.3f, order %.3f",
+                                        stages[4], stages[5], stages[6], stages[7], stages[8]);
+                        }
                     }
                     std::printf("\n");
                     std::fflush(stdout);
@@ -375,11 +483,29 @@ public:
             peakRss = ResidentMemory::peakMiB();
             MPI_Allreduce(MPI_IN_PLACE, &peakRss, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
 
+            // The eigenvalues against the prescribed ones (--spectrum).
+            if (known)
+            {
+                double largest = 0.0;
+                for (std::size_t i = 0; i < w.size(); ++i)
+                {
+                    const double lambda = o.magnitude * known->eigenvalues()[i];
+                    largest = std::max(largest, std::abs(lambda));
+                    eigenvalueError = std::max(eigenvalueError, std::abs(w[i] - lambda));
+                }
+                eigenvalueError /= largest > 0.0 ? largest : 1.0;
+                if (rank == 0)
+                {
+                    std::printf("largest eigenvalue error against the prescribed spectrum %.3e, relative to the "
+                                "largest |eigenvalue|\n",
+                                eigenvalueError);
+                }
+            }
+
             if (o.digest)
             {
                 // The eigenvalues are the same on every process (rank 0's are printed);
                 // the eigenvectors without the padding of the local arrays.
-                const LocalLayout local(o.n, gridRows, gridCols, solver.myRow(), solver.myCol(), o.mBackward);
                 digestW = Digest::ofDoubles(w.data(), o.n);
                 digestZ = Digest::overProcesses(Digest::ofLocalMatrix(z.data(), local.localRows(),
                                                                       local.localCols(), ld),
@@ -434,14 +560,25 @@ public:
         {
             const double nominalFlops =
                 10.0 / 3.0 * static_cast<double>(o.n) * static_cast<double>(o.n) * static_cast<double>(o.n);
-            std::printf("RESULT impl=%s n=%lld seed=%llu p=%d grid=%dx%d order=%c threads=%d "
+            std::printf("RESULT impl=%s penta_eigensolver=%s matrix=%s n=%lld seed=%llu p=%d grid=%dx%d order=%c "
+                        "threads=%d "
                         "time=%.6f mean_time=%.6f nominal_gflops=%.3f "
-                        "scaling=%.6f reduction=%.6f dc=%.6f backtransform=%.6f "
+                        "scaling=%.6f reduction=%.6f penta_eigenproblem=%.6f backtransform=%.6f "
                         "peak_rss_mib=%.1f residual=%.3e orthogonality=%.3e",
-                        o.impl.c_str(), static_cast<long long>(o.n), static_cast<unsigned long long>(o.seed), size,
-                        gridRows, gridCols, o.order, omp_get_max_threads(), bestTime, sumTime / o.repeat,
-                        1e-9 * nominalFlops / bestTime, bestStages[0], bestStages[1], bestStages[2], bestStages[3],
-                        peakRss, residual, orthogonality);
+                        o.impl.c_str(), o.pentaEigensolver.c_str(), o.spectrum.empty() ? "test" : o.spectrum.c_str(),
+                        static_cast<long long>(o.n),
+                        static_cast<unsigned long long>(o.seed), size, gridRows, gridCols, o.order,
+                        omp_get_max_threads(), bestTime, sumTime / o.repeat, 1e-9 * nominalFlops / bestTime,
+                        bestStages[0], bestStages[1], bestStages[2], bestStages[3], peakRss, residual, orthogonality);
+            if (inverseIteration)
+            {
+                std::printf(" ii_bisection=%.6f ii_grouping=%.6f ii_vectors=%.6f ii_exchange=%.6f ii_order=%.6f",
+                            bestStages[4], bestStages[5], bestStages[6], bestStages[7], bestStages[8]);
+            }
+            if (!o.spectrum.empty())
+            {
+                std::printf(" eigenvalue_error=%.3e", eigenvalueError);
+            }
             if (o.digest)
             {
                 // With the build settings that decide the bits (D5, D18, D20):

@@ -48,13 +48,41 @@ class ProcessGrid;
 class PentaSolver
 {
 public:
+    /**
+     * The method for the eigenproblem of the pentadiagonal matrix T
+     * (optimisation.md, route P, L1): the reference's divide-and-conquer, or
+     * bisection and inverse iteration, which needs memory independent of the
+     * input and gives the same bits on every grid. The divide-and-conquer is
+     * the default until the inverse iteration has run at scale.
+     */
+    enum class PentaEigensolver
+    {
+        DivideAndConquer,
+        InverseIteration
+    };
+
     /// Tuning parameters; the defaults are those of the reference.
     struct Options
     {
         Index reductionBlockSize = 48;                 ///< Block size of the reduction (m_forward); even (D22).
         Index backTransformBlockSize = 128;            ///< Block size of the back-transformation (m_backward).
         GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (D12).
+        PentaEigensolver pentaEigensolver = PentaEigensolver::DivideAndConquer;  ///< The method for T.
         bool logTimings = false;  ///< After each solve(), Log::info the stage times (lastTimings()).
+    };
+
+    /**
+     * @brief Wall-clock times of the parts of the inverse iteration in one
+     *        solve() on the calling process, in seconds (MPI_Wtime, no extra
+     *        synchronisation); all zero with the divide-and-conquer.
+     */
+    struct InverseIterationTimings
+    {
+        double bisection = 0.0;  ///< The splitting of T and the brackets of all eigenvalues.
+        double grouping = 0.0;   ///< The groups, their paths, the isolations (with their gather), the safety net.
+        double vectors = 0.0;    ///< The eigenvectors of all paths, round by round.
+        double exchange = 0.0;   ///< The rounds' exchange of the eigenvectors, and the gather of the eigenvalues.
+        double order = 0.0;      ///< The moves of columns into the order of the eigenvalues.
     };
 
     /**
@@ -68,9 +96,10 @@ public:
     {
         double scaling = 0.0;             ///< Scaling of A and unscaling of the eigenvalues.
         double reduction = 0.0;           ///< Reduction to pentadiagonal form.
-        double divideAndConquer = 0.0;    ///< Divide-and-conquer (with its input preparation).
+        double pentaEigenproblem = 0.0;   ///< The eigenproblem of T (Options::pentaEigensolver), with its input.
         double backTransformation = 0.0;  ///< Back-transformation of the eigenvectors.
         double total = 0.0;               ///< The whole solve(), including the argument checks.
+        InverseIterationTimings inverseIteration;  ///< The parts of pentaEigenproblem with the inverse iteration.
     };
 
 private:
@@ -136,7 +165,9 @@ public:
      * Fails (Log::fail) if A contains a NaN or an infinite element, if lda
      * or ldz is below layout(n).ld(), if the processes run different numbers
      * of OpenMP threads, if a size exceeds the integers of LP64 libraries,
-     * or if the divide-and-conquer fails.
+     * or if the divide-and-conquer fails; with the inverse iteration also on
+     * the rare inputs it does not support (a sub-group of its safety net
+     * without a margin or wider than eps ||T||; optimisation.md, Q26).
      *
      * @param n   Matrix size (n >= 0; nothing is done for n = 0).
      * @param a   In: local part of A (full storage: both triangles).
