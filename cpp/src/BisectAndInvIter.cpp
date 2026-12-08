@@ -12,6 +12,7 @@
 #include "ProcessGrid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -135,7 +136,8 @@ double BisectAndInvIter::bracketWidth(double norm)
     return 2.0 * kEps * norm;
 }
 
-Index BisectAndInvIter::bisectRange(Index first, Index last, double *lower, double *upper) const
+BisectAndInvIter::BisectionCounts BisectAndInvIter::bisectRange(Index first, Index last, double *lower,
+                                                                double *upper) const
 {
     // The roots: the starting interval of every block, with its indices among first .. last - 1.
     std::vector<Branch> level, next;
@@ -154,33 +156,101 @@ Index BisectAndInvIter::bisectRange(Index first, Index last, double *lower, doub
         }
     }
 
+    const auto blockOfBranch = [&](const Branch &branch) -> const Block & {
+        return m_blocks[static_cast<std::size_t>(branch.block)];
+    };
+    const auto middleOf = [](const Branch &branch) { return branch.low + 0.5 * (branch.high - branch.low); };
+    // Final at 2 eps ||B||, or where no double lies between the ends (B = 0).
+    const auto isFinal = [&](const Branch &branch) {
+        const double middle = middleOf(branch);
+        return !(branch.high - branch.low > bracketWidth(blockOfBranch(branch).start.norm) && branch.low < middle &&
+                 middle < branch.high);
+    };
+    // Midpoints counted together: the intervals open[first] .. open[first + size - 1] of the level, in one block.
+    struct Batch
+    {
+        std::size_t first = 0;
+        int size = 0;
+    };
+
     // Level by level: the count at the midpoint of every interval that is not final (-1 for a final one), then
-    // the split, in the order of the intervals.
-    Index counts = 0;
+    // the split, in the order of the intervals. The midpoints are counted kCountBatch at a time where so many
+    // consecutive intervals that are not final lie in the same block (the intervals of a block are consecutive),
+    // the rest one by one; both give the same counts (PentadiagonalKernels::countBatch). The threads take the
+    // batches.
+    BisectionCounts counts;
     std::vector<Index> below;
+    std::vector<std::size_t> open;
+    std::vector<Batch> batches;
     while (!level.empty())
     {
         below.assign(level.size(), -1);
-#pragma omp parallel for schedule(dynamic) reduction(+ : counts)
+        open.clear();
         for (std::size_t k = 0; k < level.size(); ++k)
         {
-            const Branch &branch = level[k];
-            const Block &block = m_blocks[static_cast<std::size_t>(branch.block)];
-            const double middle = branch.low + 0.5 * (branch.high - branch.low);
-            // Final at 2 eps ||B||, or where no double lies between the ends (B = 0).
-            if (branch.high - branch.low > bracketWidth(block.start.norm) && branch.low < middle &&
-                middle < branch.high)
+            if (!isFinal(level[k]))
             {
-                below[k] = PentadiagonalKernels::count<double>(blockBand(block), middle,
-                                                               countPivmin(kEps, block.start.norm));
-                ++counts;
+                open.push_back(k);
             }
         }
+        batches.clear();
+        std::size_t start = 0;
+        while (start < open.size())
+        {
+            const Index block = level[open[start]].block;
+            std::size_t end = start + 1;
+            while (end < open.size() && level[open[end]].block == block)
+            {
+                ++end;
+            }
+            for (; start + kCountBatch <= end; start += kCountBatch)
+            {
+                batches.push_back({.first = start, .size = kCountBatch});
+            }
+            for (; start < end; ++start)
+            {
+                batches.push_back({.first = start, .size = 1});
+            }
+        }
+
+#pragma omp parallel for schedule(dynamic)
+        for (std::size_t b = 0; b < batches.size(); ++b)
+        {
+            const Batch &batch = batches[b];
+            const Block &block = blockOfBranch(level[open[batch.first]]);
+            const PentadiagonalBand band = blockBand(block);
+            const double pivmin = countPivmin(kEps, block.start.norm);
+            if (batch.size == kCountBatch)
+            {
+                std::array<double, kCountBatch> middles{};
+                std::array<Index, kCountBatch> counted{};
+                for (std::size_t j = 0; j < middles.size(); ++j)
+                {
+                    middles[j] = middleOf(level[open[batch.first + j]]);
+                }
+                PentadiagonalKernels::countBatch<double, kCountBatch>(band, middles.data(), pivmin, counted.data());
+                for (std::size_t j = 0; j < counted.size(); ++j)
+                {
+                    below[open[batch.first + j]] = counted[j];
+                }
+            }
+            else
+            {
+                const std::size_t k = open[batch.first];
+                below[k] = PentadiagonalKernels::count<double>(band, middleOf(level[k]), pivmin);
+            }
+        }
+        counts.counts += static_cast<Index>(open.size());
+        for (const Batch &batch : batches)
+        {
+            counts.batched += batch.size == kCountBatch ? kCountBatch : 0;
+        }
+
         next.clear();
         for (std::size_t k = 0; k < level.size(); ++k)
         {
             const Branch &branch = level[k];
-            const Index offset = m_blocks[static_cast<std::size_t>(branch.block)].first - first;
+            const Index offset = blockOfBranch(branch).first - first;
             if (below[k] < 0)
             {
                 for (Index i = branch.first; i < branch.end; ++i)
@@ -191,7 +261,7 @@ Index BisectAndInvIter::bisectRange(Index first, Index last, double *lower, doub
                 continue;
             }
             // Index i goes up if the count at the midpoint is at most i, down otherwise.
-            const double middle = branch.low + 0.5 * (branch.high - branch.low);
+            const double middle = middleOf(branch);
             const Index split = std::clamp(below[k], branch.first, branch.end);
             if (branch.first < split)
             {

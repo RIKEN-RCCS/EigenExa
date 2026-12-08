@@ -66,7 +66,10 @@
  * split into contiguous ranges over the processes; each process bisects
  * the tree of its range level by level, its threads over the midpoints of a
  * level (all blocks at once); the brackets of all n positions are gathered
- * on every process.
+ * on every process. The midpoints of a level are counted kCountBatch at a
+ * time (PentadiagonalKernels::countBatch, S12b) where so many lie in one
+ * block, the rest one by one; countBatch gives count's counts, so which
+ * midpoints share a batch (which depends on the ranges) does not matter.
  *
  * Within a block, two brackets are identical or disjoint and in order: for
  * i < j, upper_i <= lower_j unless the two brackets are the same. Both
@@ -383,6 +386,16 @@ protected:
     /// The same of quad-double (212 significant bits): 2^-211 (QD's eps_qd).
     static constexpr double kEpsQD = 0x1p-211;
 
+    // ---- The bisection (S3, S12).
+
+    /**
+     * Midpoints of one block counted at once by PentadiagonalKernels::countBatch
+     * (S12b): 8 fills a vector register of AVX-512 and two of AVX2 where the
+     * compiler vectorises the loops over the shifts, and gives the processor
+     * eight independent chains of divisions where it does not.
+     */
+    static constexpr int kCountBatch = 8;
+
     // ---- Grouping and the separated eigenvalues (S4 to S6).
 
     /**
@@ -560,16 +573,22 @@ protected:
         double high = 0.0;
     };
 
+    /// The counts of the bisection on a process (those at the ends of the starting intervals not included).
+    struct BisectionCounts
+    {
+        Index counts = 0;   ///< all
+        Index batched = 0;  ///< of them, those made kCountBatch at a time (S12b)
+    };
+
     /**
      * @brief The brackets of positions first .. last - 1 on this process,
      *        on all its threads, each in its block (after split), by the
      *        bisection tree (see the file comment).
      * @param lower  lower[p - first]: the lower ends (last - first entries).
      * @param upper  upper[p - first]: the upper ends.
-     * @return The number of counts done (those at the ends of the starting
-     *         intervals not included), for the tests and timings.
+     * @return The counts done, for the tests.
      */
-    Index bisectRange(Index first, Index last, double *lower, double *upper) const;
+    BisectionCounts bisectRange(Index first, Index last, double *lower, double *upper) const;
 
     /**
      * @brief The splitting, then the brackets of all n positions into
@@ -820,7 +839,7 @@ protected:
     std::vector<double> m_upper;
 
     /// The counts this process did in bisect (bisectRange's result).
-    Index m_bisectionCounts = 0;
+    BisectionCounts m_bisectionCounts;
 
     /// The runs of all positions, block by block (after group; the same on every process).
     std::vector<Run> m_runs;

@@ -17,6 +17,12 @@ foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
     endforeach()
 endforeach()
 
+# The count of route P, one shift at a time against several (step S12b); a
+# small run is a test (the batched counts must equal the plain ones).
+add_executable(benchmark_count benchmark_count.cpp)
+target_link_libraries(benchmark_count PRIVATE eigenexa_test_support)
+add_test(NAME count_benchmark COMMAND $<TARGET_FILE:benchmark_count> --n 300 --shifts 64 --repeat 1)
+
 # Solver: time (total and per stage), peak memory and accuracy of
 # PentaSolver or the Fortran reference on the deterministic test matrices.
 

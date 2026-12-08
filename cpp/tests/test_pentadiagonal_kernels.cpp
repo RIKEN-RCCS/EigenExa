@@ -11,6 +11,10 @@
  *     the midpoint of every gap wider than 1e3 n eps ||T|| between two
  *     eigenvalues (LAPACK's DSYEVD of the dense T) exactly the number of
  *     eigenvalues below; in double, double-double and quad-double;
+ *  1b. countBatch (S12b) gives count()'s counts: in double at T's
+ *     eigenvalues and the doubles next to them, at the diagonal entries and
+ *     at the shifts of 1, for W = 1, 2, 4, 8; in double-double (W = 4) and
+ *     quad-double (W = 2) at the shifts of 1;
  *  2. factorise and solve, at up to 8 of these midpoints and at -2 ||T||
  *     (well conditioned), right-hand side b from a hash:
  *     - backward error ||b - (T - x I) y||_inf / (||T - x I||_inf ||y||_inf
@@ -53,6 +57,7 @@
 #include <mpi.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -96,6 +101,7 @@ private:
         double inverseDouble = 0.0, inverseDD = 0.0, inverseQD = 0.0;     // in units of eps ||T||
         double apply = 0.0, rayleigh = 0.0;             // in their bounds' units
         int counts = 0, solves = 0;
+        int batchedCounts = 0;
     };
 
     static Worst m_worst;
@@ -187,6 +193,70 @@ private:
         m_worst.counts += static_cast<int>(3 * shifts.size());
         Checks::check(wrong == 0, band.name + ", n = " + std::to_string(n) + ": " + std::to_string(wrong) +
                                       " wrong counts of " + std::to_string(3 * shifts.size()));
+    }
+
+    /**
+     * The counts of countBatch<Real, W> over @p shifts in groups of W (the
+     * last group filled up with its first shift) against count() at every
+     * shift: the number of shifts where they differ.
+     */
+    template <class Real, int W>
+    static int batchDifferences(const Band &band, const std::vector<Real> &shifts, const Real &pivmin)
+    {
+        const std::size_t size = shifts.size();
+        int differ = 0;
+        for (std::size_t start = 0; start < size; start += W)
+        {
+            std::array<Real, W> x;
+            std::array<Index, W> below{};
+            for (std::size_t j = 0; j < x.size(); ++j)
+            {
+                x[j] = shifts[start + j < size ? start + j : start];
+            }
+            Kernels::countBatch<Real, W>(band.view(), x.data(), pivmin, below.data());
+            for (std::size_t j = 0; j < x.size() && start + j < size; ++j)
+            {
+                differ += below[j] != Kernels::count<Real>(band.view(), x[j], pivmin) ? 1 : 0;
+            }
+        }
+        m_worst.batchedCounts += static_cast<int>(size);
+        return differ;
+    }
+
+    /**
+     * countBatch against count (S12b): in double at T's eigenvalues and the
+     * doubles next to them (where a count depends most on the arithmetic),
+     * at the diagonal entries (a first pivot exactly zero) and at the clear
+     * shifts, for W = 1, 2, 4, 8; in double-double (W = 4) and quad-double
+     * (W = 2) at the clear shifts.
+     */
+    static void checkBatchedCounts(const Band &band, double tNorm)
+    {
+        const double pivmin = kEps * kEps * std::max(tNorm, std::numeric_limits<double>::min());
+        std::vector<double> shifts;
+        for (const double lambda : band.lambda)
+        {
+            shifts.push_back(lambda);
+            shifts.push_back(std::nextafter(lambda, -HUGE_VAL));
+            shifts.push_back(std::nextafter(lambda, HUGE_VAL));
+        }
+        shifts.insert(shifts.end(), band.d.begin(), band.d.end());
+        std::vector<DoubleDouble> shiftsDD;
+        std::vector<QuadDouble> shiftsQD;
+        for (const auto &[x, expected] : clearShifts(band, tNorm))
+        {
+            shifts.push_back(x);
+            shiftsDD.emplace_back(x);
+            shiftsQD.emplace_back(x);
+        }
+        int differ = batchDifferences<double, 1>(band, shifts, pivmin);
+        differ += batchDifferences<double, 2>(band, shifts, pivmin);
+        differ += batchDifferences<double, 4>(band, shifts, pivmin);
+        differ += batchDifferences<double, 8>(band, shifts, pivmin);
+        differ += batchDifferences<DoubleDouble, 4>(band, shiftsDD, DoubleDouble(pivmin));
+        differ += batchDifferences<QuadDouble, 2>(band, shiftsQD, QuadDouble(pivmin));
+        Checks::check(differ == 0, band.name + ", n = " + std::to_string(band.n) + ": " + std::to_string(differ) +
+                                       " batched counts differ from count()");
     }
 
     // ---- 2. Solves ------------------------------------------------------------------
@@ -538,6 +608,7 @@ public:
                     const Band band = withOwnEigenvalues(reduced);
                     const double tNorm = norm(band);
                     checkCounts(band, tNorm);
+                    checkBatchedCounts(band, tNorm);
                     checkSolves(band, tNorm);
                     checkInverseIteration(band, tNorm);
                     checkProducts(band, tNorm);
@@ -547,6 +618,7 @@ public:
         }
         if (rank == 0)
         {
+            std::printf("%d batched counts against count() (S12b)\n", m_worst.batchedCounts);
             std::printf("%d counts, %d solves (each in double, double-double and quad-double); worst values:\n",
                         m_worst.counts, m_worst.solves);
             std::printf("  backward error of the solves   %6.2f eps   %6.2f u_dd   %6.2f u_qd   (bounds 16)\n",

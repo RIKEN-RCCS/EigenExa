@@ -466,6 +466,18 @@ Options: `--comm all|col|row`, `--order C|R`, `--sizes N,N,...` (default
 gather,gather_kahan,tree,tree_kahan`, `--omp-region`, `--cbwr`,
 `--allocate`.
 
+`benchmarks/benchmark_count` (built with the tests, one process) times the
+eigenvalue count of B&II's bisection one shift at a time against 2, 4 and
+8 shifts at a time (`countBatch`), in ns per row and shift, and fails if a
+batched count differs. The batched kernel gains mostly where the compiler
+vectorises it, so build with the flags of real runs (e.g.
+`-DCMAKE_CXX_FLAGS=-march=native`):
+
+```sh
+cpp/build/benchmarks/benchmark_count                 # n = 4000, 512 shifts, fastest of 5
+cpp/build/benchmarks/benchmark_count --n 20000 --repeat 9
+```
+
 In your own program, `PentaSolver::Options::logTimings = true` prints the
 stage times of every `solve()` (one `INFO` line from rank 0), and
 `PentaSolver::lastTimings()` returns them.

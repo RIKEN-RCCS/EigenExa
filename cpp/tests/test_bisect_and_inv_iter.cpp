@@ -47,7 +47,10 @@
  *     depend on the numbers of processes and threads (L5);
  *  7. the same bits as bisecting every index on its own (bracketAlone, the
  *     bisection of S3 to S11): the bisection tree (S12a) changes the counts,
- *     not the brackets. The counts per eigenvalue are printed.
+ *     not the brackets. The counts per eigenvalue are printed. Since S12b
+ *     most counts are made kCountBatch at a time (countBatch, tested
+ *     against count in test_pentadiagonal_kernels), the rest one by one:
+ *     the share is printed, and some must have been batched.
  *
  * Grouping (S4, S5: rule 1 alone), on the brackets of every T above, on
  * constructed brackets (no group; one tight group; the glued case, a group
@@ -171,6 +174,7 @@ private:
         double lapack = 0.0;       ///< farthest LAPACK eigenvalue outside its bracket, in units of eps ||T||
         double countsPerEigenvalue = 0.0;
         Index counts = 0;          ///< counts of all cases (all processes)
+        Index batched = 0;         ///< of them, made kCountBatch at a time
         Index eigenvalues = 0;     ///< eigenvalues of all cases
         int cases = 0;
         // S6
@@ -515,9 +519,12 @@ public:
                       " LAPACK eigenvalues farther than 64 eps ||T|| from their brackets");
 
         // The counts of all processes.
-        Index counts = stage.m_bisectionCounts;
+        Index counts = stage.m_bisectionCounts.counts;
+        Index batched = stage.m_bisectionCounts.batched;
         MPI_Allreduce(MPI_IN_PLACE, &counts, 1, MPI_INT64_T, MPI_SUM, grid.comm());
+        MPI_Allreduce(MPI_IN_PLACE, &batched, 1, MPI_INT64_T, MPI_SUM, grid.comm());
         m_worst.counts += counts;
+        m_worst.batched += batched;
         m_worst.eigenvalues += n;
         if (n > 0)
         {
@@ -1157,6 +1164,7 @@ public:
             checkSplitCases();
             checkConstructedCases();
             checkRandomBrackets();
+            Checks::check(m_worst.batched > 0, "no count of the bisection made kCountBatch at a time");
             // The moves of S10b happen on their own (blocks with eigenvalues within a few eps ||T||: deflating,
             // reduced rank 1); they must have run over several rounds, or the test no longer covers them.
             Checks::check(m_worst.orderRounds >= 2, "the moves into the order of the eigenvalues not exercised over "
@@ -1172,6 +1180,9 @@ public:
             std::printf("  counts per eigenvalue            %6.2f on average, %6.2f at most\n",
                         static_cast<double>(m_worst.counts) / static_cast<double>(std::max<Index>(m_worst.eigenvalues, 1)),
                         m_worst.countsPerEigenvalue);
+            std::printf("  counts made %d at a time         %6.1f %%\n", BisectAndInvIter::kCountBatch,
+                        100.0 * static_cast<double>(m_worst.batched) /
+                            static_cast<double>(std::max<Index>(m_worst.counts, 1)));
             std::printf("grouping: %d blocks and sets of brackets checked; the blocks and groups at n = 200:\n",
                         m_groupingCases);
             std::printf("  %-28s %6s %6s %8s %8s\n", "matrix", "blocks", "groups", "in them", "largest");

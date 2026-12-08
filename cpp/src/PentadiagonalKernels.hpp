@@ -10,8 +10,8 @@
  * precision (bisection, starting vectors), in double-double (the Rayleigh
  * quotient iteration) and in quad-double (the 212-bit path, step S8).
  * These are the plain kernels of L4, one shift at a time, written for
- * clarity; batched versions (several shifts at once) follow in step S9 and
- * must give the same bits.
+ * clarity. A batched version (several shifts at once) must give the same
+ * bits; so far there is one, countBatch (step S12b), tested against count.
  *
  * The elimination (Martin and Wilkinson's arrangement, as in their band
  * routines; Murata's bisection uses it close to an eigenvalue, see
@@ -244,6 +244,129 @@ public:
     static Index count(const PentadiagonalBand &band, const Real &x, const Real &pivmin)
     {
         return eliminate<Real>(band, x, pivmin, nullptr);
+    }
+
+    /**
+     * @brief The counts at W shifts at once (L4, step S12b):
+     *        below[s] = count(band, x[s], pivmin) for s = 0 .. W-1, the same
+     *        operations on the same numbers for every shift, so the same
+     *        counts.
+     *
+     * The shifts are interleaved: the rows are brought in one by one as in
+     * eliminate(), and each step of a row (setting it up, the two
+     * eliminations, the sign of the ratio) is a loop over the W shifts. The
+     * W eliminations are independent chains of divisions and products, which
+     * the processor overlaps (and a compiler may vectorise the loops over
+     * the shifts). The branches of eliminate() that depend on the numbers
+     * are selects here, so every shift takes the same path:
+     *  - the exchange with the pivotal row takes the larger entry either
+     *    way;
+     *  - where the pivot is zero, eliminate() skips the elimination; here
+     *    the multiplier is not divided and the eliminated entries are not
+     *    taken (the row keeps its entries, as there);
+     *  - a pivot that is exactly zero is replaced by pivmin.
+     * Every entry is formed by the same expression as in eliminate(), so a
+     * contraction to FMA (D18) is the same in both.
+     */
+    template <class Real, int W>
+    static void countBatch(const PentadiagonalBand &band, const Real *x, const Real &pivmin, Index *below)
+    {
+        const Index n = band.n;
+        const Real zero(0.0);
+        // The pivotal rows r-2, r-1 and r, at index (row mod 3); entry c for shift s at [c][s]; zero before row 0.
+        Real pivotal[3][5][W];
+        for (auto &pivotalRow : pivotal)
+        {
+            for (auto &entry : pivotalRow)
+            {
+                for (Real &value : entry)
+                {
+                    value = zero;
+                }
+            }
+        }
+        Index counts[W] = {};
+        for (Index r = 0; r < n; ++r)
+        {
+            Real (*rowMinus2)[W] = pivotal[(r + 1) % 3];
+            Real (*rowMinus1)[W] = pivotal[(r + 2) % 3];
+            // Row r of T - x_s I, columns r-2 .. r+4 (the last two are fill-in), and whether det_r / det_{r-1} < 0,
+            // first the old pivots' signs. As an int, 1 or 0, changed by ^= static_cast<int>(...): GCC 13 does not
+            // vectorise the loops with a bool, nor with ^= (exchange ? 1 : 0) (benchmark_count shows it).
+            const Real left2(r >= 2 ? band.f[r - 2] : 0.0);
+            const Real left1(r >= 1 ? band.e[r - 1] : 0.0);
+            const Real diagonal(band.d[r]);
+            const Real right1(band.e[r]);
+            const Real right2(band.f[r]);
+            Real row[7][W];
+            int negativeRatio[W];
+            for (int s = 0; s < W; ++s)
+            {
+                row[0][s] = left2;
+                row[1][s] = left1;
+                row[2][s] = diagonal - x[s];
+                row[3][s] = right1;
+                row[4][s] = right2;
+                row[5][s] = zero;
+                row[6][s] = zero;
+                negativeRatio[s] = (rowMinus1[0][s] < zero) != (rowMinus2[0][s] < zero);
+            }
+
+            // Eliminate the entry in column r-2 (row[0]) against pivotal row r-2, then the one in column r-1
+            // (row[1]) against pivotal row r-1.
+            for (int k = 0; k < 2; ++k)
+            {
+                if (r < 2 - k)
+                {
+                    continue;
+                }
+                Real (*pivot)[W] = k == 0 ? rowMinus2 : rowMinus1;
+                for (int s = 0; s < W; ++s)
+                {
+                    // After the exchange: the pivotal row, and row r (entries from column r-2+k on).
+                    const bool exchange = magnitude(row[k][s]) > magnitude(pivot[0][s]);
+                    Real larger[5];
+                    Real smaller[5];
+                    for (int c = 0; c < 5; ++c)
+                    {
+                        const Real entry = row[k + c][s];
+                        const Real pivotEntry = pivot[c][s];
+                        larger[c] = exchange ? entry : pivotEntry;
+                        smaller[c] = exchange ? pivotEntry : entry;
+                    }
+                    negativeRatio[s] ^= static_cast<int>(exchange);
+                    const bool nonzero = !(larger[0] == zero);
+                    const Real m = nonzero ? smaller[0] / larger[0] : zero;
+                    row[k][s] = smaller[0];
+                    for (int c = 1; c < 5; ++c)
+                    {
+                        const Real eliminated = smaller[c] - m * larger[c];
+                        row[k + c][s] = nonzero ? eliminated : smaller[c];
+                    }
+                    for (int c = 0; c < 5; ++c)
+                    {
+                        pivot[c][s] = larger[c];
+                    }
+                }
+            }
+
+            Real (*current)[W] = pivotal[r % 3];
+            for (int s = 0; s < W; ++s)
+            {
+                row[2][s] = row[2][s] == zero ? pivmin : row[2][s];
+                const int oldSigns = (rowMinus1[0][s] < zero) != (rowMinus2[0][s] < zero);
+                const int newSign = row[2][s] < zero;
+                counts[s] += (negativeRatio[s] ^ oldSigns) ^ newSign;
+                for (int c = 0; c < 5; ++c)
+                {
+                    current[c][s] = row[2 + c][s];
+                }
+            }
+        }
+        for (int s = 0; s < W; ++s)
+        {
+            below[s] = counts[s];
+        }
     }
 
     /// The factors of T - x I into @p factors; returns the count as eliminate().
