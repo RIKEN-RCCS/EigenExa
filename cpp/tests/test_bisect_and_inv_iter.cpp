@@ -87,6 +87,12 @@
  *  - assign() (Q31, checkAssignment): every item and every process served,
  *    a process's share of a round bounded, the rounds balanced up to the
  *    largest item;
+ *  - the memo of counts (S12c; all groups in 212 bits, rank 0): every
+ *    position of a group isolated with one memo for all positions in order
+ *    and with a fresh memo gives the same bits, and the counts made plus
+ *    those taken from the memo are the same both ways (a fresh memo serves
+ *    points that one isolation reaches twice); the share taken from the
+ *    shared memo is printed, and some must have been;
  *  - the same bits, Z and w, as the stage on one process (MPI_COMM_SELF)
  *    with one thread (L10), and the same digests (Digest::ofDistributedMatrix
  *    of Z on the grid, Digest::ofDoubles of w). Rank 0 prints a digest of
@@ -189,6 +195,9 @@ private:
         Index largestRound = 0;    ///< the most vectors one process computed in one round
         // S10b
         Index orderRounds = 0;     ///< the most rounds of the moves into the order of the eigenvalues
+        // S12c
+        Index isolationCounts = 0; ///< counts of the isolations, made or taken from a memo (rank 0)
+        Index sharedCounts = 0;    ///< of them, taken from the memo when one memo serves all positions in order
         // S8, S9
         Paths free;                ///< the paths chosen by the stage
         Paths all212;              ///< all groups in 212 bits
@@ -766,6 +775,34 @@ public:
         Checks::check(groups.unconverged == 0, where + ": " + std::to_string(groups.unconverged) +
                                                    " vectors in 212 bits did not reach their residual");
 
+        // The memo of counts (S12c): every position of a group isolated with one memo for all, in order, and with a
+        // fresh one: the same bits. Rank 0, all groups in 212 bits, not for the adversarial matrices (their time).
+        if (!blockPath && !m_adversarial && grid.rank() == 0)
+        {
+            CountMemo shared;
+            GroupStatistics withShared, alone;
+            int differ = 0;
+            for (const Run &run : stage.m_runs)
+            {
+                for (Index p = run.first; run.size() > 1 && p < run.end; ++p)
+                {
+                    CountMemo fresh;
+                    const Isolation a = stage.isolate(p, shared, withShared);
+                    const Isolation b = stage.isolate(p, fresh, alone);
+                    const bool same = Checks::sameBits(a.lo.x, b.lo.x, 4) && Checks::sameBits(a.hi.x, b.hi.x, 4) &&
+                                      Checks::sameBits(a.distance, b.distance) && a.isolated == b.isolated;
+                    differ += same ? 0 : 1;
+                }
+            }
+            Checks::check(differ == 0, where + ": " + std::to_string(differ) +
+                                           " isolations differ with a shared memo of counts from a fresh one");
+            Checks::check(withShared.countsDD + withShared.countsQD + withShared.countsShared ==
+                              alone.countsDD + alone.countsQD + alone.countsShared,
+                          where + ": the isolations with a shared memo made other counts than with fresh ones");
+            m_worst.isolationCounts += alone.countsDD + alone.countsQD + alone.countsShared;
+            m_worst.sharedCounts += withShared.countsShared;
+        }
+
         // The order (S10b): w ascends with the column, equal eigenvalues in the order of their positions.
         std::vector<Index> positionOf(static_cast<std::size_t>(n));
         for (Index p = 0; p < n; ++p)
@@ -1165,6 +1202,8 @@ public:
             checkConstructedCases();
             checkRandomBrackets();
             Checks::check(m_worst.batched > 0, "no count of the bisection made kCountBatch at a time");
+            Checks::check(m_rank != 0 || m_worst.sharedCounts > 0,
+                          "no count of the isolations taken from a shared memo (rank 0 checks the memo)");
             // The moves of S10b happen on their own (blocks with eigenvalues within a few eps ||T||: deflating,
             // reduced rank 1); they must have run over several rounds, or the test no longer covers them.
             Checks::check(m_worst.orderRounds >= 2, "the moves into the order of the eigenvalues not exercised over "
@@ -1180,6 +1219,10 @@ public:
             std::printf("  counts per eigenvalue            %6.2f on average, %6.2f at most\n",
                         static_cast<double>(m_worst.counts) / static_cast<double>(std::max<Index>(m_worst.eigenvalues, 1)),
                         m_worst.countsPerEigenvalue);
+            std::printf("  isolations: counts shared by a memo %6.1f %% (%lld of %lld)\n",
+                        100.0 * static_cast<double>(m_worst.sharedCounts) /
+                            static_cast<double>(std::max<Index>(m_worst.isolationCounts, 1)),
+                        static_cast<long long>(m_worst.sharedCounts), static_cast<long long>(m_worst.isolationCounts));
             std::printf("  counts made %d at a time         %6.1f %%\n", BisectAndInvIter::kCountBatch,
                         100.0 * static_cast<double>(m_worst.batched) /
                             static_cast<double>(std::max<Index>(m_worst.counts, 1)));

@@ -162,7 +162,9 @@
  *    test failed).
  * The interval is a function of T and p alone: no other position's work
  * enters (L10), and no gather is needed (L15 planned rounds with gathers;
- * the margin test makes them unnecessary). Below kIsolationFloor ||B||
+ * the margin test makes them unnecessary). Counts made for an earlier
+ * position on the same thread are taken from its CountMemo instead of
+ * being made again (S12c): the same counts, fewer of them. Below kIsolationFloor ||B||
  * (2^-154 ||B||, a quarter of quad-double's grouping gap) a position that is
  * not isolated belongs to the safety net (below). Exact double eigenvalues
  * occur: a pentadiagonal T with f != 0 can have eigenvalues of multiplicity
@@ -232,10 +234,13 @@
  *  2. Items. The work is cut into items of consecutive positions, computed
  *     on one thread each: a separated eigenvalue, a position of the 212-bit
  *     path, a sub-group of the net, a group of the block path.
- *  3. Isolations. The positions of the 212-bit path are dealt round-robin
- *     (position k of them to process k mod p); the isolations are gathered
- *     on every process (ten doubles each), which then all build the same
- *     sub-groups of the net (L5).
+ *  3. Isolations (S12c, Q32). The positions of the 212-bit path, in their
+ *     order, are cut into p contiguous ranges of equal size (+-1), one per
+ *     process, so that a cluster's positions mostly lie on one process and
+ *     share their counts (CountMemo); the threads take chunks of
+ *     kIsolationChunk positions. The isolations are gathered on every
+ *     process (ten doubles each), which then all build the same sub-groups
+ *     of the net (L5).
  *  4. Rounds (Q31). The items, in the order of their positions, are cut
  *     into rounds of about p kExchangeBatch vectors (an item that would
  *     exceed it opens the next round). Within a round, the items in the
@@ -295,8 +300,11 @@
 
 #include <mpi.h>
 
+#include <array>
+#include <compare>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -337,6 +345,7 @@ public:
     {
         Index vectors = 0;
         Index countsDD = 0, countsQD = 0;      ///< counts in double-double and quad-double
+        Index countsShared = 0;                ///< counts of the isolations taken from a CountMemo (S12c)
         Index widenings = 0;                   ///< intervals widened for the counts of a more precise type
         Index factorisationsDD = 0, solvesDD = 0;
         Index products = 0;                    ///< T x with rho and the residual in quad-double
@@ -486,6 +495,10 @@ protected:
     static constexpr Index kExchangeBatch = 64;
     /// An isolation travels as this many doubles: lo and hi (four each), the distance, isolated (1 or 0).
     static constexpr Index kIsolationDoubles = 10;
+    /// Positions a thread isolates in a row with one CountMemo (S12c): neighbours in a cluster share their counts.
+    static constexpr Index kIsolationChunk = 32;
+    /// A thread's CountMemo is emptied before the next position once it holds more points (about 0.5 MB).
+    static constexpr std::size_t kCountMemoLimit = 4096;
     /// A process takes items of a round while it holds fewer than this times kExchangeBatch of its vectors (Q31).
     static constexpr Index kRoundShare = 2;
     // The estimated cost of a vector per row of its block, by path, relative to a separated eigenvalue, to balance
@@ -636,8 +649,32 @@ protected:
         bool isolated = false;   ///< false: not isolated above kIsolationFloor ||B|| (the safety net, S8b)
     };
 
-    /// The isolation of position @p p (in a group; after group; see the file comment).
-    Isolation isolate(Index p, GroupStatistics &statistics) const;
+    /// A point counted by an isolation: its block, the type of the count, the point (a double-double in x[0 .. 1]).
+    struct CountPoint
+    {
+        Index block = 0;
+        bool quad = false;  ///< counted in quad-double, otherwise in double-double
+        std::array<double, 4> x{};
+
+        auto operator<=>(const CountPoint &) const = default;
+    };
+
+    /**
+     * The counts of the isolations a thread did (S12c, Q32): count(x) is a
+     * function of the block, the type and x, so a count taken from here is
+     * the one isolate() would have made, and the isolations do not depend
+     * on what the memo holds. Neighbours in a cluster share most of their
+     * counts (the points of their bisection above the level where they part,
+     * and the ends of the margin test).
+     */
+    using CountMemo = std::map<CountPoint, Index>;
+
+    /**
+     * @brief The isolation of position @p p (in a group; after group; see the
+     *        file comment), with the counts of @p memo, to which its own are
+     *        added.
+     */
+    Isolation isolate(Index p, CountMemo &memo, GroupStatistics &statistics) const;
 
     /**
      * @brief The vector of position @p p of a group, isolated in

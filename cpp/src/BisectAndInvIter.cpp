@@ -502,6 +502,7 @@ void BisectAndInvIter::GroupStatistics::add(const GroupStatistics &other)
     vectors += other.vectors;
     countsDD += other.countsDD;
     countsQD += other.countsQD;
+    countsShared += other.countsShared;
     widenings += other.widenings;
     factorisationsDD += other.factorisationsDD;
     solvesDD += other.solvesDD;
@@ -717,9 +718,10 @@ void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupS
     statistics.blockSteps = std::max(statistics.blockSteps, steps);
 }
 
-BisectAndInvIter::Isolation BisectAndInvIter::isolate(Index p, GroupStatistics &statistics) const
+BisectAndInvIter::Isolation BisectAndInvIter::isolate(Index p, CountMemo &memo, GroupStatistics &statistics) const
 {
-    const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
+    const Index blockIndex = blockOf(p);
+    const Block &block = m_blocks[static_cast<std::size_t>(blockIndex)];
     const PentadiagonalBand band = blockBand(block);
     const Index i = p - block.first;
     const double norm = block.start.norm;
@@ -727,19 +729,40 @@ BisectAndInvIter::Isolation BisectAndInvIter::isolate(Index p, GroupStatistics &
     const QuadDouble pivminQD(countPivmin(kEpsQD, norm));
     const QuadDouble limit(kIsolationLimit * norm);
     const QuadDouble floor(kIsolationFloor * norm);
+    if (memo.size() > kCountMemoLimit)
+    {
+        memo.clear();
+    }
 
     // The count at x in the current precision; in double-double at x rounded to a double-double, which then is x.
+    // From the memo if counted before, otherwise counted and added to it.
     bool quad = false;
     const auto count = [&](QuadDouble &x) {
+        const DoubleDouble rounded = x.toDoubleDouble();
+        if (!quad)
+        {
+            x = QuadDouble(rounded);
+        }
+        const CountPoint point{.block = blockIndex, .quad = quad, .x = {x.x[0], x.x[1], x.x[2], x.x[3]}};
+        const auto found = memo.find(point);
+        if (found != memo.end())
+        {
+            ++statistics.countsShared;
+            return found->second;
+        }
+        Index below = 0;
         if (quad)
         {
             ++statistics.countsQD;
-            return PentadiagonalKernels::count<QuadDouble>(band, x, pivminQD);
+            below = PentadiagonalKernels::count<QuadDouble>(band, x, pivminQD);
         }
-        const DoubleDouble rounded = x.toDoubleDouble();
-        x = QuadDouble(rounded);
-        ++statistics.countsDD;
-        return PentadiagonalKernels::count<DoubleDouble>(band, rounded, pivminDD);
+        else
+        {
+            ++statistics.countsDD;
+            below = PentadiagonalKernels::count<DoubleDouble>(band, rounded, pivminDD);
+        }
+        memo.emplace(point, below);
+        return below;
     };
     // Counts at both ends; widen by w, 2 w, 4 w, ... until count(lo) <= i < count(hi) in this precision.
     QuadDouble lo(m_lower[static_cast<std::size_t>(p)]), hi(m_upper[static_cast<std::size_t>(p)]);
@@ -983,16 +1006,16 @@ void BisectAndInvIter::groupVector(Index p, const Isolation &isolation, double *
         }
     }
 
-    // The vector normalised in quad-double, rounded to double.
+    // The vector normalised in quad-double (by the reciprocal of its length: one division, S12c), rounded to double.
     QuadDouble xx(0.0);
     for (const QuadDouble &value : x)
     {
         xx += value * value;
     }
-    const QuadDouble length = QuadDouble::sqrt(xx);
+    const QuadDouble reciprocal = QuadDouble(1.0) / QuadDouble::sqrt(xx);
     for (Index k = 0; k < n; ++k)
     {
-        z[k] = (x[static_cast<std::size_t>(k)] / length).toDouble();
+        z[k] = (x[static_cast<std::size_t>(k)] * reciprocal).toDouble();
     }
     w = rho.toDouble();
     ++statistics.vectors;
@@ -1267,7 +1290,7 @@ void BisectAndInvIter::Statistics::reduce(MPI_Comm comm)
                            &groups.products,           &groups.factorisationsQD, &groups.quadDoubleVectors,
                            &groups.unconverged,        &groups.notIsolated,      &groups.nets,
                            &groups.netVectors,         &groups.absorbed,         &groups.blockGroups,
-                           &groups.blockVectors};
+                           &groups.blockVectors,       &groups.countsShared};
     Index *const largest[] = {&groups.largestNet, &groups.largestBlock, &largestRound};
     int *const most[] = {&separated.mostSteps, &groups.mostSteps, &groups.netSteps, &groups.blockSteps};
 
@@ -1457,20 +1480,25 @@ std::vector<BisectAndInvIter::Item> BisectAndInvIter::plan(std::vector<Isolation
         }
     }
 
-    // The positions are dealt round-robin (Q31); each process isolates its own, packed by process, in the order of
-    // the positions.
+    // The positions are cut into contiguous ranges, one per process, of equal size up to one (S12c, Q32): process q
+    // takes q count / p .. (q + 1) count / p - 1. Each isolates its own, packed by process, in the order of the
+    // positions.
     const auto count = static_cast<Index>(positions.size());
     std::vector<int> owners(static_cast<std::size_t>(count));
     std::vector<Index> counts(static_cast<std::size_t>(processes), 0);
     std::vector<Index> mine;
-    for (Index k = 0; k < count; ++k)
+    for (int q = 0; q < processes; ++q)
     {
-        const auto process = static_cast<int>(k % processes);
-        owners[static_cast<std::size_t>(k)] = process;
-        counts[static_cast<std::size_t>(process)] += kIsolationDoubles;
-        if (process == me)
+        const Index first = q * count / processes;
+        const Index end = (q + 1) * count / processes;
+        for (Index k = first; k < end; ++k)
         {
-            mine.push_back(k);
+            owners[static_cast<std::size_t>(k)] = q;
+            counts[static_cast<std::size_t>(q)] += kIsolationDoubles;
+            if (q == me)
+            {
+                mine.push_back(k);
+            }
         }
     }
     std::vector<Index> displacements(static_cast<std::size_t>(processes), 0);
@@ -1481,21 +1509,26 @@ std::vector<BisectAndInvIter::Item> BisectAndInvIter::plan(std::vector<Isolation
     }
     const auto mineCount = static_cast<Index>(mine.size());
     std::vector<double> packed(static_cast<std::size_t>(mineCount * kIsolationDoubles));
-#pragma omp parallel for schedule(dynamic)
-    for (Index m = 0; m < mineCount; ++m)
+    // The threads take chunks of kIsolationChunk consecutive positions, each thread with its memo of counts.
+#pragma omp parallel
     {
+        CountMemo memo;
         GroupStatistics statistics;
-        const Isolation isolation =
-            isolate(positions[static_cast<std::size_t>(mine[static_cast<std::size_t>(m)])], statistics);
-        statistics.notIsolated += isolation.isolated ? 0 : 1;
-        double *values = &packed[static_cast<std::size_t>(m * kIsolationDoubles)];
-        for (int c = 0; c < 4; ++c)
+#pragma omp for schedule(dynamic, kIsolationChunk)
+        for (Index m = 0; m < mineCount; ++m)
         {
-            values[c] = isolation.lo.x[c];
-            values[4 + c] = isolation.hi.x[c];
+            const Isolation isolation =
+                isolate(positions[static_cast<std::size_t>(mine[static_cast<std::size_t>(m)])], memo, statistics);
+            statistics.notIsolated += isolation.isolated ? 0 : 1;
+            double *values = &packed[static_cast<std::size_t>(m * kIsolationDoubles)];
+            for (int c = 0; c < 4; ++c)
+            {
+                values[c] = isolation.lo.x[c];
+                values[4 + c] = isolation.hi.x[c];
+            }
+            values[8] = isolation.distance;
+            values[9] = isolation.isolated ? 1.0 : 0.0;
         }
-        values[8] = isolation.distance;
-        values[9] = isolation.isolated ? 1.0 : 0.0;
 #pragma omp critical(BisectAndInvIterPlan)
         work.add(statistics);
     }
@@ -1968,18 +2001,19 @@ std::string BisectAndInvIter::Statistics::describe() const
     const auto perVector = [](Index work, Index vectors) {
         return vectors > 0 ? static_cast<double>(work) / static_cast<double>(vectors) : 0.0;
     };
-    char line[512];
+    char line[640];
     std::snprintf(line, sizeof(line),
                   "%lld blocks; %lld separated eigenvalues (%.1f double-double steps per vector); 212-bit path %lld "
-                  "vectors (%.1f + %.1f counts in double-double + quad-double per vector, %lld by quad-double "
-                  "Rayleigh quotients), safety net %lld sub-groups (%lld vectors, largest %lld, %lld absorbed); block "
-                  "path %lld groups (%lld vectors, largest %lld); %lld items in %lld rounds (%lld vectors in one "
+                  "vectors (%.1f + %.1f counts in double-double + quad-double per vector, %.1f more shared, %lld by "
+                  "quad-double Rayleigh quotients), safety net %lld sub-groups (%lld vectors, largest %lld, %lld "
+                  "absorbed); block path %lld groups (%lld vectors, largest %lld); %lld items in %lld rounds (%lld vectors in one "
                   "round at most); %lld columns moved into the order in %lld rounds",
                   static_cast<long long>(blocks), static_cast<long long>(separated.vectors),
                   perVector(separated.steps, separated.vectors), static_cast<long long>(groups.vectors),
                   perVector(groups.countsDD, groups.vectors), perVector(groups.countsQD, groups.vectors),
-                  static_cast<long long>(groups.quadDoubleVectors), static_cast<long long>(groups.nets),
-                  static_cast<long long>(groups.netVectors), static_cast<long long>(groups.largestNet),
+                  perVector(groups.countsShared, groups.vectors), static_cast<long long>(groups.quadDoubleVectors),
+                  static_cast<long long>(groups.nets), static_cast<long long>(groups.netVectors),
+                  static_cast<long long>(groups.largestNet),
                   static_cast<long long>(groups.absorbed), static_cast<long long>(groups.blockGroups),
                   static_cast<long long>(groups.blockVectors), static_cast<long long>(groups.largestBlock),
                   static_cast<long long>(items), static_cast<long long>(rounds), static_cast<long long>(largestRound),
