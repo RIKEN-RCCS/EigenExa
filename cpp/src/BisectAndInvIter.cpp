@@ -135,45 +135,76 @@ double BisectAndInvIter::bracketWidth(double norm)
     return 2.0 * kEps * norm;
 }
 
-Index BisectAndInvIter::bracket(const PentadiagonalBand &band, const Interval &start, Index i, double &lower,
-                                double &upper)
-{
-    const double pivmin = countPivmin(kEps, start.norm);
-    const double width = bracketWidth(start.norm);
-    Index counts = 0;
-    // Invariant: count(low) <= i < count(high).
-    double low = start.low;
-    double high = start.high;
-    while (high - low > width)
-    {
-        const double middle = low + 0.5 * (high - low);
-        if (!(low < middle && middle < high))
-        {
-            break;  // no double between low and high (B = 0)
-        }
-        ++counts;
-        if (PentadiagonalKernels::count<double>(band, middle, pivmin) <= i)
-        {
-            low = middle;
-        }
-        else
-        {
-            high = middle;
-        }
-    }
-    lower = low;
-    upper = high;
-    return counts;
-}
-
 Index BisectAndInvIter::bisectRange(Index first, Index last, double *lower, double *upper) const
 {
-    Index counts = 0;
-#pragma omp parallel for schedule(static) reduction(+ : counts)
-    for (Index p = first; p < last; ++p)
+    // The roots: the starting interval of every block, with its indices among first .. last - 1.
+    std::vector<Branch> level, next;
+    for (Index b = 0; b < static_cast<Index>(m_blocks.size()); ++b)
     {
-        const Block &block = m_blocks[static_cast<std::size_t>(blockOf(p))];
-        counts += bracket(blockBand(block), block.start, p - block.first, lower[p - first], upper[p - first]);
+        const Block &block = m_blocks[static_cast<std::size_t>(b)];
+        const Index begin = std::max(first, block.first);
+        const Index end = std::min(last, block.end);
+        if (begin < end)
+        {
+            level.push_back({.block = b,
+                             .first = begin - block.first,
+                             .end = end - block.first,
+                             .low = block.start.low,
+                             .high = block.start.high});
+        }
+    }
+
+    // Level by level: the count at the midpoint of every interval that is not final (-1 for a final one), then
+    // the split, in the order of the intervals.
+    Index counts = 0;
+    std::vector<Index> below;
+    while (!level.empty())
+    {
+        below.assign(level.size(), -1);
+#pragma omp parallel for schedule(dynamic) reduction(+ : counts)
+        for (std::size_t k = 0; k < level.size(); ++k)
+        {
+            const Branch &branch = level[k];
+            const Block &block = m_blocks[static_cast<std::size_t>(branch.block)];
+            const double middle = branch.low + 0.5 * (branch.high - branch.low);
+            // Final at 2 eps ||B||, or where no double lies between the ends (B = 0).
+            if (branch.high - branch.low > bracketWidth(block.start.norm) && branch.low < middle &&
+                middle < branch.high)
+            {
+                below[k] = PentadiagonalKernels::count<double>(blockBand(block), middle,
+                                                               countPivmin(kEps, block.start.norm));
+                ++counts;
+            }
+        }
+        next.clear();
+        for (std::size_t k = 0; k < level.size(); ++k)
+        {
+            const Branch &branch = level[k];
+            const Index offset = m_blocks[static_cast<std::size_t>(branch.block)].first - first;
+            if (below[k] < 0)
+            {
+                for (Index i = branch.first; i < branch.end; ++i)
+                {
+                    lower[offset + i] = branch.low;
+                    upper[offset + i] = branch.high;
+                }
+                continue;
+            }
+            // Index i goes up if the count at the midpoint is at most i, down otherwise.
+            const double middle = branch.low + 0.5 * (branch.high - branch.low);
+            const Index split = std::clamp(below[k], branch.first, branch.end);
+            if (branch.first < split)
+            {
+                next.push_back({.block = branch.block, .first = branch.first, .end = split, .low = branch.low,
+                                .high = middle});
+            }
+            if (split < branch.end)
+            {
+                next.push_back({.block = branch.block, .first = split, .end = branch.end, .low = middle,
+                                .high = branch.high});
+            }
+        }
+        level.swap(next);
     }
     return counts;
 }

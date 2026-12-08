@@ -40,7 +40,18 @@
  *    (only for B = 0, where the width 0 is never reached). ||B|| is the
  *    larger magnitude of the ends of Gershgorin's interval: at least the
  *    spectral radius, at most the largest row sum of |B|. About
- *    log2(1 / eps) + 1 = 53 counts per eigenvalue.
+ *    log2(1 / eps) + 1 = 53 midpoints per eigenvalue.
+ *  - The bisection tree (S12a). Every index of a block bisects the same
+ *    intervals as long as they hold it (the midpoints follow from the
+ *    starting interval), so the counts are made per interval, not per
+ *    index: an interval with the indices first .. end - 1 counts its
+ *    midpoint once, then splits into the interval below it (the indices
+ *    below the count) and the one above (the others); an interval that is
+ *    final gives its ends to all its indices. The brackets are those of
+ *    bisecting each index on its own, bit for bit; the counts are fewer:
+ *    the first log2(n) levels are shared by all indices of a block, and a
+ *    cluster shares the levels until it splits (about 53 - log2(n) counts
+ *    per eigenvalue for a spread spectrum).
  *  - pivmin, which replaces a pivot that is exactly zero, is eps^2 ||B||
  *    (at least the smallest normal double), as in the prototype: for a count
  *    any tiny value will do.
@@ -52,8 +63,10 @@
  * processes and threads (the property of decision L5): the splitting is a
  * function of T, the midpoints follow from the block's starting interval by
  * the same operations, and count(x) is a function of x. The positions are
- * split into contiguous ranges over the processes and over the threads of
- * each, and the brackets of all n positions are gathered on every process.
+ * split into contiguous ranges over the processes; each process bisects
+ * the tree of its range level by level, its threads over the midpoints of a
+ * level (all blocks at once); the brackets of all n positions are gathered
+ * on every process.
  *
  * Within a block, two brackets are identical or disjoint and in order: for
  * i < j, upper_i <= lower_j unless the two brackets are the same. Both
@@ -537,17 +550,20 @@ protected:
     /// The width at which a bracket is final: 2 eps ||B||.
     static double bracketWidth(double norm);
 
-    /**
-     * @brief The bracket of eigenvalue i of the band B, which starts in
-     *        @p start (startInterval(B); see the file comment).
-     * @return The number of counts done.
-     */
-    static Index bracket(const PentadiagonalBand &band, const Interval &start, Index i, double &lower,
-                         double &upper);
+    /// An interval of the bisection tree (S12a): it holds the indices first .. end - 1 of block `block`.
+    struct Branch
+    {
+        Index block = 0;
+        Index first = 0;
+        Index end = 0;
+        double low = 0.0;
+        double high = 0.0;
+    };
 
     /**
      * @brief The brackets of positions first .. last - 1 on this process,
-     *        on all its threads, each in its block (after split).
+     *        on all its threads, each in its block (after split), by the
+     *        bisection tree (see the file comment).
      * @param lower  lower[p - first]: the lower ends (last - first entries).
      * @param upper  upper[p - first]: the upper ends.
      * @return The number of counts done (those at the ends of the starting

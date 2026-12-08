@@ -44,7 +44,10 @@
  *     splitting changes T by about 2 eps ||T||;
  *  6. the same bits as the brackets of all positions computed on this
  *     process alone with one thread (bisectRange): the brackets do not
- *     depend on the numbers of processes and threads (L5).
+ *     depend on the numbers of processes and threads (L5);
+ *  7. the same bits as bisecting every index on its own (bracketAlone, the
+ *     bisection of S3 to S11): the bisection tree (S12a) changes the counts,
+ *     not the brackets. The counts per eigenvalue are printed.
  *
  * Grouping (S4, S5: rule 1 alone), on the brackets of every T above, on
  * constructed brackets (no group; one tight group; the glued case, a group
@@ -338,6 +341,39 @@ public:
     // ---- S3. Bisection, and S4, S5 on its brackets -----------------------------------------
 
     /// The splitting, the checks 1 to 6 of the bisection for one T on @p grid, then the grouping on its brackets.
+    /**
+     * The bracket of eigenvalue @p i of the band @p band (starting interval
+     * @p start), by bisecting it alone: the definition of the brackets (S3)
+     * that the bisection tree of S12a reproduces.
+     */
+    static void bracketAlone(const PentadiagonalBand &band, const Interval &start, Index i, double &lower,
+                             double &upper)
+    {
+        const double pivmin = countPivmin(kEps, start.norm);
+        const double width = bracketWidth(start.norm);
+        // Invariant: count(low) <= i < count(high).
+        double low = start.low;
+        double high = start.high;
+        while (high - low > width)
+        {
+            const double middle = low + 0.5 * (high - low);
+            if (!(low < middle && middle < high))
+            {
+                break;  // no double between low and high (B = 0)
+            }
+            if (PentadiagonalKernels::count<double>(band, middle, pivmin) <= i)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        lower = low;
+        upper = high;
+    }
+
     static void checkBand(const ProcessGrid &grid, const Band &band, const std::string &where)
     {
         const Index n = band.n;
@@ -364,6 +400,20 @@ public:
         omp_set_num_threads(threads);
         Checks::check(Checks::sameBits(lower, lowerAlone) && Checks::sameBits(upper, upperAlone),
                       where + ": brackets differ from those on one process with one thread");
+
+        // 7. The same bits as bisecting every index on its own.
+        std::vector<double> lowerEach(static_cast<std::size_t>(n));
+        std::vector<double> upperEach(static_cast<std::size_t>(n));
+        for (const Block &block : stage.m_blocks)
+        {
+            for (Index p = block.first; p < block.end; ++p)
+            {
+                bracketAlone(stage.blockBand(block), block.start, p - block.first,
+                             lowerEach[static_cast<std::size_t>(p)], upperEach[static_cast<std::size_t>(p)]);
+            }
+        }
+        Checks::check(Checks::sameBits(lower, lowerEach) && Checks::sameBits(upper, upperEach),
+                      where + ": the bisection tree's brackets differ from bisecting each index on its own");
 
         int uncertified = 0, wide = 0, disordered = 0, inexact = 0;
         for (const Block &block : stage.m_blocks)
