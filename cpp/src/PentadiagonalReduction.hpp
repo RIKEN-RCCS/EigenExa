@@ -92,6 +92,17 @@ protected:
      * that H_k = I - u_k u_k^T / beta_k.
      */
     double m_c[4] = {0.0, 0.0, 0.0, 0.0};
+    /// C12: a squared norm of a pair's vector at most this counts as zero: (eps max |a_ij|)^2, set by reduce().
+    double m_negligible = 0.0;
+    /**
+     * C12: whether the last pair was dependent (a vector counted as zero or
+     * dependent, or the first pass's s22 was not positive). Only for such a
+     * pair can the result differ from the reference's (which decides by
+     * exact zeros and takes sqrt of a negative s22); the lockstep test
+     * compares the others bit for bit. m_dependentPairs counts them.
+     */
+    bool m_pairDependent = false;
+    Index m_dependentPairs = 0;
 
     /// Copies the reflectors from the row to the column distribution.
     VectorRedistribution m_redistribution;
@@ -182,23 +193,35 @@ protected:
      *     0 (each process scales by its local maximum, sums over the grid
      *     column) and broadcast along the grid row; a modified Cholesky
      *     factorisation [1 0; s12 1] diag(s11, s22) [1 s12; 0 1] and the
-     *     columns made orthogonal (u_0 := u_0 - s12 u_1, or zero where s11 or
-     *     s22 is 0); r12 accumulates s12. If the final s22 is negative
-     *     (rounding residue of a rank-deficient pair), u_0 := 0 and the
-     *     second reflector is dropped (D23; the reference takes
-     *     sqrt(s22) = NaN there);
+     *     columns made orthogonal (u_0 := u_0 - s12 u_1); r12 accumulates
+     *     s12. The rules for dependent pairs (C12, replacing D23 and the
+     *     reference's tests for exact zeros):
+     *     - u_1 counts as zero if t11 <= m_negligible = (eps max |a_ij|)^2
+     *       (it is rounding residue); then there is no first reflector, and
+     *       u_0(L - 1) is T's entry (L - 1, column - 1) as it is
+     *       (taken out of u_0 in the first pass);
+     *     - only the second pass decides whether u_0 is dependent: u_0 := 0
+     *       and the second reflector dropped if s22 <= kDependence t22 of
+     *       that pass ("twice is enough": the vector after the first pass
+     *       was rounding residue in the span of u_1) or s22 <=
+     *       m_negligible. The first pass's s22 cancels and decides nothing;
      *  3. the Householder vectors: sigma_1 = -sign(sqrt(s11), u_1(L - 1)),
      *     u_1(L - 1) -= sigma_1, beta_1 = -u_1(L - 1) sigma_1; u_0 corrected
      *     by u_1 (u_0 += sigma_1 u_0(L - 1) / beta_1 u_1); then sigma_0,
      *     beta_0 from u_0(L - 2) the same way; u_0(L - 1) := 0 and
-     *     u_1(L) := 0;
-     *  4. e(column - 1) = sigma_1 r12, e(column) = A(L, column) (the
-     *     element just below the band), e(lde + column - 1) = sigma_0,
-     *     e(lde + column) = sigma_1; m_c = diag(1 / beta_0, 1 / beta_1);
+     *     u_1(L) := 0 (also when u_1 = 0: the reflectors keep to the rows
+     *     0 .. column - 3 and 0 .. column - 2 that the back-transformation
+     *     reads);
+     *  4. e(column - 1) = sigma_1 r12 (or u_0(L - 1) when u_1 = 0),
+     *     e(column) = A(L, column) (the element just below the band),
+     *     e(lde + column - 1) = sigma_0, e(lde + column) = sigma_1;
+     *     m_c = diag(1 / beta_0, 1 / beta_1);
      *  5. u back into the panel columns, and to the column distribution
      *     (m_uy, length L + 1; VectorRedistribution), with zero padding.
      * The reflectors are kept in m_ux, m_uy at the panel slots of the two
-     * columns. The arithmetic is the reference's, operation by operation.
+     * columns. The arithmetic is the reference's, operation by operation;
+     * the results equal the reference's except for dependent pairs
+     * (m_pairDependent).
      */
     void computeReflectors(Index base, Index column, double *e, Index lde);
 
@@ -323,6 +346,9 @@ protected:
     void updateTrailingMatrix(double *a, Index lda, Index base, Index width);
 
 private:
+    /// C12: u0 counts as dependent on u1 if the second pass leaves it below this fraction of its squared norm.
+    static constexpr double kDependence = 0.5;
+
     /**
      * Whether the matrix-vector kernel is the reference's Intel variant
      * (EIGENEXA_REDUCTION_KERNEL; D20): the reference compiles it with Intel

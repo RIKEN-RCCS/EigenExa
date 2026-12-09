@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace EigenExa
@@ -214,6 +215,8 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
     double s22 = 0.0;
     bool mask0 = false;  // the reference's mask(1): s22 != 0
     bool mask1 = false;  // the reference's mask(2): t11 != 0
+    double entryLm1 = 0.0;  // u0(L - 1) when u1 = 0: T(L - 1, column - 1) as it is
+    bool firstPassCancelled = false;  // the first pass's s22 <= 0 (the reference decides differently there)
     for (int pass = 0; pass < 2; ++pass)
     {
         const Index count = pass == 0 ? 8 : 5;
@@ -270,25 +273,46 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
         const double t11 = values[0];
         const double t12 = values[1];
         const double t22 = values[2];
-        if (t11 == 0.0)
+        // C12: u1 counts as zero also when its squared norm is at most m_negligible = (eps max |a_ij|)^2: such a
+        // vector is rounding residue (dropping it changes A by no more than rounding does), and reflecting it
+        // anyway led, step by step, to vectors so small that the scalars overflowed (the all-ones matrix).
+        // NaN compares false: it propagates.
+        if (t11 <= m_negligible)
         {
             mask1 = false;
             s11 = 0.0;
             s12 = 0.0;
             s22 = t22;
+            if (pass == 0)
+            {
+                // C12: u1 = 0, no first reflector, so u0(L - 1) is T's entry (L - 1, column - 1) as it is and
+                // leaves u0, whose reflector then has the rows 0 .. L - 2 like every other.
+                entryLm1 = values[4];
+                const Index rowM1 = ownRow(L - 1);
+                if (rowM1 >= 0)
+                {
+                    ux0[rowM1] = 0.0;
+                }
+                values[4] = 0.0;
+            }
         }
         else
         {
             mask1 = true;
             s11 = t11;
             s12 = t12 / t11;
-            // Two statements, so that no FMA is formed (D18, rule 4): for a
-            // rank-deficient pair, s22 must cancel to exactly 0 as in the
-            // reference, which then drops the second reflector (mask0).
+            // Two statements, so that no FMA is formed (D18, rule 4): s22 as
+            // the reference's, bit for bit.
             const double product = s12 * t12;
             s22 = t22 - product;
         }
-        mask0 = s22 != 0.0;
+        // C12: only the last pass decides whether u0 is dependent on u1, from the Gram matrix of the vectors
+        // after the first pass. The first pass's s22 cancels (it is the remainder of t22 after the projection),
+        // and dropping u0 there lost remainders far above rounding (A0.1c). After the second pass u0 is dropped
+        // only if its norm fell below kDependence times its norm before ("twice is enough": then the vector
+        // after the first pass was rounding residue in the span of u1). NaN compares false: it propagates.
+        mask0 = pass == 0 || !(s22 <= kDependence * t22 || s22 <= m_negligible);
+        firstPassCancelled = firstPassCancelled || (pass == 0 && s22 <= 0.0);
 
         // Multiply by R^-1 from the right.
         if (mask1)
@@ -320,18 +344,8 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
         r12 = r12 + s12;
     }
 
-    // D23: the final s22 is the squared norm of the orthogonalised u0 (no
-    // cancellation left), negative only when u0 is rounding residue of a
-    // rank-deficient pair. The reference takes sqrt(s22) = NaN there; here
-    // the second reflector is dropped, as for s22 = 0. (NaN < 0 is false:
-    // a NaN from the input propagates as in the reference.)
-    if (s22 < 0.0)
-    {
-        std::fill(ux0, ux0 + rows, 0.0);
-        values[3] = 0.0;
-        values[4] = 0.0;
-        mask0 = false;
-    }
+    m_pairDependent = !mask1 || !mask0 || firstPassCancelled;
+    m_dependentPairs += m_pairDependent ? 1 : 0;
 
     // 3. The Householder reflectors.
     const double r0 = std::sqrt(s22);
@@ -372,7 +386,8 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
         values[3] = values[3] - sigma0;
         beta0 = -values[3] * sigma0;
     }
-    if (mask1)
+    // u0(L - 1) is in T now (by the first reflector, or as it is), and so is A(L, column) (values[7]): the
+    // reflectors have the rows 0 .. L - 2 and 0 .. L - 1 (C12: also when u1 = 0).
     {
         const Index rowM1 = ownRow(L - 1);
         if (rowM1 >= 0)
@@ -388,7 +403,7 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
     }
 
     // 4. The entries of T, and the scalars: [sigma0 0; 0 sigma1] [1 0; r12 1].
-    e[column - 1] = sigma1 * r12;
+    e[column - 1] = mask1 ? sigma1 * r12 : entryLm1;
     e[column] = values[7];
     e[lde + column - 1] = sigma0;
     e[lde + column] = sigma1;
@@ -892,6 +907,22 @@ void PentadiagonalReduction::updateTrailingMatrix(double *a, Index lda, Index ba
 
 void PentadiagonalReduction::reduce(double *a, Index lda, double *d, double *e, Index lde)
 {
+    // C12: max |a_ij| over the upper triangle (what the reduction reads), for the threshold below which a
+    // vector counts as zero.
+    double largest = 0.0;
+    for (Index j = 0; j < m_layout.localCols(); ++j)
+    {
+        const double *column = &a[j * lda];
+        const Index rows = m_layout.localRowCount(m_layout.globalCol(j) + 1);
+        for (Index i = 0; i < rows; ++i)
+        {
+            largest = std::max(largest, std::abs(column[i]));
+        }
+    }
+    MPI::allreduceInPlace(&largest, 1, MPI_MAX, m_grid.comm());
+    const double scale = std::numeric_limits<double>::epsilon() * largest;
+    m_negligible = scale * scale;
+
     initialise(a, lda, d, e, lde);
     for (Index panel = panelCount() - 1; panel >= 0; --panel)
     {

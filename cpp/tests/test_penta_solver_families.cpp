@@ -10,6 +10,9 @@
  *  - every family of Spectrum::families() (support/KnownSpectrum.hpp),
  *    A = Q diag(lambda) Q^T, the eigenvalues prescribed;
  *  - MinMatrix, A_ij = min(i, j) + 1, the eigenvalues in closed form;
+ *  - A already tridiagonal (the band of width 1 of the test matrix), the
+ *    eigenvalues from serial LAPACK (dsyevd), and the all-ones matrix,
+ *    eigenvalues 0 (n - 1 times) and n (C12);
  *  - the random test matrix (TestMatrix, seed 1), the eigenvalues from
  *    serial LAPACK (dsyevd) on the full matrix.
  *
@@ -18,22 +21,17 @@
  * residual and orthogonality (Frobenius), w ascending, and the eigenvalue
  * error max |w_i - lambda_i| / max |lambda_i|.
  *
- * Known flaw (found by this test, step A0.1c; optimisation.md, A0.1c): the
- * reduction (port and reference alike) can drop the second reflector of a
- * nearly dependent pair, when its Gram pivot s22 rounds to zero or below
- * (D23), although the true remainder is about 1e-11; T then lacks that
- * entry, Q^T A Q != T. T's eigenvalues and Q's orthogonality are fine, the
- * residual is not (up to 6.5e-13 here, 2.1e-11 seen elsewhere). Whether it
- * happens depends on the rounding (threads, grid, compiler). Until the fix,
- * on the families where it was seen (knownFlaw) the measures it affects
- * (worst residual, residual, eigenvalue error) are printed as "known" when
- * they exceed their tolerance instead of failing; the other measures are
- * checked as everywhere.
+ * The reduction's dependent pairs (C12): this test found the first of them
+ * (cluster 1e-14 and degenerate spectra, step A0.1c); since the fix of step
+ * C12 they are checked as every other matrix, and the inputs that also
+ * failed (test_reduction_invariants, A0.1d) are here too: A already
+ * tridiagonal, and the all-ones matrix (eigenvalues 0 and n).
  *
  * Tolerances (step A0.1c; optimisation.md 5.1, P5): 10 times the worst value
  * of each measure that either solver reached over all matrices, sizes and
  * grid orders of the default run on 1, 2, 4 processes and 6 processes of 2
- * threads (Claude's sandbox, Netlib LAPACK; the known flaw left out),
+ * threads (Claude's sandbox, Netlib LAPACK; before C12, without the failing
+ * cases),
  * rounded up; to be confirmed by Kon's runs, as in A0.1f:
  *
  *     measure                      worst measured           tolerance
@@ -100,8 +98,6 @@ private:
     static constexpr std::uint64_t kSeed = 1;
 
     static inline int m_rank = 0;
-    /// Measures beyond their tolerance on the families of knownFlaw (printed, not failed).
-    static inline int m_known = 0;
 
     /// A test matrix: its name, its eigenvalues, and a function that fills a process's part.
     struct Matrix
@@ -147,6 +143,42 @@ private:
                 {"B&II", PentaSolver::PentaEigensolver::BisectAndInvIter}};
     }
 
+    /**
+     * A matrix given element by element, f(i, j) for i <= j (A is symmetric),
+     * with the eigenvalues @p lambda, or, if empty, those of serial LAPACK
+     * (dsyevd) on the full matrix.
+     */
+    static Matrix byElements(Index n, const std::string &name, std::function<double(Index, Index)> f,
+                             std::vector<double> lambda)
+    {
+        if (lambda.empty())
+        {
+            std::vector<double> full(static_cast<std::size_t>(n * n));
+            for (Index j = 0; j < n; ++j)
+            {
+                for (Index i = 0; i < n; ++i)
+                {
+                    full[static_cast<std::size_t>(i + j * n)] = f(std::min(i, j), std::max(i, j));
+                }
+            }
+            Checks::check(Verification::serialEigensystem(n, full, lambda, nullptr) == 0,
+                          "dsyevd of the " + name + " matrix, n = " + std::to_string(n));
+        }
+        return {name, lambda, [f](const ProcessGrid &, const LocalLayout &layout, Index ld) {
+                    std::vector<double> a(static_cast<std::size_t>(ld * layout.colCapacity()), 0.0);
+                    for (Index jl = 0; jl < layout.localCols(); ++jl)
+                    {
+                        const Index j = layout.globalCol(jl);
+                        for (Index il = 0; il < layout.localRows(); ++il)
+                        {
+                            const Index i = layout.globalRow(il);
+                            a[static_cast<std::size_t>(il + jl * ld)] = f(std::min(i, j), std::max(i, j));
+                        }
+                    }
+                    return a;
+                }};
+    }
+
     /// The matrices of size @p n (the same on every process).
     static std::vector<Matrix> matrices(Index n)
     {
@@ -166,6 +198,15 @@ private:
                                                 ld);
                            return a;
                        }});
+        // A already tridiagonal (the test matrix's band of width 1) and the all-ones matrix (C12).
+        const auto tridiagonal = [](Index i, Index j) { return j - i <= 1 ? TestMatrix::element(kSeed, j, i) : 0.0; };
+        all.push_back(byElements(n, "tridiagonal", tridiagonal, {}));
+        std::vector<double> ones(static_cast<std::size_t>(n), 0.0);
+        if (n > 0)
+        {
+            ones.back() = static_cast<double>(n);
+        }
+        all.push_back(byElements(n, "all ones", [](Index, Index) { return 1.0; }, ones));
         std::vector<double> lambda;
         Checks::check(Verification::serialEigensystem(n, TestMatrix::full(n, kSeed), lambda, nullptr) == 0,
                       "dsyevd of the test matrix, n = " + std::to_string(n));
@@ -216,39 +257,20 @@ private:
         return m;
     }
 
-    /// The families where the reduction's known flaw was seen (see the file comment), until its fix.
-    static bool knownFlaw(const std::string &matrix) { return matrix == "cluster 1e-14" || matrix == "degenerate"; }
-
-    /// A measure the known flaw affects: checked, or on its families printed as "known" if beyond the tolerance.
-    static void checkAffected(bool known, bool passed, const std::string &message)
+    static void check(const Measures &m, Index n, const std::string &where)
     {
-        if (known && !passed)
-        {
-            ++m_known;
-            if (m_rank == 0)
-            {
-                std::printf("known (the reduction's nearly dependent pairs): %s\n", message.c_str());
-            }
-            return;
-        }
-        Checks::check(passed, message);
-    }
-
-    static void check(const Measures &m, Index n, const std::string &matrix, const std::string &where)
-    {
-        const bool known = knownFlaw(matrix);
         Checks::check(m.ascending, where + ": eigenvalues not ascending");
-        checkAffected(known, m.worstResidual <= kWorstResidualTolerance,
+        Checks::check(m.worstResidual <= kWorstResidualTolerance,
                       where + format(": worst residual %.2e", m.worstResidual) +
                           format(", tolerance %.0e", kWorstResidualTolerance));
         Checks::check(m.worstPair <= kWorstPairTolerance, where + format(": worst pair %.2e", m.worstPair) +
                                                               format(", tolerance %.0e", kWorstPairTolerance));
-        checkAffected(known, m.residual <= kResidualTolerance,
+        Checks::check(m.residual <= kResidualTolerance,
                       where + format(": residual %.2e", m.residual) + format(", tolerance %.0e", kResidualTolerance));
         Checks::check(m.orthogonality <= kOrthogonalityTolerance,
                       where + format(": orthogonality %.2e", m.orthogonality) +
                           format(", tolerance %.0e", kOrthogonalityTolerance));
-        checkAffected(known, m.eigenvalueError <= eigenvalueTolerance(n),
+        Checks::check(m.eigenvalueError <= eigenvalueTolerance(n),
                       where + format(": eigenvalue error %.2e", m.eigenvalueError) +
                           format(", tolerance %.2e", eigenvalueTolerance(n)));
     }
@@ -299,7 +321,7 @@ public:
                 for (const Solver &solver : solvers())
                 {
                     const Measures m = solveAndMeasure(solver, GridOrder::ColumnMajor, matrix, onlyN);
-                    check(m, onlyN, matrix.name, solver.name + ", " + matrix.name + ", n = " + std::to_string(onlyN));
+                    check(m, onlyN, solver.name + ", " + matrix.name + ", n = " + std::to_string(onlyN));
                     if (m_rank == 0)
                     {
                         printLine(solver.name, matrix.name, m, onlyN);
@@ -328,7 +350,7 @@ public:
                         for (const Solver &solver : solvers())
                         {
                             const Measures m = solveAndMeasure(solver, gridOrder, matrix, n);
-                            check(m, n, matrix.name,
+                            check(m, n,
                                   solver.name + ", " + matrix.name + ", order " +
                                       ProcessGrid::orderLetter(gridOrder) + ", n = " + std::to_string(n));
                             const std::string key = solver.name + "\t" + matrix.name;
@@ -362,12 +384,6 @@ public:
             }
         }
 
-        if (m_rank == 0)
-        {
-            std::printf("%d measures beyond their tolerance on the families of the known flaw (printed above, not "
-                        "failed)\n",
-                        m_known);
-        }
         const int result = Checks::summarise("PentaSolver on the families");
         MPI_Finalize();
         return result;

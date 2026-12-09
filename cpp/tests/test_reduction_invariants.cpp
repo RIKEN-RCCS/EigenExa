@@ -27,23 +27,15 @@
  *    serially, one by one in the stage's order (column 2 first, column
  *    n - 1 last), to within kSerialTolerance. Block sizes 1, 5, 16, 128.
  *
- * Known flaws of the reduction, until their fix (knownFlaw: on these
- * matrices a measure beyond its tolerance is printed as "known" instead of
- * failing):
- *  - nearly dependent pairs (found by test_penta_solver_families, A0.1c;
- *    cluster 1e-14, degenerate): a reflector dropped though its remainder
- *    is about 1e-11, T lacks an entry, ||A Q - Q T|| far above its
- *    tolerance while Q is orthogonal and T has A's eigenvalues;
- *  - exactly dependent pairs (found here, A0.1d): A already tridiagonal
- *    gives a T with wrong eigenvalues (relative error about 0.1 from
- *    n = 20 on) and ||A Q - Q T|| about 1, on every grid; the whole solver
- *    returns residuals about 1 there. The unscaled all-ones matrix gives a
- *    Q that is not orthogonal (n = 65, blocks 48/128) or NaN (n = 130,
- *    blocks 4/16); the reference turns it into NaN (D23).
+ * The reduction's dependent pairs (C12, found by A0.1c and this test):
+ * nearly dependent pairs (cluster 1e-14, degenerate), A already tridiagonal
+ * and the unscaled all-ones matrix failed here before the fix of step C12
+ * (optimisation.md); they are checked as every other matrix.
  *
  * Tolerances (P5), in units of max(n, 32) eps, since the measures grow with
  * n: 10 times the worst value measured (Claude's sandbox, Netlib LAPACK; 1,
- * 2, 4 processes, n = 2 .. 400; the known flaws left out), rounded up,
+ * 2, 4 processes, n = 2 .. 400; before C12, without the failing matrices),
+ * rounded up,
  * except for the first:
  *
  *     measure                         worst measured           tolerance
@@ -118,8 +110,6 @@ private:
     static constexpr std::uint64_t kReflectorSeed = 7;
 
     static inline int m_rank = 0;
-    /// Measures beyond their tolerance on the families of knownFlaw (printed, not failed).
-    static inline int m_known = 0;
 
     /// A test matrix: its name, its eigenvalues (empty: by dsyevd), a function of the global indices.
     struct Matrix
@@ -212,30 +202,6 @@ private:
             return j - i <= 1 ? TestMatrix::element(kSeed, j, i) : 0.0;
         }));
         return all;
-    }
-
-    /**
-     * The matrices where the reduction's known flaws were seen, until their fix: nearly dependent pairs (A0.1c:
-     * cluster 1e-14, degenerate) and exactly dependent ones (A0.1d: tridiagonal, all ones).
-     */
-    static bool knownFlaw(const std::string &matrix)
-    {
-        return matrix == "cluster 1e-14" || matrix == "degenerate" || matrix == "tridiagonal" || matrix == "all ones";
-    }
-
-    /// A measure: checked, or on the matrices of knownFlaw printed as "known" if beyond its tolerance.
-    static void checkMeasure(bool known, bool passed, const std::string &message)
-    {
-        if (known && !passed)
-        {
-            ++m_known;
-            if (m_rank == 0)
-            {
-                std::printf("known (the reduction's dependent pairs): %s\n", message.c_str());
-            }
-            return;
-        }
-        Checks::check(passed, message);
     }
 
     /// The local array @p local (layout of @p grid, leading dimension @p ld) as a full n x n matrix on every process.
@@ -414,24 +380,23 @@ private:
         return factor * static_cast<double>(std::max(n, kFloorRows)) * kEps;
     }
 
-    static void check(const Measures &m, Index n, const std::string &matrix, const std::string &where)
+    static void check(const Measures &m, Index n, const std::string &where)
     {
-        const bool known = knownFlaw(matrix);
-        checkMeasure(known, m.similarity <= tolerance(kSimilarityTolerance, n),
-                     where + format(": ||A Q - Q T|| / ||A|| %.2e", m.similarity) + " (worst in column " +
-                         std::to_string(m.worstColumn) + ")" +
-                         format(", tolerance %.2e", tolerance(kSimilarityTolerance, n)));
-        checkMeasure(known, m.orthogonality <= tolerance(kOrthogonalityTolerance, n),
-                     where + format(": ||Q^T Q - I|| %.2e", m.orthogonality) +
-                         format(", tolerance %.2e", tolerance(kOrthogonalityTolerance, n)));
-        checkMeasure(known, m.trace <= tolerance(kTraceTolerance, n),
-                     where + format(": trace %.2e", m.trace) + format(", tolerance %.2e", tolerance(kTraceTolerance, n)));
-        checkMeasure(known, m.norm <= tolerance(kNormTolerance, n),
-                     where + format(": Frobenius norm %.2e", m.norm) +
-                         format(", tolerance %.2e", tolerance(kNormTolerance, n)));
-        checkMeasure(known, m.eigenvalues <= tolerance(kEigenvalueTolerance, n),
-                     where + format(": eigenvalues of T %.2e", m.eigenvalues) +
-                         format(", tolerance %.2e", tolerance(kEigenvalueTolerance, n)));
+        Checks::check(m.similarity <= tolerance(kSimilarityTolerance, n),
+                      where + format(": ||A Q - Q T|| / ||A|| %.2e", m.similarity) + " (worst in column " +
+                          std::to_string(m.worstColumn) + ")" +
+                          format(", tolerance %.2e", tolerance(kSimilarityTolerance, n)));
+        Checks::check(m.orthogonality <= tolerance(kOrthogonalityTolerance, n),
+                      where + format(": ||Q^T Q - I|| %.2e", m.orthogonality) +
+                          format(", tolerance %.2e", tolerance(kOrthogonalityTolerance, n)));
+        Checks::check(m.trace <= tolerance(kTraceTolerance, n),
+                      where + format(": trace %.2e", m.trace) + format(", tolerance %.2e", tolerance(kTraceTolerance, n)));
+        Checks::check(m.norm <= tolerance(kNormTolerance, n),
+                      where + format(": Frobenius norm %.2e", m.norm) +
+                          format(", tolerance %.2e", tolerance(kNormTolerance, n)));
+        Checks::check(m.eigenvalues <= tolerance(kEigenvalueTolerance, n),
+                      where + format(": eigenvalues of T %.2e", m.eigenvalues) +
+                          format(", tolerance %.2e", tolerance(kEigenvalueTolerance, n)));
     }
 
     // ---- 2. Back-transformation alone ------------------------------------------------
@@ -583,7 +548,7 @@ public:
                     for (const BlockSizes &blocks : blockSizes())
                     {
                         const Measures m = reduceAndMeasure(gridOrder, matrix, n, blocks);
-                        check(m, n, matrix.name,
+                        check(m, n,
                               matrix.name + ", blocks " + blocksName(blocks) + ", order " +
                                   ProcessGrid::orderLetter(gridOrder) + ", n = " + std::to_string(n));
                         worst[matrix.name].include(m);
@@ -639,9 +604,6 @@ public:
                         "||Q^T Q - I|| %.2e (tolerances %.0f and %.0f times max(n, %lld) eps)\n",
                         worstSerial, worstOrthogonality, kSerialTolerance, kOrthogonalityTolerance,
                         static_cast<long long>(kFloorRows));
-            std::printf("%d measures beyond their tolerance on the families of the known flaw (printed above, not "
-                        "failed)\n",
-                        m_known);
         }
 
         const int result = Checks::summarise("reduction and back-transformation by their invariants");

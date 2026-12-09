@@ -33,9 +33,11 @@
  *  - computeReflectors (eigen_prd_compute_u), for every pair of columns
  *    (before it, the pair's panel columns on every process of the grid row):
  *    the panel buffer, the four vector buffers, the diagonal buffer, e and
- *    the 2 x 2 scalars c; where the reference turns finite inputs into NaN
- *    (the all-ones matrix), the port's results must be the reference's with
- *    D23 applied (the second reflector dropped) and finite; where the
+ *    the 2 x 2 scalars c; for a dependent pair (C12: a vector counted as
+ *    zero or dependent; the zero and all-ones matrices), where the port
+ *    decides by its own rules and the reference by exact zeros (turning
+ *    finite inputs into NaN for the all-ones matrix), the port's e and c
+ *    must only be finite; where the
  *    reference sums the Gram matrices over 3 or more processes by hand
  *    (grids with 3 or more grid rows, icpx builds;
  *    ReferenceSums::byHand), the pair's reflectors (in the panel buffer,
@@ -65,8 +67,8 @@
  * called as a whole (eigenexa_reference_prd). Then the port's
  * whole stage, reduce(), on the initial A, d and e: bit for bit equal to
  * eigen_prd's, except where the reference sums by hand somewhere in the
- * stage (then the eigenvalues of T within a tolerance) or turns finite
- * inputs into NaN (D23: then only the invariants); in every case T must
+ * stage (then the eigenvalues of T within a tolerance) or the port found a
+ * dependent pair (C12: then only the invariants); in every case T must
  * keep A's trace and Frobenius norm (compareWholeStage).
  *
  * Cases in lockstep: block sizes 2, 4, 16, 48 for n = 1 .. 100, block sizes
@@ -144,19 +146,11 @@ private:
         return std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x); });
     }
 
-    /// A copy of from[0 .. size - 1] with the entries offset .. offset + count - 1 := 0.
-    static std::vector<double> withZeros(const double *from, std::size_t size, Index offset, Index count)
-    {
-        std::vector<double> values(from, from + size);
-        std::fill_n(values.begin() + offset, count, 0.0);
-        return values;
-    }
-
     /// Whether the inputs of the current computeReflectors were finite.
     bool m_finiteInputs = true;
 
-    /// Pairs where D23 changed the result (the reference got NaN from finite inputs).
-    Index m_d23Applied = 0;
+    /// Dependent pairs (C12), where only the port's results being finite was checked.
+    Index m_dependentCompared = 0;
 
     /// Pairs where the reference's v_x differs from the port's below the result (dead entries).
     Index m_referenceBeyond = 0;
@@ -184,10 +178,10 @@ private:
     /// Tolerance of the invariants of T (trace and Frobenius norm, relative).
     static constexpr double kInvariantTolerance = 1e-12;
 
-    /// Stages whose reduce() was compared bit for bit, by the eigenvalues of T, or only by the invariants (D23).
+    /// Stages whose reduce() was compared bit for bit, by the eigenvalues of T, or only by the invariants (C12).
     Index m_stageExact = 0;
     Index m_stageTolerance = 0;
-    Index m_stageD23 = 0;
+    Index m_stageDependent = 0;
     double m_largestStageDifference = 0.0;  ///< of the eigenvalues
     double m_largestInvariantDifference = 0.0;
 
@@ -323,81 +317,67 @@ private:
 
     /**
      * After the reference's compute_u: its outputs against the port's (the
-     * pair's first column in panel slot @p slot). Where the reference turns
-     * finite inputs into NaN (the sqrt of a negative s22), the port must have
-     * applied D23 instead: its outputs must be the reference's with the
-     * second reflector dropped as for s22 = 0, i.e. u_0 := 0 above row L
-     * (in w, u_x and u_y), e(lde + column - 1) = sigma_0 := 0 and
-     * c(0) = 1 / beta_0 := 1. Everything else, the first reflector u_1,
-     * sigma_1, beta_1 and the other entries of e, is not touched by D23 and
-     * must equal the reference's (which is finite there), and the port's e
-     * and c must be finite.
+     * pair's first column in panel slot @p slot). For a dependent pair
+     * (C12, m_pairDependent: a vector counted as zero or dependent, or the
+     * first pass's s22 not positive) the port decides by its own rules,
+     * where the reference decides by exact zeros (and takes the sqrt of a
+     * negative s22: NaN for the all-ones matrix): the port's e and c must
+     * only be finite (from finite inputs); the stage is then checked by its
+     * invariants (compareWholeStage), and the rules by the mathematics in
+     * test_reduction_invariants. Every other pair must equal the
+     * reference's.
      */
     void compareReflectors(int i, Index slot)
     {
         const Index column = Index{i} - 1;
         const std::string part = "computeReflectors(column " + std::to_string(column) + ")";
-        const bool referenceNaN = !allFinite(m_e) || !std::isfinite(m_cReference[0]) || !std::isfinite(m_cReference[3]);
-        if (!(m_finiteInputs && referenceNaN))
+        if (m_pairDependent)
         {
-            // Where the reference sums the Gram matrices (8 and 5 values,
-            // over the grid column) by hand, the pair's columns of w, u_x and
-            // u_y and its entries of e within kTolerance relative to the
-            // largest of these entries of e (sigma_0, sigma_1, sigma_1 r12,
-            // A(L, column), the same on every process; the entries of a
-            // Householder vector are at most 2 |sigma|), and c relative to
-            // itself.
-            std::vector<double> w(m_w.begin(), m_w.end());
-            std::vector<double> u0x(ux(), ux() + m_ux.size());
-            std::vector<double> u0y(uy(), uy() + m_uy.size());
-            std::vector<double> e = m_e;
-            double c[4] = {m_cReference[0], m_cReference[1], m_cReference[2], m_cReference[3]};
-            if (ReferenceSums::byHand(8, m_layout.gridRows()))
-            {
-                ++m_toleranceReflectors;
-                const double scale = std::max(largestMagnitude(&m_e[static_cast<std::size_t>(column - 1)], 2),
-                                              largestMagnitude(&m_e[static_cast<std::size_t>(m_lde + column - 1)], 2));
-                for (Index k = slot; k <= slot + 1; ++k)
-                {
-                    const auto m = static_cast<std::size_t>(k * m_nm);
-                    const auto v = static_cast<std::size_t>(k * m_nv);
-                    compareWithTolerance(&m_w[m], &m_panel[m], m_nm, &w[m], scale, part + ": panel buffer w");
-                    compareWithTolerance(&ux()[v], &m_ux[v], m_nv, &u0x[v], scale, part + ": u_x");
-                    compareWithTolerance(&uy()[v], &m_uy[v], m_nv, &u0y[v], scale, part + ": u_y");
-                }
-                for (const Index first : {column - 1, m_lde + column - 1})
-                {
-                    const auto offset = static_cast<std::size_t>(first);
-                    compareWithTolerance(&m_e[offset], &m_ePort[offset], 2, &e[offset], scale, part + ": e");
-                }
-                for (const int k : {0, 3})
-                {
-                    compareWithTolerance(&m_cReference[k], &m_c[k], 1, &c[k], std::abs(m_cReference[k]),
-                                         part + ": c");
-                }
-            }
-            compareBuffers(part, w.data(), u0x.data(), u0y.data(), vx(), vy());
-            Checks::check(Checks::sameValues(e, m_ePort), at(part + ": e"));
-            Checks::check(Checks::sameValues(c, m_c, 4), at(part + ": c"));
+            ++m_dependentCompared;
+            Checks::check(!m_finiteInputs || (allFinite(m_ePort) && std::isfinite(m_c[0]) && std::isfinite(m_c[3])),
+                          at(part + " (a dependent pair, C12): the port's e or c is not finite"));
             return;
         }
 
-        ++m_d23Applied;
-        const std::string d23Part = part + " with D23";
-        const Index L = column - 1;
-        const Index rowsAbove = m_layout.localRowCount(L);
-        const auto w = withZeros(m_w.data(), m_panel.size(), slot * m_nm, rowsAbove);
-        const auto u0x = withZeros(ux(), m_ux.size(), slot * m_nv, rowsAbove);
-        const auto u0y = withZeros(uy(), m_uy.size(), slot * m_nv, m_layout.localColCount(L));
-        compareBuffers(d23Part, w.data(), u0x.data(), u0y.data(), vx(), vy());
-
+        // Where the reference sums the Gram matrices (8 and 5 values,
+        // over the grid column) by hand, the pair's columns of w, u_x and
+        // u_y and its entries of e within kTolerance relative to the
+        // largest of these entries of e (sigma_0, sigma_1, sigma_1 r12,
+        // A(L, column), the same on every process; the entries of a
+        // Householder vector are at most 2 |sigma|), and c relative to
+        // itself.
+        std::vector<double> w(m_w.begin(), m_w.end());
+        std::vector<double> u0x(ux(), ux() + m_ux.size());
+        std::vector<double> u0y(uy(), uy() + m_uy.size());
         std::vector<double> e = m_e;
-        e[static_cast<std::size_t>(m_lde + column - 1)] = 0.0;
-        const double c[4] = {1.0, m_cReference[1], m_cReference[2], m_cReference[3]};
-        Checks::check(allFinite(m_ePort) && std::isfinite(m_c[0]) && std::isfinite(m_c[3]),
-                      at(d23Part + ": the port's e or c is not finite"));
-        Checks::check(Checks::sameValues(e, m_ePort), at(d23Part + ": e"));
-        Checks::check(Checks::sameValues(c, m_c, 4), at(d23Part + ": c"));
+        double c[4] = {m_cReference[0], m_cReference[1], m_cReference[2], m_cReference[3]};
+        if (ReferenceSums::byHand(8, m_layout.gridRows()))
+        {
+            ++m_toleranceReflectors;
+            const double scale = std::max(largestMagnitude(&m_e[static_cast<std::size_t>(column - 1)], 2),
+                                          largestMagnitude(&m_e[static_cast<std::size_t>(m_lde + column - 1)], 2));
+            for (Index k = slot; k <= slot + 1; ++k)
+            {
+                const auto m = static_cast<std::size_t>(k * m_nm);
+                const auto v = static_cast<std::size_t>(k * m_nv);
+                compareWithTolerance(&m_w[m], &m_panel[m], m_nm, &w[m], scale, part + ": panel buffer w");
+                compareWithTolerance(&ux()[v], &m_ux[v], m_nv, &u0x[v], scale, part + ": u_x");
+                compareWithTolerance(&uy()[v], &m_uy[v], m_nv, &u0y[v], scale, part + ": u_y");
+            }
+            for (const Index first : {column - 1, m_lde + column - 1})
+            {
+                const auto offset = static_cast<std::size_t>(first);
+                compareWithTolerance(&m_e[offset], &m_ePort[offset], 2, &e[offset], scale, part + ": e");
+            }
+            for (const int k : {0, 3})
+            {
+                compareWithTolerance(&m_cReference[k], &m_c[k], 1, &c[k], std::abs(m_cReference[k]),
+                                     part + ": c");
+            }
+        }
+        compareBuffers(part, w.data(), u0x.data(), u0y.data(), vx(), vy());
+        Checks::check(Checks::sameValues(e, m_ePort), at(part + ": e"));
+        Checks::check(Checks::sameValues(c, m_c, 4), at(part + ": c"));
     }
 
     /// Before the reference's au: the port's multiplyMatrix on copies of its inputs.
@@ -693,9 +673,11 @@ private:
      * equal eigen_prd's bit for bit. reduce()'s must equal eigen_prd's too
      * (A: its local part, its padding unchanged, D31; d; entries 0 .. n - 1
      * of both parts of e, the rest unchanged), except
-     *  - where the reference turns finite inputs into NaN (the all-ones
-     *    matrix; D23 makes the port's result differ): the port's d and e
-     *    must be finite, only the invariants below are checked;
+     *  - where the port found a dependent pair (C12; the zero and all-ones
+     *    matrices; there it decides by its own rules, the reference by
+     *    exact zeros, turning finite inputs into NaN for the all-ones
+     *    matrix): the port's d and e must be finite, only the invariants
+     *    below are checked;
      *  - where the reference sums short vectors by hand somewhere in the
      *    stage (ReferenceSums::byHandInReduction): the rounding
      *    differences grow along the stage (with n = 1000 on 3 x 4,
@@ -720,6 +702,7 @@ private:
         }
 
         std::vector<double> aPort = a, dPort = d, ePort = e;
+        const Index dependentBefore = m_dependentPairs;
         reduce(aPort.data(), m_nm, dPort.data(), ePort.data(), m_lde);
         checkInvariants(a, dPort, ePort);
 
@@ -730,11 +713,11 @@ private:
             std::copy_n(eReference.begin() + first, m_n, eExpected.begin() + first);
         }
 
-        int referenceNaN = allFinite(a) && allFinite(e) && !(allFinite(dReference) && allFinite(eExpected)) ? 1 : 0;
-        MPI_Allreduce(MPI_IN_PLACE, &referenceNaN, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-        if (referenceNaN != 0)
+        int dependent = m_dependentPairs > dependentBefore ? 1 : 0;
+        MPI_Allreduce(MPI_IN_PLACE, &dependent, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+        if (dependent != 0)
         {
-            ++m_stageD23;
+            ++m_stageDependent;
             Checks::check(allFinite(dPort) && allFinite(ePort), at("reduce(): d or e not finite"));
             return;
         }
@@ -937,7 +920,7 @@ public:
     struct Summary
     {
         Index panels = 0;           ///< panels in lockstep
-        Index d23Applied = 0;       ///< pairs where D23 changed the result
+        Index dependentPairs = 0;   ///< dependent pairs (C12), only checked to be finite
         Index referenceBeyond = 0;  ///< pairs where the reference's v_x differs below the result (dead entries)
         Index products = 0;         ///< calls of multiplyMatrix
         Index toleranceProducts = 0;     ///< pairs whose v was compared with kTolerance
@@ -948,14 +931,14 @@ public:
         double referenceSeconds = 0.0;  ///< time of the reference's eigen_prd_au
         Index stageExact = 0;           ///< stages whose reduce() equals eigen_prd's bit for bit
         Index stageTolerance = 0;       ///< stages whose reduce() was compared by the eigenvalues of T
-        Index stageD23 = 0;             ///< stages where only reduce()'s invariants could be checked (D23)
+        Index stageDependent = 0;       ///< stages with a dependent pair: only reduce()'s invariants (C12)
         double largestStageDifference = 0.0;      ///< the largest relative difference of those with tolerance
         double largestInvariantDifference = 0.0;  ///< the largest relative difference of the invariants
 
         void add(const Summary &other)
         {
             panels += other.panels;
-            d23Applied += other.d23Applied;
+            dependentPairs += other.dependentPairs;
             referenceBeyond += other.referenceBeyond;
             products += other.products;
             toleranceProducts += other.toleranceProducts;
@@ -966,7 +949,7 @@ public:
             referenceSeconds += other.referenceSeconds;
             stageExact += other.stageExact;
             stageTolerance += other.stageTolerance;
-            stageD23 += other.stageD23;
+            stageDependent += other.stageDependent;
             largestStageDifference = std::max(largestStageDifference, other.largestStageDifference);
             largestInvariantDifference = std::max(largestInvariantDifference, other.largestInvariantDifference);
         }
@@ -985,7 +968,7 @@ public:
         compareWholeStage(a, d, e, lockstep);
         Summary summary;
         summary.panels = static_cast<Index>(m_panels.size());
-        summary.d23Applied = m_d23Applied;
+        summary.dependentPairs = m_dependentCompared;
         summary.referenceBeyond = m_referenceBeyond;
         summary.products = m_products;
         summary.toleranceProducts = m_toleranceProducts;
@@ -996,7 +979,7 @@ public:
         summary.referenceSeconds = m_referenceSeconds;
         summary.stageExact = m_stageExact;
         summary.stageTolerance = m_stageTolerance;
-        summary.stageD23 = m_stageD23;
+        summary.stageDependent = m_stageDependent;
         summary.largestStageDifference = m_largestStageDifference;
         summary.largestInvariantDifference = m_largestInvariantDifference;
         return summary;
@@ -1131,15 +1114,15 @@ public:
         std::ostringstream stage;
         stage << "reduce() against eigen_prd: " << summary.stageExact << " bit for bit, " << summary.stageTolerance
               << " by the eigenvalues of T (largest relative difference " << std::scientific << std::setprecision(1)
-              << stageDifferences[0] << "), " << summary.stageD23
-              << " only by the invariants (D23); invariants of T within " << stageDifferences[1];
+              << stageDifferences[0] << "), " << summary.stageDependent
+              << " only by the invariants (dependent pairs, C12); invariants of T within " << stageDifferences[1];
 
         const int result = Checks::summarise(
             "PentadiagonalReduction on a " + std::to_string(rows) + " x " + std::to_string(cols) + " grid, " +
             std::to_string(omp_get_max_threads()) + " thread(s), " + (EIGENEXA_REDUCTION_KERNEL_INTEL ? "Intel" : "generic") +
             " kernel: " + std::to_string(orders.size() * cases.size()) + " stages; " + stage.str() + "; " +
-            std::to_string(summary.panels) + " panels in lockstep with the reference (D23 applied in " +
-            std::to_string(summary.d23Applied) + " pair(s) on this process; the reference's v_x differs below the "
+            std::to_string(summary.panels) + " panels in lockstep with the reference (dependent pairs, C12: " +
+            std::to_string(summary.dependentPairs) + " on this process; the reference's v_x differs below the "
             "result in " + std::to_string(referenceBeyond) + " pair(s) on all processes together" + tolerance.str() +
             "); v := A u (" +
             std::to_string(summary.products) + " calls): port " + times.str() + " (maximum over the processes)");

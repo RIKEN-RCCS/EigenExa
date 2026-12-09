@@ -351,7 +351,7 @@ bisection and inverse iteration, the name of its two halves, beside
   counters or branches that only a test reads; they make the library
   harder to understand, and making the code clear is one of the port's
   aims. A test checks what the library computes, against the reference
-  or against the expected effect of an agreed deviation (D23).
+  or against the expected effect of an agreed deviation (D23, now C12).
 - One definition per function (Kon, step 4.2 review; doc/TASK.md, coding
   style): nothing is implemented twice. A helper that more than one class
   needs moves into a helper class and is used everywhere, also in the tests
@@ -820,7 +820,21 @@ With an odd block size the reference computes wrong eigenpairs, silently
 (rounding it up silently would hide a wrong setting). The default (48) is
 even.
 
-### D23. A pair whose second Gram pivot is negative drops its second reflector. **Agreed** (implemented in step 4.3)
+### D23. A pair whose second Gram pivot is negative drops its second reflector. **Agreed** (implemented in step 4.3), **superseded by C12**
+
+*Superseded* (optimisation.md, Q33 and 5.2.2, step C12): the tests
+without the reference (A0.1c, A0.1d) found that the exact tests and D23
+do not suffice: a nearly dependent pair whose first pass cancels to
+s22 = 0 loses a remainder from T (residuals up to 2e-11), A already
+tridiagonal (u_1 = 0) loses T's entry u_0(L - 1), and the unscaled
+all-ones matrix reduces rounding noise until the scalars overflow. C12
+replaces D23 by three rules: only the second pass decides dependence
+(s22 <= 0.5 t22 of that pass, or negligible); a squared norm is
+negligible if <= (eps max |a_ij|)^2 over the upper triangle of A; for
+u_1 = 0, u_0(L - 1) goes to T as it is. Ordinary matrices keep the
+reference's bits; the lockstep test compares the dependent pairs only by
+finiteness and their stages by the invariants. The text below is D23 as
+decided in step 4.3.
 
 `compute_u` orthogonalises a pair of columns through the Cholesky
 factorisation of their 2 x 2 Gram matrix: s22 = t22 - s12 t12 is the
@@ -3336,7 +3350,8 @@ they are found:
   whole reduction, as the reference, instead of one per part, if the
   region starts are measurable;
 - reduction, `compute_u` (from 4.3, D23; numerics rather than speed, but
-  it also breaks the bitwise equality): a numerical-rank threshold instead
+  it also breaks the bitwise equality; *done as C12*, optimisation.md
+  Q33, with the threshold 0.5 t22 of the second pass): a numerical-rank threshold instead
   of the exact tests, i.e. drop the second reflector when the final s22
   <= c eps t22 (t22 of the first pass, the squared norm of the column
   before orthogonalisation). Backward stable and the textbook test, but
