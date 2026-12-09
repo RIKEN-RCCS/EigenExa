@@ -344,8 +344,10 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
         r12 = r12 + s12;
     }
 
-    m_pairDependent = !mask1 || !mask0 || firstPassCancelled;
-    m_dependentPairs += m_pairDependent ? 1 : 0;
+    if (!mask1 || !mask0 || firstPassCancelled)
+    {
+        ++m_dependentPairs;
+    }
 
     // 3. The Householder reflectors.
     const double r0 = std::sqrt(s22);
@@ -922,6 +924,7 @@ void PentadiagonalReduction::reduce(double *a, Index lda, double *d, double *e, 
     MPI::allreduceInPlace(&largest, 1, MPI_MAX, m_grid.comm());
     const double scale = std::numeric_limits<double>::epsilon() * largest;
     m_negligible = scale * scale;
+    m_dependentPairs = 0;
 
     initialise(a, lda, d, e, lde);
     for (Index panel = panelCount() - 1; panel >= 0; --panel)

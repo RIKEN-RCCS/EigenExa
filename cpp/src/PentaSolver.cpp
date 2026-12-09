@@ -156,6 +156,12 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     {
         PentadiagonalReduction reduction(*m_grid, n, m_options.reductionBlockSize);
         reduction.reduce(a, lda, d.data(), e.data(), lde);
+        if (m_options.logTimings)
+        {
+            Log::info("reduction n = " + std::to_string(n) + ": dependent pairs (C12) " +
+                          std::to_string(reduction.dependentPairs()),
+                      comm);
+        }
     }
     t0 = MPI_Wtime();
     m_timings.reduction = t0 - t1;

@@ -95,13 +95,12 @@ protected:
     /// C12: a squared norm of a pair's vector at most this counts as zero: (eps max |a_ij|)^2, set by reduce().
     double m_negligible = 0.0;
     /**
-     * C12: whether the last pair was dependent (a vector counted as zero or
-     * dependent, or the first pass's s22 was not positive). Only for such a
-     * pair can the result differ from the reference's (which decides by
-     * exact zeros and takes sqrt of a negative s22); the lockstep test
-     * compares the others bit for bit. m_dependentPairs counts them.
+     * C12: the dependent pairs of the current reduce() (a vector counted as
+     * zero or dependent, or the first pass's s22 not positive), the same on
+     * every process; a statistic (dependentPairs()). Only for such a pair
+     * can the result differ from the reference's, which decides by exact
+     * zeros and takes sqrt of a negative s22.
      */
-    bool m_pairDependent = false;
     Index m_dependentPairs = 0;
 
     /// Copies the reflectors from the row to the column distribution.
@@ -221,7 +220,7 @@ protected:
      * The reflectors are kept in m_ux, m_uy at the panel slots of the two
      * columns. The arithmetic is the reference's, operation by operation;
      * the results equal the reference's except for dependent pairs
-     * (m_pairDependent).
+     * (those counted in m_dependentPairs).
      */
     void computeReflectors(Index base, Index column, double *e, Index lde);
 
@@ -517,6 +516,9 @@ public:
      * @param lde  Offset of the second subdiagonal in @p e, >= n.
      */
     void reduce(double *a, Index lda, double *d, double *e, Index lde);
+
+    /// The dependent pairs of the last reduce() (C12; the same on every process): a statistic of the input.
+    Index dependentPairs() const { return m_dependentPairs; }
 };
 
 }  // namespace EigenExa

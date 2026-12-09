@@ -41,8 +41,9 @@
  *                    and the eigenvectors of T are the same on every grid, but
  *                    the reduction's and back-transformation's are not)
  *   --log-timings    PentaSolver's Options::logTimings: an INFO line with the
- *                    stage times after every solve, with bii also one with
- *                    B&II's statistics (blocks, paths, rounds)
+ *                    stage times after every solve, one with the reduction's
+ *                    dependent pairs (C12), with bii also one with B&II's
+ *                    statistics (blocks, paths, rounds)
  *   --spectrum       instead of the test matrix, the matrix with the known
  *                    eigenvalues of one of the tests' families
  *                    (support/KnownSpectrum.hpp; Spectrum::families(), its

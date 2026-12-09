@@ -148,6 +148,8 @@ private:
 
     /// Whether the inputs of the current computeReflectors were finite.
     bool m_finiteInputs = true;
+    /// Whether the port counted the last pair as dependent (C12; its statistic m_dependentPairs grew).
+    bool m_pairDependent = false;
 
     /// Dependent pairs (C12), where only the port's results being finite was checked.
     Index m_dependentCompared = 0;
@@ -312,14 +314,17 @@ private:
         saveInputs();
         copyBuffersToPort();
         m_finiteInputs = allFinite(m_aPort) && allFinite(m_ePort) && allFinite(m_panel) && allFinite(m_ux);
+        const Index dependentBefore = m_dependentPairs;
         computeReflectors(iBase, Index{i} - 1, m_ePort.data(), m_lde);
+        m_pairDependent = m_dependentPairs > dependentBefore;
     }
 
     /**
      * After the reference's compute_u: its outputs against the port's (the
      * pair's first column in panel slot @p slot). For a dependent pair
-     * (C12, m_pairDependent: a vector counted as zero or dependent, or the
-     * first pass's s22 not positive) the port decides by its own rules,
+     * (C12, m_pairDependent: counted by the port's statistic, a vector
+     * counted as zero or dependent, or the first pass's s22 not positive)
+     * the port decides by its own rules,
      * where the reference decides by exact zeros (and takes the sqrt of a
      * negative s22: NaN for the all-ones matrix): the port's e and c must
      * only be finite (from finite inputs); the stage is then checked by its
@@ -702,7 +707,6 @@ private:
         }
 
         std::vector<double> aPort = a, dPort = d, ePort = e;
-        const Index dependentBefore = m_dependentPairs;
         reduce(aPort.data(), m_nm, dPort.data(), ePort.data(), m_lde);
         checkInvariants(a, dPort, ePort);
 
@@ -713,7 +717,7 @@ private:
             std::copy_n(eReference.begin() + first, m_n, eExpected.begin() + first);
         }
 
-        int dependent = m_dependentPairs > dependentBefore ? 1 : 0;
+        int dependent = dependentPairs() > 0 ? 1 : 0;
         MPI_Allreduce(MPI_IN_PLACE, &dependent, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
         if (dependent != 0)
         {

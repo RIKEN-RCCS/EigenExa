@@ -69,7 +69,9 @@ public:
         Index backTransformBlockSize = 128;            ///< Block size of the back-transformation (m_backward).
         GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (D12).
         PentaEigensolver pentaEigensolver = PentaEigensolver::DivideAndConquer;  ///< The method for T.
-        bool logTimings = false;  ///< After each solve(), Log::info the stage times (lastTimings()).
+        /// After each solve(), Log::info the stage times (lastTimings()) and the statistics: the reduction's
+        /// dependent pairs (C12), with B&II also its blocks, paths and rounds.
+        bool logTimings = false;
     };
 
     /**

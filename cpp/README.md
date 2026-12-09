@@ -420,7 +420,8 @@ Options: `--impl penta|reference`, `--penta-eigensolver dc|bii` (dc),
 scaling),
 `--order C|R`, `--mf` / `--mb` (block sizes, 48 / 128), `--repeat`, `--check`,
 `--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`,
-`--check-samples K`, `--digest`, `--log-timings`, `--spectrum FAMILY`
+`--check-samples K`, `--digest`, `--log-timings` (stage times and
+statistics, among them the reduction's dependent pairs, C12), `--spectrum FAMILY`
 (instead of the test matrix, a matrix with known eigenvalues from the
 tests' families, e.g. `cluster_1e-14`, `double`, `degenerate`,
 `all_scales`; adds the eigenvalue error against them).
