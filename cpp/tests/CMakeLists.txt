@@ -200,6 +200,18 @@ add_test(NAME band_eigensolver.np6.threads2
 set_tests_properties(band_eigensolver.np6.threads2 PROPERTIES
     PROCESSORS 12 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 600)
 
+# --- The whole solver on matrices with known eigenvalues, both eigensolvers
+# for T (optimisation.md, 5.1, P3, step A0.1c). Also on a 2 x 3 grid with
+# 2 threads per process.
+add_executable(test_penta_solver_families test_penta_solver_families.cpp)
+target_link_libraries(test_penta_solver_families PRIVATE eigenexa_test_support)
+eigenexa_add_mpi_test(penta_solver_families test_penta_solver_families)
+add_test(NAME penta_solver_families.np6.threads2
+         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_penta_solver_families> ${MPIEXEC_POSTFLAGS})
+set_tests_properties(penta_solver_families.np6.threads2 PROPERTIES
+    PROCESSORS 12 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 1200)
+
 # --- Digests of results, to compare builds bit for bit (support/Digest.hpp; step 6.2).
 # --- The integer width of the linked libraries (src/IntegerWidth.hpp; D32).
 add_executable(test_integer_width test_integer_width.cpp)
