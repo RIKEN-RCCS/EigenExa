@@ -40,7 +40,9 @@
 
 #include "EigenExa/Config.hpp"
 #include "EigenExa/LocalLayout.hpp"
+#include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
+#include "Timer.hpp"
 #include "VectorRedistribution.hpp"
 
 #include <algorithm>
@@ -174,7 +176,7 @@ protected:
      * the reference also sums e(1), e(2), e(lde + 2), which lie beyond n,
      * and so multiplies whatever they hold by the number of processes.)
      */
-    void finalise(double *a, Index lda, double *d, double *e, Index lde) const;
+    void finalise(double *a, Index lda, double *d, double *e, Index lde);
 
     /**
      * @brief The pair of Householder reflectors for the global columns
@@ -408,6 +410,19 @@ private:
      */
     std::vector<double> m_updateProducts;
 
+    /// Whether reduce() measures the times of its parts (Options::logTimings; Q34).
+    bool m_timed = false;
+    /// The times of the parts of the last reduce() (all 0 unless m_timed).
+    PentaSolver::ReductionTimings m_timings;
+    /**
+     * The timer of the parts in the current reduce(): each part laps it at
+     * its end, a compute part (m_timings.multiply, .trailing, .panel)
+     * before each MPI call, m_timings.communication after it, so that the
+     * four add up to reduce(). Disabled outside reduce() (a part called
+     * alone, as by the lockstep test, measures nothing).
+     */
+    Timer m_timer{false};
+
     /// The vectors of thread @p thread in m_threadProducts (kProductsPerThread x m_ldv).
     double *threadProducts(int thread)
     {
@@ -489,8 +504,10 @@ public:
      * @param n          Matrix size, n >= 1.
      * @param blockSize  Columns per panel (the reduction block size, m_forward;
      *                   even, D22); capped at n.
+     * @param timed      Whether reduce() measures the times of its parts
+     *                   (timings(); Options::logTimings).
      */
-    PentadiagonalReduction(const ProcessGrid &grid, Index n, Index blockSize);
+    PentadiagonalReduction(const ProcessGrid &grid, Index n, Index blockSize, bool timed);
 
     PentadiagonalReduction(const PentadiagonalReduction &) = delete;
     PentadiagonalReduction &operator=(const PentadiagonalReduction &) = delete;
@@ -519,6 +536,9 @@ public:
 
     /// The dependent pairs of the last reduce() (C12; the same on every process): a statistic of the input.
     Index dependentPairs() const { return m_dependentPairs; }
+
+    /// The times of the parts of the last reduce() on this process (all 0 unless timed).
+    const PentaSolver::ReductionTimings &timings() const { return m_timings; }
 };
 
 }  // namespace EigenExa

@@ -865,7 +865,7 @@ public:
     }
 
     PentadiagonalReductionTest(const ProcessGrid &grid, char order, Index n, Index blockSize, Matrix matrix) :
-        PentadiagonalReduction(grid, n, blockSize),
+        PentadiagonalReduction(grid, n, blockSize, false),
         m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " +
                 std::to_string(blockSize) + ", " + nameOf(matrix) + " matrix"),
         m_n32(static_cast<int>(n)),

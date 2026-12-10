@@ -31,8 +31,9 @@
  * --log-timings: one solve with Options::logTimings (CTest checks the INFO line);
  * --log-timings-bii: the same with B&II for T (CTest checks the
  * INFO line of the times, with B&II's parts); both check that the times
- * were measured: the stages positive and together at most the total, B&II's
- * parts positive and together at most their stage.
+ * were measured: the stages positive and together at most the total, the
+ * parts of the reduction and of B&II positive and together at most their
+ * stage.
  *
  * Other modes end the job through Log::fail; CTest checks the message:
  *   --nan                a NaN in the matrix;
@@ -402,12 +403,14 @@ private:
 public:
     PentaSolverTest() = delete;
 
-    /// The number of nonzero times in @p t (stages and B&II's parts).
+    /// The number of nonzero times in @p t (stages and their parts).
     static int measuredTimes(const PentaSolver::Timings &t)
     {
+        const PentaSolver::ReductionTimings &reduction = t.reductionParts;
         const PentaSolver::BisectAndInvIterTimings &parts = t.bisectAndInvIter;
         int count = 0;
         for (const double time : {t.scaling, t.reduction, t.pentaEigenproblem, t.backTransformation, t.total,
+                                  reduction.multiply, reduction.trailing, reduction.panel, reduction.communication,
                                   parts.bisection, parts.grouping, parts.vectors, parts.exchange, parts.order})
         {
             count += time != 0.0 ? 1 : 0;
@@ -450,6 +453,14 @@ public:
                                   t.backTransformation >= 0.0 && t.total > 0.0 &&
                                   t.scaling + t.reduction + t.pentaEigenproblem + t.backTransformation <= t.total,
                               "with logTimings, the stage times are measured");
+                const PentaSolver::ReductionTimings &reduction = t.reductionParts;
+                Checks::check(reduction.multiply >= 0.0 && reduction.trailing >= 0.0 && reduction.panel >= 0.0 &&
+                                  reduction.communication >= 0.0 &&
+                                  reduction.multiply + reduction.trailing + reduction.panel + reduction.communication >
+                                      0.0 &&
+                                  reduction.multiply + reduction.trailing + reduction.panel + reduction.communication <=
+                                      t.reduction,
+                              "with logTimings, the times of the reduction's parts are measured");
                 Checks::check(parts.bisection >= 0.0 && parts.grouping >= 0.0 && parts.vectors >= 0.0 &&
                                   parts.exchange >= 0.0 && parts.order >= 0.0 && partsSum <= t.pentaEigenproblem &&
                                   (logBisectAndInvIter ? partsSum > 0.0 : partsSum == 0.0),

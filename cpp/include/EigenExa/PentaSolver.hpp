@@ -76,6 +76,25 @@ public:
     };
 
     /**
+     * @brief Wall-clock times of the parts of the reduction in one solve()
+     *        on the calling process, in seconds (MPI_Wtime, no extra
+     *        synchronisation); measured only with Options::logTimings,
+     *        otherwise all zero.
+     *
+     * The compute parts are measured without their communication, so the
+     * four add up to the reduction's own work (Timings::reduction adds its
+     * set-up); communication includes the waiting for slower processes
+     * (optimisation.md, Q34).
+     */
+    struct ReductionTimings
+    {
+        double multiply = 0.0;       ///< v := A u, the products with the remaining matrix, pair by pair.
+        double trailing = 0.0;       ///< The trailing update after each panel (two dgemm per block).
+        double panel = 0.0;          ///< The rest: reflectors, update vectors, panel update and load/store.
+        double communication = 0.0;  ///< All MPI calls (broadcasts, sums, the vectors' redistribution).
+    };
+
+    /**
      * @brief Wall-clock times of the parts of B&II in one solve() on the
      *        calling process, in seconds (MPI_Wtime, no extra
      *        synchronisation); measured only with Options::logTimings,
@@ -106,6 +125,7 @@ public:
         double pentaEigenproblem = 0.0;   ///< The eigenproblem of T (Options::pentaEigensolver), with its input.
         double backTransformation = 0.0;  ///< Back-transformation of the eigenvectors.
         double total = 0.0;               ///< The whole solve(), including the argument checks.
+        ReductionTimings reductionParts;           ///< The parts of reduction.
         BisectAndInvIterTimings bisectAndInvIter;  ///< The parts of pentaEigenproblem with B&II.
     };
 

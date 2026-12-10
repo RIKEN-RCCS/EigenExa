@@ -202,7 +202,7 @@ TestBands::Band TestBands::reduce(const ProcessGrid &grid, Index n, std::vector<
     band.d.assign(static_cast<std::size_t>(n), 0.0);
     std::vector<double> e(static_cast<std::size_t>(2 * lde), 0.0);
     {
-        PentadiagonalReduction reduction(grid, n, kReductionBlockSize);
+        PentadiagonalReduction reduction(grid, n, kReductionBlockSize, false);
         reduction.reduce(a.data(), ld, band.d.data(), e.data(), lde);
     }
     // As PentaSolver::solve: T(i, i+1) = e(i+1), T(i, i+2) = e(lde + i + 2).

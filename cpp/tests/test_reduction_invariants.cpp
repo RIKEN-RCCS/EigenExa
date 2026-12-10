@@ -265,7 +265,7 @@ private:
         std::vector<double> d(static_cast<std::size_t>(n));
         std::vector<double> e(static_cast<std::size_t>(2 * lde), 0.0);
         {
-            PentadiagonalReduction reduction(grid, n, std::min(sizes.reduction, std::max<Index>(n, 2)));
+            PentadiagonalReduction reduction(grid, n, std::min(sizes.reduction, std::max<Index>(n, 2)), false);
             reduction.reduce(a.data(), ld, d.data(), e.data(), lde);
         }
         // T, dense: T(c - 1, c) = e(c), T(c - 2, c) = e(lde + c).

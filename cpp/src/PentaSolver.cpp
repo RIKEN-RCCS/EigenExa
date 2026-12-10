@@ -98,11 +98,14 @@ void PentaSolver::logStageTimes(Index n) const
     {
         std::snprintf(method, sizeof(method), "divide-and-conquer %.3f s", m_timings.pentaEigenproblem);
     }
-    char line[512];
+    const ReductionTimings &reduction = m_timings.reductionParts;
+    char line[768];
     std::snprintf(line, sizeof(line),
-                  "solve n = %lld: scaling %.3f s, reduction %.3f s, %s, back-transformation %.3f s, total %.3f s",
-                  static_cast<long long>(n), m_timings.scaling, m_timings.reduction, method,
-                  m_timings.backTransformation, m_timings.total);
+                  "solve n = %lld: scaling %.3f s, reduction %.3f s (multiply %.3f s, trailing %.3f s, panel %.3f s, "
+                  "communication %.3f s), %s, back-transformation %.3f s, total %.3f s",
+                  static_cast<long long>(n), m_timings.scaling, m_timings.reduction, reduction.multiply,
+                  reduction.trailing, reduction.panel, reduction.communication, method, m_timings.backTransformation,
+                  m_timings.total);
     Log::info(line, m_grid->comm());
 }
 
@@ -156,8 +159,9 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     std::vector<double> d(static_cast<std::size_t>(n));
     std::vector<double> e(static_cast<std::size_t>(2 * lde));
     {
-        PentadiagonalReduction reduction(*m_grid, n, m_options.reductionBlockSize);
+        PentadiagonalReduction reduction(*m_grid, n, m_options.reductionBlockSize, m_options.logTimings);
         reduction.reduce(a, lda, d.data(), e.data(), lde);
+        m_timings.reductionParts = reduction.timings();
         if (m_options.logTimings)
         {
             Log::info("reduction n = " + std::to_string(n) + ": dependent pairs (C12) " +

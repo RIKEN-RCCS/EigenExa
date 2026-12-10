@@ -21,7 +21,7 @@
 namespace EigenExa
 {
 
-PentadiagonalReduction::PentadiagonalReduction(const ProcessGrid &grid, Index n, Index blockSize) :
+PentadiagonalReduction::PentadiagonalReduction(const ProcessGrid &grid, Index n, Index blockSize, bool timed) :
     m_grid(grid),
     m_layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), blockSize),
     m_n(n),
@@ -37,7 +37,8 @@ PentadiagonalReduction::PentadiagonalReduction(const ProcessGrid &grid, Index n,
     m_redistribution(grid, n),
     m_threadProducts(static_cast<std::size_t>(kProductsPerThread * m_ldv * omp_get_max_threads())),
     m_packed(static_cast<std::size_t>(2 * m_ldv)),
-    m_updateProducts(static_cast<std::size_t>(4 * (m_blockSize + 2)))
+    m_updateProducts(static_cast<std::size_t>(4 * (m_blockSize + 2))),
+    m_timed(timed)
 {
     // nop.
 }
@@ -113,7 +114,7 @@ void PentadiagonalReduction::storePanel(double *a, Index lda, Index base, Index 
     }
 }
 
-void PentadiagonalReduction::finalise(double *a, Index lda, double *d, double *e, Index lde) const
+void PentadiagonalReduction::finalise(double *a, Index lda, double *d, double *e, Index lde)
 {
     // The subdiagonal elements of the columns left of the first panel, on
     // their owners (the other processes take 0).
@@ -146,6 +147,7 @@ void PentadiagonalReduction::finalise(double *a, Index lda, double *d, double *e
         std::swap(d[g], a[m_layout.localRow(g) + m_layout.localCol(g) * lda]);
     }
 
+    m_timer.lap(m_timings.panel);
     MPI::allreduceInPlace(d, m_n, MPI_SUM, m_grid.comm());
     if (m_n % 2 == 1)
     {
@@ -170,6 +172,7 @@ void PentadiagonalReduction::finalise(double *a, Index lda, double *d, double *e
         }
         MPI::bcast(&e1[1], 1, ownerCol, m_grid.rowComm());
     }
+    m_timer.lap(m_timings.communication);
 
     e1[0] = 0.0;
     e2[0] = 0.0;
@@ -198,8 +201,10 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
 
     // 1. Both panel columns to every process of the grid row (bcastw).
     const Index rowsToSend = Math::ceilDiv(L + 1, m_grid.rows());
+    m_timer.lap(m_timings.panel);
     MPI::bcast(w0, rowsToSend, m_layout.colOwner(column - 1), m_grid.rowComm());
     MPI::bcast(w1, rowsToSend, m_layout.colOwner(column), m_grid.rowComm());
+    m_timer.lap(m_timings.communication);
 
     const Index rows = m_layout.localRowCount(L);
     std::copy(w0, w0 + rows, ux0);
@@ -266,9 +271,13 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
                 values[6] = rowM1 >= 0 ? ux1[rowM1] : 0.0;
                 values[7] = rowL >= 0 ? w1[rowL] : 0.0;
             }
+            m_timer.lap(m_timings.panel);
             MPI::allreduceInPlace(values, count, MPI_SUM, m_grid.colComm());
+            m_timer.lap(m_timings.communication);
         }
+        m_timer.lap(m_timings.panel);
         MPI::bcast(values, count, 0, m_grid.rowComm());
+        m_timer.lap(m_timings.communication);
 
         const double t11 = values[0];
         const double t12 = values[1];
@@ -417,7 +426,9 @@ void PentadiagonalReduction::computeReflectors(Index base, Index column, double 
     // 5. u into the panel and to the column distribution.
     std::copy(ux1, ux1 + rows, w1);
     std::copy(ux0, ux0 + rows, w0);
-    m_redistribution.rowsToColumns(L + 1, ux0, ux1, uy0, uy1);
+    m_timer.lap(m_timings.panel);
+    m_redistribution.rowsToColumns(L + 1, ux0, ux1, uy0, uy1);  // with its packing: communication
+    m_timer.lap(m_timings.communication);
     m_redistribution.padRows(ux0, L + 1);
     m_redistribution.padRows(ux1, L + 1);
 }
@@ -493,7 +504,9 @@ void PentadiagonalReduction::multiplyMatrix(double *a, Index lda, Index base, In
     }
 
     // 4. U^T u over the grid column; added, with D u, at my diagonal elements.
+    m_timer.lap(m_timings.multiply);
     MPI::allreduceInPlace(packed, 2 * columnLength, MPI_SUM, m_grid.colComm());
+    m_timer.lap(m_timings.communication);
     const double *uy0 = &m_uy[static_cast<std::size_t>(slot * m_ldv)];
     const double *uy1 = &uy0[m_ldv];
     for (Index g = m_layout.firstOwnDiagonal(0); g >= 0 && g < L; g += m_layout.diagonalPeriod())
@@ -508,9 +521,12 @@ void PentadiagonalReduction::multiplyMatrix(double *a, Index lda, Index base, In
     // 5. v over the grid row, both vectors in one message.
     std::copy(vx0, vx0 + rowLength, packed);
     std::copy(vx1, vx1 + rowLength, &packed[rowLength]);
+    m_timer.lap(m_timings.multiply);
     MPI::allreduceInPlace(packed, 2 * rowLength, MPI_SUM, m_grid.rowComm());
+    m_timer.lap(m_timings.communication);
     std::copy(packed, packed + rowLength, vx0);
     std::copy(packed + rowLength, packed + 2 * rowLength, vx1);
+    m_timer.lap(m_timings.multiply);
 }
 
 void PentadiagonalReduction::accumulateProducts(const double *a, Index lda, Index slot, Index columnCount, int thread,
@@ -743,7 +759,9 @@ void PentadiagonalReduction::computeUpdateVectors(Index base, Index width, Index
             }
         }
     }
+    m_timer.lap(m_timings.panel);
     MPI::allreduceInPlace(products, previous > 0 ? 4 * (previous + 2) : 5, MPI_SUM, m_grid.colComm());
+    m_timer.lap(m_timings.communication);
 
     double gFF = products[0];
     double gFS = (products[1] + products[2]) / 2;
@@ -909,6 +927,10 @@ void PentadiagonalReduction::updateTrailingMatrix(double *a, Index lda, Index ba
 
 void PentadiagonalReduction::reduce(double *a, Index lda, double *d, double *e, Index lde)
 {
+    // The parts' times (m_timings; see m_timer): each lap is the time since the previous one.
+    m_timings = PentaSolver::ReductionTimings{};
+    m_timer = Timer(m_timed);
+
     // C12: max |a_ij| over the upper triangle (what the reduction reads), for the threshold below which a
     // vector counts as zero.
     double largest = 0.0;
@@ -921,7 +943,9 @@ void PentadiagonalReduction::reduce(double *a, Index lda, double *d, double *e, 
             largest = std::max(largest, std::abs(column[i]));
         }
     }
+    m_timer.lap(m_timings.panel);
     MPI::allreduceInPlace(&largest, 1, MPI_MAX, m_grid.comm());
+    m_timer.lap(m_timings.communication);
     const double scale = std::numeric_limits<double>::epsilon() * largest;
     m_negligible = scale * scale;
     m_dependentPairs = 0;
@@ -936,14 +960,19 @@ void PentadiagonalReduction::reduce(double *a, Index lda, double *d, double *e, 
         for (Index column = base + width - 1; column > base; column -= kHalfBandwidth)
         {
             computeReflectors(base, column, e, lde);
+            m_timer.lap(m_timings.panel);
             multiplyMatrix(a, lda, base, width, column);
             computeUpdateVectors(base, width, column);
             updatePanel(base, column);
         }
         storePanel(a, lda, base, width);
+        m_timer.lap(m_timings.panel);
         updateTrailingMatrix(a, lda, base, width);
+        m_timer.lap(m_timings.trailing);
     }
     finalise(a, lda, d, e, lde);
+    m_timer.lap(m_timings.panel);
+    m_timer = Timer(false);
 }
 
 double PentadiagonalReduction::sumOverThreads(const double *first, Index stride, int threads)

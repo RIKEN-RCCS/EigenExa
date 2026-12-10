@@ -62,11 +62,14 @@
  * (PentaSolver measures its times only then, Q34) also scaling, reduction,
  * penta_eigenproblem, backtransform: stage times of PentaSolver in the
  * fastest repeat (PentaSolver::Timings, maximum over the processes); -1 for
- * the reference, whose stage times need a timer build (cpp/README.md); with
- * bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange,
+ * the reference, whose stage times need a timer build (cpp/README.md);
+ * with penta also red_multiply, red_trailing, red_panel, red_comm: the parts
+ * of reduction (PentaSolver::ReductionTimings; the compute parts without
+ * their communication, red_comm with the waiting for slower processes);
+ * with bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange,
  * bii_order: the parts of penta_eigenproblem
- * (PentaSolver::BisectAndInvIterTimings, each the maximum over the
- * processes). peak_rss_mib: peak
+ * (PentaSolver::BisectAndInvIterTimings). Each part is the maximum over the
+ * processes, so the parts of a stage may add up to more than the stage. peak_rss_mib: peak
  * resident memory of the largest process, measured right after the solves
  * (before the accuracy check).
  */
@@ -366,7 +369,8 @@ private:
             eigenexa_reference_sx(static_cast<int>(m_options.n), a, static_cast<int>(m_ld), w, z,
                                   static_cast<int>(m_ld), m_options.mForward, m_options.mBackward);
 #endif
-            return PentaSolver::Timings{-1.0, -1.0, -1.0, -1.0, -1.0, {-1.0, -1.0, -1.0, -1.0, -1.0}};
+            return PentaSolver::Timings{-1.0, -1.0, -1.0, -1.0, -1.0, {-1.0, -1.0, -1.0, -1.0},
+                                        {-1.0, -1.0, -1.0, -1.0, -1.0}};
         }
     };
 
@@ -387,9 +391,10 @@ public:
         bool passed = true;
         double bestTime = std::numeric_limits<double>::infinity();
         double sumTime = 0.0;
-        // scaling, reduction, the eigenproblem of T, back-transformation; B&II's parts.
-        constexpr int kStages = 9;
-        double bestStages[kStages] = {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0};
+        // scaling, reduction, the eigenproblem of T, back-transformation; B&II's parts; the reduction's parts.
+        constexpr int kStages = 13;
+        double bestStages[kStages];
+        std::fill(bestStages, bestStages + kStages, -1.0);
         const bool bisectAndInvIter = o.impl == "penta" && o.pentaEigensolver == "bii";
         double peakRss = 0.0;
         double residual = -1.0, orthogonality = -1.0;
@@ -455,9 +460,12 @@ public:
 
                 // Stage times: maximum over the processes.
                 const PentaSolver::BisectAndInvIterTimings &parts = timings.bisectAndInvIter;
-                double stages[kStages] = {timings.scaling,           timings.reduction, timings.pentaEigenproblem,
-                                          timings.backTransformation, parts.bisection,   parts.grouping,
-                                          parts.vectors,              parts.exchange,    parts.order};
+                const PentaSolver::ReductionTimings &reduction = timings.reductionParts;
+                double stages[kStages] = {timings.scaling,           timings.reduction,     timings.pentaEigenproblem,
+                                          timings.backTransformation, parts.bisection,       parts.grouping,
+                                          parts.vectors,              parts.exchange,        parts.order,
+                                          reduction.multiply,         reduction.trailing,    reduction.panel,
+                                          reduction.communication};
                 MPI_Allreduce(MPI_IN_PLACE, stages, kStages, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
                 if (t < bestTime)
                 {
@@ -472,6 +480,8 @@ public:
                     {
                         std::printf(" (scaling %.3f, reduction %.3f, %s %.3f, back-transformation %.3f)", stages[0],
                                     stages[1], bisectAndInvIter ? "B&II" : "D&C", stages[2], stages[3]);
+                        std::printf("; reduction: multiply %.3f, trailing %.3f, panel %.3f, communication %.3f",
+                                    stages[9], stages[10], stages[11], stages[12]);
                         if (bisectAndInvIter)
                         {
                             std::printf("; B&II: bisection %.3f, grouping %.3f, vectors %.3f, exchange "
@@ -577,6 +587,11 @@ public:
             {
                 std::printf(" scaling=%.6f reduction=%.6f penta_eigenproblem=%.6f backtransform=%.6f", bestStages[0],
                             bestStages[1], bestStages[2], bestStages[3]);
+            }
+            if (o.impl == "penta" && o.logTimings)
+            {
+                std::printf(" red_multiply=%.6f red_trailing=%.6f red_panel=%.6f red_comm=%.6f", bestStages[9],
+                            bestStages[10], bestStages[11], bestStages[12]);
             }
             if (bisectAndInvIter && o.logTimings)
             {

@@ -139,9 +139,10 @@ Frobenius norm of A), with a Makefile (section 4).
   their parts and prints them for every solve, with the statistics).
 - `lastTimings()`: wall-clock times of the stages of the last solve on this
   process (scaling, reduction, `pentaEigenproblem`, back-transformation,
-  total; with B&II also its parts in `bisectAndInvIter`: bisection,
-  grouping, vectors, exchange, order); measured only with `logTimings`,
-  otherwise all 0.
+  total; the reduction's parts in `reductionParts`: multiply, trailing,
+  panel, communication; with B&II also its parts in `bisectAndInvIter`:
+  bisection, grouping, vectors, exchange, order); measured only with
+  `logTimings`, otherwise all 0.
 
 `EigenExa::Version::buildInfo()` (`EigenExa/Version.hpp`) describes the
 build, e.g. `EigenExa::PentaSolver 1.0.0 (ILP64)`; worth logging.
@@ -401,7 +402,10 @@ penta_eigensolver=dc n=... time=... peak_rss_mib=... residual=...`). With
 `--log-timings` (`Options::logTimings`: `PentaSolver` measures its times
 only then) it also reports the time of each stage, and the summary adds
 `scaling=... reduction=... penta_eigenproblem=... backtransform=...` (-1
-for the reference). With `--penta-eigensolver bii` the pentadiagonal T is
+for the reference) and the reduction's parts (`red_multiply=...
+red_trailing=... red_panel=... red_comm=...`: v := A u, the trailing
+update, the rest of the panel work, and all MPI calls with the waiting for
+slower processes; the compute parts without their communication). With `--penta-eigensolver bii` the pentadiagonal T is
 solved by bisection and inverse iteration (B&II) instead of the
 divide-and-conquer (`PentaSolver::Options::pentaEigensolver`), and with
 `--log-timings` the summary adds the times of its parts
