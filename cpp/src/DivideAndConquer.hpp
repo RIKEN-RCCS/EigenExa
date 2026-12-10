@@ -41,7 +41,9 @@
 #include "Timer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace EigenExa
@@ -59,6 +61,34 @@ protected:
     /// Block size of Q and size of the leaves (the reference's eigen_NB).
     static constexpr Index kLeafSize = 64;
 
+public:
+    /**
+     * @brief The deflation of the last solve()'s merges (optimisation.md,
+     *        N4), per level of the merge tree: levels[0] the merges of two
+     *        leaves, the last the merge of the whole T. The same on every
+     *        process (the deflation is decided on all of them alike).
+     */
+    struct DeflationStatistics
+    {
+        /// One level's merges, summed.
+        struct Level
+        {
+            Index merges = 0;                          ///< the level's merges
+            Index size = 0;                            ///< their sizes m, summed
+            std::array<Index, kHalfBandwidth> kept{};  ///< per rank-one update: the non-deflated k, summed
+            /// The updates' work by the model of optimisation.md 5.2.1, m k^2 for the first update and 2 m k^2
+            /// for the second, summed; and the same without deflation (k = m), 3 m^3.
+            double work = 0.0;
+            double workUndeflated = 0.0;
+        };
+        std::vector<Level> levels;
+
+        /// One line for the log: per level the merges, their mean size, the kept fraction of each update and the
+        /// work against that without deflation; the same over all levels.
+        std::string describe() const;
+    };
+
+protected:
     /// Block size of Q for n x n matrices: min(kLeafSize, n) (the reference's nb).
     static Index blockSizeFor(Index n) { return std::min(kLeafSize, n); }
 
@@ -188,6 +218,8 @@ protected:
     PentaSolver::DivideAndConquerTimings m_timings;
     /// The timer of the parts in the current solve(): each phase laps it at its end (disabled outside solve()).
     Timer m_timer{false};
+    /// The deflation of the merges in the last solve() (N4): a statistic of T, counted always.
+    DeflationStatistics m_statistics;
 
     /**
      * @brief Scales T by its largest magnitude (my_pdsxedc):
@@ -567,6 +599,9 @@ public:
 
     /// The times of the parts of the last solve() on this process, and its pdgemm flops (all 0 unless timed).
     const PentaSolver::DivideAndConquerTimings &timings() const { return m_timings; }
+
+    /// The deflation of the last solve()'s merges (N4).
+    const DeflationStatistics &statistics() const { return m_statistics; }
 };
 
 }  // namespace EigenExa

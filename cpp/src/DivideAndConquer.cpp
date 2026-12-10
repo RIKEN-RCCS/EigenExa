@@ -12,6 +12,7 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 
 namespace EigenExa
@@ -868,6 +869,8 @@ Index DivideAndConquer::mergeSubproblems(double *d, const double *e, Index lde, 
     Index info = 0;
     while (parts > 1)
     {
+        // The level's deflation statistics (N4).
+        DeflationStatistics::Level &level = m_statistics.levels.emplace_back();
         for (Index i = 0; i <= parts - 2; i += 2)
         {
             const auto at = [&ends](Index j) { return ends[static_cast<std::size_t>(j)]; };
@@ -881,15 +884,22 @@ Index DivideAndConquer::mergeSubproblems(double *d, const double *e, Index lde, 
                 const Index firstHalf = firstLeaves * m_blockSize;
                 double v[8];
                 Index last = mergeVectors(e, lde, first + firstHalf, v);
+                ++level.merges;
+                level.size += size;
+                const auto m = static_cast<double>(size);
+                level.workUndeflated += 3.0 * m * m * m;
                 for (Index stage = 1; stage <= kHalfBandwidth; ++stage)
                 {
                     formZ(stage, first, size, firstHalf, q, &v[(stage - 1) * 2 * kHalfBandwidth], z);
                     const double rho = normaliseZ(size, z);
                     if (rho == 0.0)
                     {
-                        continue;
+                        continue;  // nothing to update: all deflated, nothing kept
                     }
                     last = rankOneUpdate(stage, first, size, firstHalf, &d[first], q, rho, z);
+                    level.kept[static_cast<std::size_t>(stage - 1)] += m_deflation.k;
+                    const auto k = static_cast<double>(m_deflation.k);
+                    level.work += static_cast<double>(stage) * m * k * k;  // 5.2.1: m k^2, then 2 m k^2
                 }
                 if (last != 0)
                 {
@@ -1213,11 +1223,46 @@ void DivideAndConquer::checkIntegerLimits(const ProcessGrid &grid, Index n)
     Lapack::toInt(ldq * qColumnCount(grid, n), "DivideAndConquer: Q's local array (addressed by PBLAS)", comm);
 }
 
+std::string DivideAndConquer::DeflationStatistics::describe() const
+{
+    static_assert(kHalfBandwidth == 2, "describe() writes two rank-one updates per merge");
+    std::string line = "kept eigenvalues per level of merges (merges x mean size: 1st / 2nd rank-one update, "
+                       "work against no deflation):";
+    Index size = 0;
+    std::array<Index, kHalfBandwidth> kept{};
+    double work = 0.0;
+    double workUndeflated = 0.0;
+    for (std::size_t l = 0; l < levels.size(); ++l)
+    {
+        const Level &level = levels[l];
+        char text[160];
+        const double meanSize = level.merges > 0 ? static_cast<double>(level.size) / level.merges : 0.0;
+        const double sizes = std::max<double>(static_cast<double>(level.size), 1.0);
+        std::snprintf(text, sizeof(text), " %zu: %lld x %.0f: %.1f %% / %.1f %%, %.1f %%;", l + 1,
+                      static_cast<long long>(level.merges), meanSize, 100.0 * static_cast<double>(level.kept[0]) / sizes,
+                      100.0 * static_cast<double>(level.kept[1]) / sizes,
+                      100.0 * level.work / std::max(level.workUndeflated, 1.0));
+        line += text;
+        size += level.size;
+        kept[0] += level.kept[0];
+        kept[1] += level.kept[1];
+        work += level.work;
+        workUndeflated += level.workUndeflated;
+    }
+    char text[128];
+    const double sizes = std::max<double>(static_cast<double>(size), 1.0);
+    std::snprintf(text, sizeof(text), " all levels: %.1f %% / %.1f %%, %.1f %%",
+                  100.0 * static_cast<double>(kept[0]) / sizes, 100.0 * static_cast<double>(kept[1]) / sizes,
+                  100.0 * work / std::max(workUndeflated, 1.0));
+    return line + text;
+}
+
 Index DivideAndConquer::solve(double *d, double *e, Index lde, double *z)
 {
     // The parts' times (m_timings): each lap is the time since the previous one.
     m_timings = PentaSolver::DivideAndConquerTimings{};
     m_timer = Timer(m_timed);
+    m_statistics = DeflationStatistics{};
 
     std::fill(z, z + qSize(), 0.0);
     const Index info = solveBlockCyclic(d, e, lde, z);

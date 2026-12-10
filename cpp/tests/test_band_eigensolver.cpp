@@ -16,7 +16,8 @@
  * The measures (support/Verification.hpp) with T in place of A: worst
  * residual, worst pair, residual and orthogonality (Frobenius), w
  * ascending, and the eigenvalue error against the eigenvalues above; and
- * the solver's info, which must be 0.
+ * the solver's info, which must be 0; for the divide-and-conquer also the
+ * consistency of its deflation statistics (N4).
  *
  * Tolerances (step A0.1f; optimisation.md 5.1, P5 and Q4): 10 times the
  * worst value of each measure that the divide-and-conquer reached over all
@@ -123,8 +124,32 @@ private:
         return {{"divide-and-conquer",
                  [](const ProcessGrid &grid, Index n, Index ldz, double *d, double *e, Index lde, double *z) {
                      DivideAndConquer divideAndConquer(grid, n, ldz, false);
-                     return divideAndConquer.solve(d, e, lde, z);
+                     const Index info = divideAndConquer.solve(d, e, lde, z);
+                     checkDeflationStatistics(divideAndConquer.statistics(), n);
+                     return info;
                  }}};
+    }
+
+    /**
+     * The divide-and-conquer's deflation statistics (N4) are consistent:
+     * every level of the merge tree has merges within the n rows (a part
+     * without a partner waits for the next level), the top one merge of all
+     * n; per update at most m kept; the work at most that without
+     * deflation.
+     */
+    static void checkDeflationStatistics(const DivideAndConquer::DeflationStatistics &statistics, Index n)
+    {
+        const auto levels = static_cast<Index>(statistics.levels.size());
+        bool consistent = true;
+        for (Index l = 0; l < levels; ++l)
+        {
+            const DivideAndConquer::DeflationStatistics::Level &level = statistics.levels[static_cast<std::size_t>(l)];
+            const bool top = l == levels - 1;
+            consistent = consistent && level.merges >= 1 && level.size <= n &&
+                         (!top || (level.merges == 1 && level.size == n)) && level.kept[0] >= 0 && level.kept[0] <= level.size && level.kept[1] >= 0 &&
+                         level.kept[1] <= level.size && level.work >= 0.0 && level.work <= level.workUndeflated;
+        }
+        Checks::check(consistent, "the deflation statistics, n = " + std::to_string(n) + ": " + statistics.describe());
     }
 
     /// Eigenvalue tolerance: 2 n eps, at least 32 eps (as test_known_spectrum).

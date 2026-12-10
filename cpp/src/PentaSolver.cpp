@@ -218,6 +218,10 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
         DivideAndConquer divideAndConquer(*m_grid, n, ldz, m_options.logTimings);
         const Index info = divideAndConquer.solve(w, shifted.data(), lde, z);
         m_timings.divideAndConquer = divideAndConquer.timings();
+        if (m_options.logTimings)
+        {
+            Log::info("D&C n = " + std::to_string(n) + ": " + divideAndConquer.statistics().describe(), comm);
+        }
         if (info != 0)
         {
             Log::fail("PentaSolver::solve: the divide-and-conquer failed (info = " + std::to_string(info) + ")", comm,

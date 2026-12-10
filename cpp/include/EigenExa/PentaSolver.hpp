@@ -71,7 +71,8 @@ public:
         PentaEigensolver pentaEigensolver = PentaEigensolver::DivideAndConquer;  ///< The method for T.
         /// Measure the times of the stages and their parts (lastTimings(); otherwise they are all 0, Q34)
         /// and, after each solve(), Log::info the times and the statistics: the reduction's dependent pairs
-        /// (C12), with B&II also its blocks, paths and rounds.
+        /// (C12), with the divide-and-conquer its deflation per level of merges (N4), with B&II its blocks,
+        /// paths and rounds.
         bool logTimings = false;
     };
 
