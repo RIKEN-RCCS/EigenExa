@@ -14,6 +14,7 @@
 #include "PentadiagonalReduction.hpp"
 #include "ProcessGrid.hpp"
 #include "Scaling.hpp"
+#include "Timer.hpp"
 
 #include <omp.h>
 
@@ -107,8 +108,10 @@ void PentaSolver::logStageTimes(Index n) const
 
 void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Index ldz)
 {
-    const double start = MPI_Wtime();
+    // The times (m_timings), only with Options::logTimings (Q34): the whole
+    // solve() and, by laps, its stages.
     m_timings = Timings{};
+    Timer totalTimer(m_options.logTimings);
     const MPI_Comm comm = m_grid->comm();
     if (n < 0)
     {
@@ -142,14 +145,13 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     // Scaling into a safe range: A := 2^scaleExponent A (upper triangle).
     // Fails on NaN or infinite elements (the reference returned NaN
     // eigenvalues; Kon, step 1.5 review).
-    double t0 = MPI_Wtime();
+    Timer stageTimer(m_options.logTimings);
     const int scaleExponent = Scaling::scaleMatrix(*m_grid, n, a, lda);
+    stageTimer.lap(m_timings.scaling);
 
     // Reduction to pentadiagonal form: diagonal d, subdiagonals in e (two
     // parts of length lde, a multiple of 4 as in the reference: nme); the
     // reflectors of Q stay in A.
-    double t1 = MPI_Wtime();
-    m_timings.scaling = t1 - t0;
     const Index lde = Math::roundUp(n, 4);
     std::vector<double> d(static_cast<std::size_t>(n));
     std::vector<double> e(static_cast<std::size_t>(2 * lde));
@@ -163,8 +165,7 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
                       comm);
         }
     }
-    t0 = MPI_Wtime();
-    m_timings.reduction = t0 - t1;
+    stageTimer.lap(m_timings.reduction);
 
     // Subdiagonals as the divide-and-conquer expects them (e2 in eigen_sx):
     // first part e[1 .. n-1], second part e[lde+2 .. lde+n-1], zero-padded.
@@ -187,7 +188,7 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     if (bisectAndInvIter)
     {
         // B&II, bisection and inverse iteration (optimisation.md, route P): eigenvalues w and eigenvectors z of T.
-        BisectAndInvIter stage(*m_grid, n);
+        BisectAndInvIter stage(*m_grid, n, m_options.logTimings);
         stage.solve({.n = n, .d = d.data(), .e = shifted.data(), .f = &shifted[static_cast<std::size_t>(lde)]}, w,
                     z, ldz);
         m_timings.bisectAndInvIter = stage.timings();
@@ -212,20 +213,18 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
         }
     }
 
-    t1 = MPI_Wtime();
-    m_timings.pentaEigenproblem = t1 - t0;
+    stageTimer.lap(m_timings.pentaEigenproblem);
 
     // Back-transformation: Z := Q Z, with the reflectors left in A and the
     // second half of e (normalised in place).
     BackTransformation backTransformation(*m_grid, n, m_options.backTransformBlockSize, kHalfBandwidth);
     backTransformation.apply(a, lda, &e[static_cast<std::size_t>(lde)], z, ldz);
-    t0 = MPI_Wtime();
-    m_timings.backTransformation = t0 - t1;
+    stageTimer.lap(m_timings.backTransformation);
 
     // Eigenvalues of A from those of the scaled matrix.
     Scaling::unscaleEigenvalues(scaleExponent, n, w);
-    m_timings.scaling += MPI_Wtime() - t0;
-    m_timings.total = MPI_Wtime() - start;
+    stageTimer.lap(m_timings.scaling);
+    totalTimer.lap(m_timings.total);
     if (m_options.logTimings)
     {
         logStageTimes(n);

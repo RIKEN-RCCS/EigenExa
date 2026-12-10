@@ -294,6 +294,7 @@
 
 #include "PentadiagonalKernels.hpp"
 #include "QuadDouble.hpp"
+#include "Timer.hpp"
 
 #include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
@@ -860,6 +861,9 @@ protected:
     const ProcessGrid &m_grid;
     Index m_n = 0;
 
+    /// Whether solve() measures the times of its parts (Options::logTimings; Q34).
+    bool m_timed = false;
+
     /// ||T|| as startInterval() gives it for the whole T (after split); the threshold of the cuts is eps ||T||.
     double m_norm = 0.0;
 
@@ -890,8 +894,11 @@ protected:
     /// Whether groups may take the block path (true); the tests set it false to send all to the 212-bit path.
     bool m_blockPath = true;
 
-    /// The times of the parts of the last solve(); vectors() adds those of its parts.
+    /// The times of the parts of the last solve() (all 0 unless m_timed); vectors() adds those of its parts.
     Timings m_timings;
+
+    /// The timer of the parts in the current solve().
+    Timer m_timer{false};
 
     /// What the last solve() did.
     Statistics m_statistics;
@@ -899,10 +906,12 @@ protected:
 public:
     /**
      * @brief Prepares the stage for n x n matrices on @p grid.
-     * @param grid  Process grid; must outlive this object.
-     * @param n     Matrix size, n >= 0.
+     * @param grid   Process grid; must outlive this object.
+     * @param n      Matrix size, n >= 0.
+     * @param timed  Whether solve() measures the times of its parts
+     *               (timings(); Options::logTimings).
      */
-    BisectAndInvIter(const ProcessGrid &grid, Index n);
+    BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed);
 
     BisectAndInvIter(const BisectAndInvIter &) = delete;
     BisectAndInvIter &operator=(const BisectAndInvIter &) = delete;
@@ -919,7 +928,7 @@ public:
      */
     void solve(const PentadiagonalBand &band, double *w, double *z, Index ldz);
 
-    /// The times of the parts of the last solve() on this process.
+    /// The times of the parts of the last solve() on this process (all 0 unless timed).
     const Timings &timings() const { return m_timings; }
 
     /// What the last solve() did, summed over the processes (on every process).

@@ -69,15 +69,17 @@ public:
         Index backTransformBlockSize = 128;            ///< Block size of the back-transformation (m_backward).
         GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (D12).
         PentaEigensolver pentaEigensolver = PentaEigensolver::DivideAndConquer;  ///< The method for T.
-        /// After each solve(), Log::info the stage times (lastTimings()) and the statistics: the reduction's
-        /// dependent pairs (C12), with B&II also its blocks, paths and rounds.
+        /// Measure the times of the stages and their parts (lastTimings(); otherwise they are all 0, Q34)
+        /// and, after each solve(), Log::info the times and the statistics: the reduction's dependent pairs
+        /// (C12), with B&II also its blocks, paths and rounds.
         bool logTimings = false;
     };
 
     /**
      * @brief Wall-clock times of the parts of B&II in one solve() on the
      *        calling process, in seconds (MPI_Wtime, no extra
-     *        synchronisation); all zero with the divide-and-conquer.
+     *        synchronisation); measured only with Options::logTimings,
+     *        otherwise all zero, and all zero with the divide-and-conquer.
      */
     struct BisectAndInvIterTimings
     {
@@ -90,7 +92,9 @@ public:
 
     /**
      * @brief Wall-clock times of the stages of one solve() on the calling
-     *        process, in seconds (MPI_Wtime, no extra synchronisation).
+     *        process, in seconds (MPI_Wtime, no extra synchronisation);
+     *        measured only with Options::logTimings, otherwise all zero
+     *        (the measuring is a service, not part of the solve; Q34).
      *
      * The stages are collective, so the times of different processes are
      * similar but not equal; benchmarks take the maximum over the processes.
@@ -150,7 +154,7 @@ public:
     /// The options given at construction.
     const Options &options() const { return m_options; }
 
-    /// Stage times of the last solve() on this process (all zero before the first).
+    /// Stage times of the last solve() on this process (all zero before the first, and without logTimings).
     const Timings &lastTimings() const { return m_timings; }
 
     /**

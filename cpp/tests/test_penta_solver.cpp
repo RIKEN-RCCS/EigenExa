@@ -20,9 +20,8 @@
  *    |eigenvalue|, and the eigenvectors only through the residual and the
  *    orthogonality;
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
- *  - the stage times (lastTimings()) are non-negative and add up to at most
- *    the total; B&II's parts at most its stage (zero with
- *    the divide-and-conquer);
+ *  - without Options::logTimings the times (lastTimings()) are not
+ *    measured: all zero (Q34);
  *  - every case again with B&II for T
  *    (Options::pentaEigensolver; optimisation.md, route P): the residual and
  *    the orthogonality error below 1e-12, the eigenvalues ascending and
@@ -31,7 +30,9 @@
  *
  * --log-timings: one solve with Options::logTimings (CTest checks the INFO line);
  * --log-timings-bii: the same with B&II for T (CTest checks the
- * INFO line of the times, with B&II's parts).
+ * INFO line of the times, with B&II's parts); both check that the times
+ * were measured: the stages positive and together at most the total, B&II's
+ * parts positive and together at most their stage.
  *
  * Other modes end the job through Log::fail; CTest checks the message:
  *   --nan                a NaN in the matrix;
@@ -126,20 +127,9 @@ private:
                    std::vector<double>(static_cast<std::size_t>(ld * layout.colCapacity()))};
         solver.solve(n, a.data(), ld, s.w.data(), s.z.data(), ld);
 
-        // Stage times: non-negative, and together not more than the total; so B&II's parts
-        // within its stage (all zero with the divide-and-conquer).
-        const PentaSolver::Timings &t = solver.lastTimings();
-        Checks::check(t.scaling >= 0.0 && t.reduction >= 0.0 && t.pentaEigenproblem >= 0.0 &&
-                          t.backTransformation >= 0.0 &&
-                          t.scaling + t.reduction + t.pentaEigenproblem + t.backTransformation <= t.total,
-                      "stage times, n = " + std::to_string(n));
-        const PentaSolver::BisectAndInvIterTimings &parts = t.bisectAndInvIter;
-        const double partsSum = parts.bisection + parts.grouping + parts.vectors + parts.exchange + parts.order;
-        Checks::check(parts.bisection >= 0.0 && parts.grouping >= 0.0 && parts.vectors >= 0.0 &&
-                          parts.exchange >= 0.0 && parts.order >= 0.0 && partsSum <= t.pentaEigenproblem &&
-                          (options.pentaEigensolver == PentaSolver::PentaEigensolver::BisectAndInvIter ||
-                           partsSum == 0.0),
-                      "times of B&II's parts, n = " + std::to_string(n));
+        // Without Options::logTimings no times are measured (Q34).
+        Checks::check(options.logTimings || measuredTimes(solver.lastTimings()) == 0,
+                      "times without logTimings, n = " + std::to_string(n));
 
         const ProcessGrid grid(MPI_COMM_WORLD, options.gridOrder);
         a = TestMatrix::local(n, seed, layout, ld, magnitude);
@@ -412,6 +402,19 @@ private:
 public:
     PentaSolverTest() = delete;
 
+    /// The number of nonzero times in @p t (stages and B&II's parts).
+    static int measuredTimes(const PentaSolver::Timings &t)
+    {
+        const PentaSolver::BisectAndInvIterTimings &parts = t.bisectAndInvIter;
+        int count = 0;
+        for (const double time : {t.scaling, t.reduction, t.pentaEigenproblem, t.backTransformation, t.total,
+                                  parts.bisection, parts.grouping, parts.vectors, parts.exchange, parts.order})
+        {
+            count += time != 0.0 ? 1 : 0;
+        }
+        return count;
+    }
+
     /// Runs the comparisons (or one of the modes, see the file comment); returns the exit code.
     static int run(int argc, char **argv)
     {
@@ -437,6 +440,20 @@ public:
                 std::vector<double> w(static_cast<std::size_t>(n));
                 std::vector<double> z(a.size());
                 solver.solve(n, a.data(), layout.ld(), w.data(), z.data(), layout.ld());
+                // With logTimings the times are measured: the stages non-negative and together at most the
+                // positive total; with B&II its parts so within its stage, positive (zero with the D&C).
+                const PentaSolver::Timings &t = solver.lastTimings();
+                const PentaSolver::BisectAndInvIterTimings &parts = t.bisectAndInvIter;
+                const double partsSum =
+                    parts.bisection + parts.grouping + parts.vectors + parts.exchange + parts.order;
+                Checks::check(t.scaling >= 0.0 && t.reduction >= 0.0 && t.pentaEigenproblem >= 0.0 &&
+                                  t.backTransformation >= 0.0 && t.total > 0.0 &&
+                                  t.scaling + t.reduction + t.pentaEigenproblem + t.backTransformation <= t.total,
+                              "with logTimings, the stage times are measured");
+                Checks::check(parts.bisection >= 0.0 && parts.grouping >= 0.0 && parts.vectors >= 0.0 &&
+                                  parts.exchange >= 0.0 && parts.order >= 0.0 && partsSum <= t.pentaEigenproblem &&
+                                  (logBisectAndInvIter ? partsSum > 0.0 : partsSum == 0.0),
+                              "with logTimings, the times of B&II's parts are measured");
             }
             MPI_Finalize();
             return 0;

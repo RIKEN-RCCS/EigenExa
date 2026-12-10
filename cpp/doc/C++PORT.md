@@ -441,7 +441,9 @@ public:
 - The Fortran's `TIMER_PRINT` stage timings become `Log::info` calls,
   enabled by an option. Implemented in step 1.6: `PentaSolver::Options::
   logTimings`; the numbers themselves are available as
-  `PentaSolver::lastTimings()`.
+  `PentaSolver::lastTimings()`. Since optimisation.md A0.2a (Q34) the
+  times are measured only with `logTimings` (otherwise all 0), through
+  the internal `Timer`.
 
 ### D14. The Fortran stages inside the library during the port. **Agreed** (step 1.5)
 

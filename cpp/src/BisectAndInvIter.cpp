@@ -25,9 +25,10 @@
 namespace EigenExa
 {
 
-BisectAndInvIter::BisectAndInvIter(const ProcessGrid &grid, Index n) :
+BisectAndInvIter::BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed) :
     m_grid(grid),
-    m_n(n)
+    m_n(n),
+    m_timed(timed)
 {
     // nop.
 }
@@ -1615,20 +1616,12 @@ BisectAndInvIter::Statistics BisectAndInvIter::vectors(double *z, Index ldz)
     const Index myRow = m_grid.myRow();
     const Index myCol = m_grid.myCol();
     Statistics statistics;
-    // The parts' times (m_timings): each lap() is the time since the last.
-    double lapStart = MPI_Wtime();
-    const auto lap = [&lapStart]() {
-        const double now = MPI_Wtime();
-        const double elapsed = now - lapStart;
-        lapStart = now;
-        return elapsed;
-    };
     order();
     m_w.assign(static_cast<std::size_t>(m_n), 0.0);
     std::vector<Isolation> isolations;
     Index absorbed = 0;
     const std::vector<Item> items = plan(isolations, statistics.groups, absorbed);
-    m_timings.grouping += lap();
+    m_timer.lap(m_timings.grouping);
 
     // Z := 0: only the vectors' block rows arrive.
     const Index localRows = rowsIn(0, m_n, myRow, rows);
@@ -1671,7 +1664,7 @@ BisectAndInvIter::Statistics BisectAndInvIter::vectors(double *z, Index ldz)
     std::vector<Index> sendCounts(static_cast<std::size_t>(processes)), sendDisplacements(sendCounts.size());
     std::vector<Index> receiveCounts(sendCounts.size()), receiveDisplacements(sendCounts.size());
     const std::vector<Index> &own = itemsOf[static_cast<std::size_t>(me)];
-    m_timings.exchange += lap();
+    m_timer.lap(m_timings.exchange);
     for (Index r = 0; r < rounds; ++r)
     {
         // 1. This process's items of the round, each into its part of computed (the block's rows per vector).
@@ -1701,7 +1694,7 @@ BisectAndInvIter::Statistics BisectAndInvIter::vectors(double *z, Index ldz)
                 statistics.groups.add(itemStatistics.groups);
             }
         }
-        m_timings.vectors += lap();
+        m_timer.lap(m_timings.vectors);
 
         // 2. Each vector's rows to their processes: by rank, within a rank in the order of the items, the
         //    positions and the rows.
@@ -1801,7 +1794,7 @@ BisectAndInvIter::Statistics BisectAndInvIter::vectors(double *z, Index ldz)
                 }
             }
         }
-        m_timings.exchange += lap();
+        m_timer.lap(m_timings.exchange);
     }
 
     // 5. The eigenvalues of every process's items, on every process (in the order of its items).
@@ -1843,12 +1836,12 @@ BisectAndInvIter::Statistics BisectAndInvIter::vectors(double *z, Index ldz)
         }
     }
 
-    m_timings.exchange += lap();
+    m_timer.lap(m_timings.exchange);
 
     // 6. The order of the eigenvalues (L17, Q29).
     Index moved = 0, orderRounds = 0;
     arrange(z, ldz, moved, orderRounds);
-    m_timings.order += lap();
+    m_timer.lap(m_timings.order);
 
 #ifndef NDEBUG
     checkNets(items, z, ldz);
@@ -2029,13 +2022,13 @@ void BisectAndInvIter::solve(const PentadiagonalBand &band, double *w, double *z
                       std::to_string(m_n),
                   m_grid.comm(), 1);
     }
+    // The parts' times (m_timings): each lap is the time since the previous one.
     m_timings = Timings{};
-    const double start = MPI_Wtime();
+    m_timer = Timer(m_timed);
     bisect(band);
-    const double bisected = MPI_Wtime();
-    m_timings.bisection = bisected - start;
+    m_timer.lap(m_timings.bisection);
     group();
-    m_timings.grouping = MPI_Wtime() - bisected;
+    m_timer.lap(m_timings.grouping);
     m_statistics = vectors(z, ldz);
     for (Index p = 0; p < m_n; ++p)
     {

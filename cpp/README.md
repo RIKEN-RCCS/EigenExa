@@ -135,12 +135,13 @@ Frobenius norm of A), with a Makefile (section 4).
   `BisectAndInvIter`: the method for the eigenproblem of the pentadiagonal
   matrix; B&II, bisection and inverse iteration, needs memory independent
   of the input and gives the same eigenvalues and eigenvectors of it on
-  every grid), `logTimings` (false; prints the stage times of every solve,
-  with B&II also its statistics).
+  every grid), `logTimings` (false; measures the times of the stages and
+  their parts and prints them for every solve, with the statistics).
 - `lastTimings()`: wall-clock times of the stages of the last solve on this
   process (scaling, reduction, `pentaEigenproblem`, back-transformation,
   total; with B&II also its parts in `bisectAndInvIter`: bisection,
-  grouping, vectors, exchange, order).
+  grouping, vectors, exchange, order); measured only with `logTimings`,
+  otherwise all 0.
 
 `EigenExa::Version::buildInfo()` (`EigenExa/Version.hpp`) describes the
 build, e.g. `EigenExa::PentaSolver 1.0.0 (ILP64)`; worth logging.
@@ -395,18 +396,20 @@ work in every build.
 `benchmarks/benchmark_solver` runs `PentaSolver` (`--impl penta`, default) or
 the Fortran reference `eigen_sx` (`--impl reference`) on a test matrix and
 reports time, peak memory and (with `--check`) residual and orthogonality.
-For `PentaSolver` it also reports the time of each stage. The last output
-line is a machine-readable summary (`RESULT impl=penta penta_eigensolver=dc
-n=... time=... scaling=... reduction=... penta_eigenproblem=...
-backtransform=... peak_rss_mib=... residual=...`; the stage times are -1
+The last output line is a machine-readable summary (`RESULT impl=penta
+penta_eigensolver=dc n=... time=... peak_rss_mib=... residual=...`). With
+`--log-timings` (`Options::logTimings`: `PentaSolver` measures its times
+only then) it also reports the time of each stage, and the summary adds
+`scaling=... reduction=... penta_eigenproblem=... backtransform=...` (-1
 for the reference). With `--penta-eigensolver bii` the pentadiagonal T is
-solved by bisection and inverse iteration (B&II) instead of the divide-and-conquer
-(`PentaSolver::Options::pentaEigensolver`), and the summary adds the times of
-its parts (`bii_bisection=... bii_grouping=... bii_vectors=... bii_exchange=...
+solved by bisection and inverse iteration (B&II) instead of the
+divide-and-conquer (`PentaSolver::Options::pentaEigensolver`), and with
+`--log-timings` the summary adds the times of its parts
+(`bii_bisection=... bii_grouping=... bii_vectors=... bii_exchange=...
 bii_order=...`).
 
 ```sh
-mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check
+mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check --log-timings
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check --penta-eigensolver bii --log-timings
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --impl reference --n 4000 --check
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 20000 --repeat 3
@@ -479,9 +482,10 @@ cpp/build/benchmarks/benchmark_count                 # n = 4000, 512 shifts, fas
 cpp/build/benchmarks/benchmark_count --n 20000 --repeat 9
 ```
 
-In your own program, `PentaSolver::Options::logTimings = true` prints the
-stage times of every `solve()` (one `INFO` line from rank 0), and
-`PentaSolver::lastTimings()` returns them.
+In your own program, `PentaSolver::Options::logTimings = true` measures the
+stage times of every `solve()`, prints them (one `INFO` line from rank 0),
+and `PentaSolver::lastTimings()` returns them (without `logTimings` they are
+not measured: all 0).
 
 Per-stage times of the reference: build a second reference with timers and select it:
 

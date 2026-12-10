@@ -40,10 +40,11 @@
  *                    numbers of processes and threads (with bii the eigenvalues
  *                    and the eigenvectors of T are the same on every grid, but
  *                    the reduction's and back-transformation's are not)
- *   --log-timings    PentaSolver's Options::logTimings: an INFO line with the
- *                    stage times after every solve, one with the reduction's
- *                    dependent pairs (C12), with bii also one with B&II's
- *                    statistics (blocks, paths, rounds)
+ *   --log-timings    PentaSolver's Options::logTimings: the stages and their
+ *                    parts are measured (the stage keys below), and after every
+ *                    solve an INFO line with the stage times, one with the
+ *                    reduction's dependent pairs (C12), with bii also one
+ *                    with B&II's statistics (blocks, paths, rounds)
  *   --spectrum       instead of the test matrix, the matrix with the known
  *                    eigenvalues of one of the tests' families
  *                    (support/KnownSpectrum.hpp; Spectrum::families(), its
@@ -52,18 +53,20 @@
  *                    eigenvalue error, relative to the largest |eigenvalue|
  *
  * The last line of the output is a machine-readable summary, e.g.
- *   RESULT impl=penta n=1000 p=4 grid=2x2 threads=1 time=0.84 ... reduction=0.31 ...
+ *   RESULT impl=penta n=1000 p=4 grid=2x2 threads=1 time=0.84 ... residual=... ...
  *
  * time: wall-clock time of the solve (minimum over the repeats), measured
  * between barriers. nominal_gflops: (10/3) n^3 / time, i.e. the reduction
  * (4/3 n^3) and the back-transformation (2 n^3), without the data-dependent
- * D&C, so that it is comparable between implementations. scaling, reduction,
+ * D&C, so that it is comparable between implementations. With --log-timings
+ * (PentaSolver measures its times only then, Q34) also scaling, reduction,
  * penta_eigenproblem, backtransform: stage times of PentaSolver in the
  * fastest repeat (PentaSolver::Timings, maximum over the processes); -1 for
- * the reference, whose stage times need a timer build (cpp/README.md). With
- * bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange, bii_order: the
- * parts of penta_eigenproblem (PentaSolver::BisectAndInvIterTimings, each the
- * maximum over the processes). peak_rss_mib: peak
+ * the reference, whose stage times need a timer build (cpp/README.md); with
+ * bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange,
+ * bii_order: the parts of penta_eigenproblem
+ * (PentaSolver::BisectAndInvIterTimings, each the maximum over the
+ * processes). peak_rss_mib: peak
  * resident memory of the largest process, measured right after the solves
  * (before the accuracy check).
  */
@@ -465,7 +468,7 @@ public:
                 if (rank == 0 && (o.repeat > 1 || o.impl == "penta"))
                 {
                     std::printf("  solve %d: %.3f s", r + 1, t);
-                    if (o.impl == "penta")
+                    if (o.impl == "penta" && o.logTimings)
                     {
                         std::printf(" (scaling %.3f, reduction %.3f, %s %.3f, back-transformation %.3f)", stages[0],
                                     stages[1], bisectAndInvIter ? "B&II" : "D&C", stages[2], stages[3]);
@@ -564,14 +567,18 @@ public:
             std::printf("RESULT impl=%s penta_eigensolver=%s matrix=%s n=%lld seed=%llu p=%d grid=%dx%d order=%c "
                         "threads=%d "
                         "time=%.6f mean_time=%.6f nominal_gflops=%.3f "
-                        "scaling=%.6f reduction=%.6f penta_eigenproblem=%.6f backtransform=%.6f "
                         "peak_rss_mib=%.1f residual=%.3e orthogonality=%.3e",
                         o.impl.c_str(), o.pentaEigensolver.c_str(), o.spectrum.empty() ? "test" : o.spectrum.c_str(),
                         static_cast<long long>(o.n),
                         static_cast<unsigned long long>(o.seed), size, gridRows, gridCols, o.order,
-                        omp_get_max_threads(), bestTime, sumTime / o.repeat, 1e-9 * nominalFlops / bestTime,
-                        bestStages[0], bestStages[1], bestStages[2], bestStages[3], peakRss, residual, orthogonality);
-            if (bisectAndInvIter)
+                        omp_get_max_threads(), bestTime, sumTime / o.repeat, 1e-9 * nominalFlops / bestTime, peakRss,
+                        residual, orthogonality);
+            if (o.logTimings)
+            {
+                std::printf(" scaling=%.6f reduction=%.6f penta_eigenproblem=%.6f backtransform=%.6f", bestStages[0],
+                            bestStages[1], bestStages[2], bestStages[3]);
+            }
+            if (bisectAndInvIter && o.logTimings)
             {
                 std::printf(" bii_bisection=%.6f bii_grouping=%.6f bii_vectors=%.6f bii_exchange=%.6f bii_order=%.6f",
                             bestStages[4], bestStages[5], bestStages[6], bestStages[7], bestStages[8]);

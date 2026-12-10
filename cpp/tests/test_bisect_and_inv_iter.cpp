@@ -258,7 +258,7 @@ private:
 
 public:
     BisectAndInvIterTest(const ProcessGrid &grid, Index n) :
-        BisectAndInvIter(grid, n)
+        BisectAndInvIter(grid, n, false)
     {
         // nop.
     }
