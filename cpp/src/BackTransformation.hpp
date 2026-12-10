@@ -46,7 +46,9 @@
 #pragma once
 
 #include "EigenExa/LocalLayout.hpp"
+#include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
+#include "Timer.hpp"
 
 #include <vector>
 
@@ -116,6 +118,13 @@ protected:
      */
     std::vector<double> m_blockProducts;
 
+    /// Whether apply() measures the times of its parts (Options::logTimings; Q34).
+    bool m_timed = false;
+    /// The times of the parts of the last apply() (all 0 unless m_timed).
+    PentaSolver::BackTransformationTimings m_timings;
+    /// The timer of the parts in the current apply(): each part laps it at its end (disabled outside apply()).
+    Timer m_timer{false};
+
     /**
      * Number of leading columns whose reflectors are applied one by one
      * (the reference's nx): ((n - halfBandwidth) mod blockSize) +
@@ -180,8 +189,10 @@ public:
      * @param blockSize     Reflectors per block (m_backward); clamped to
      *                      [1, 256] as in the reference.
      * @param halfBandwidth Half-bandwidth of T (2 for the pentadiagonal T).
+     * @param timed         Whether apply() measures the times of its parts
+     *                      (timings(); Options::logTimings).
      */
-    BackTransformation(const ProcessGrid &grid, Index n, Index blockSize, Index halfBandwidth);
+    BackTransformation(const ProcessGrid &grid, Index n, Index blockSize, Index halfBandwidth, bool timed);
 
     /**
      * @brief Z := Q Z. Collective over the grid.
@@ -194,6 +205,9 @@ public:
      * @param ldz  Leading dimension of @p z.
      */
     void apply(const double *a, Index lda, double *beta, double *z, Index ldz);
+
+    /// The times of the parts of the last apply() on this process (all 0 unless timed).
+    const PentaSolver::BackTransformationTimings &timings() const { return m_timings; }
 };
 
 }  // namespace EigenExa

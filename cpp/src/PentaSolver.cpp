@@ -99,13 +99,15 @@ void PentaSolver::logStageTimes(Index n) const
         std::snprintf(method, sizeof(method), "divide-and-conquer %.3f s", m_timings.pentaEigenproblem);
     }
     const ReductionTimings &reduction = m_timings.reductionParts;
-    char line[768];
+    const BackTransformationTimings &back = m_timings.backTransformationParts;
+    char line[1024];
     std::snprintf(line, sizeof(line),
                   "solve n = %lld: scaling %.3f s, reduction %.3f s (multiply %.3f s, trailing %.3f s, panel %.3f s, "
-                  "communication %.3f s), %s, back-transformation %.3f s, total %.3f s",
+                  "communication %.3f s), %s, back-transformation %.3f s (single %.3f s, gather %.3f s, "
+                  "products %.3f s, allreduce %.3f s, update %.3f s), total %.3f s",
                   static_cast<long long>(n), m_timings.scaling, m_timings.reduction, reduction.multiply,
                   reduction.trailing, reduction.panel, reduction.communication, method, m_timings.backTransformation,
-                  m_timings.total);
+                  back.single, back.gather, back.products, back.allreduce, back.update, m_timings.total);
     Log::info(line, m_grid->comm());
 }
 
@@ -221,8 +223,10 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
 
     // Back-transformation: Z := Q Z, with the reflectors left in A and the
     // second half of e (normalised in place).
-    BackTransformation backTransformation(*m_grid, n, m_options.backTransformBlockSize, kHalfBandwidth);
+    BackTransformation backTransformation(*m_grid, n, m_options.backTransformBlockSize, kHalfBandwidth,
+                                          m_options.logTimings);
     backTransformation.apply(a, lda, &e[static_cast<std::size_t>(lde)], z, ldz);
+    m_timings.backTransformationParts = backTransformation.timings();
     stageTimer.lap(m_timings.backTransformation);
 
     // Eigenvalues of A from those of the scaled matrix.

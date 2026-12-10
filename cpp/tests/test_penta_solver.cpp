@@ -32,8 +32,8 @@
  * --log-timings-bii: the same with B&II for T (CTest checks the
  * INFO line of the times, with B&II's parts); both check that the times
  * were measured: the stages positive and together at most the total, the
- * parts of the reduction and of B&II positive and together at most their
- * stage.
+ * parts of the reduction, the back-transformation and B&II positive and
+ * together at most their stage.
  *
  * Other modes end the job through Log::fail; CTest checks the message:
  *   --nan                a NaN in the matrix;
@@ -407,10 +407,12 @@ public:
     static int measuredTimes(const PentaSolver::Timings &t)
     {
         const PentaSolver::ReductionTimings &reduction = t.reductionParts;
+        const PentaSolver::BackTransformationTimings &back = t.backTransformationParts;
         const PentaSolver::BisectAndInvIterTimings &parts = t.bisectAndInvIter;
         int count = 0;
         for (const double time : {t.scaling, t.reduction, t.pentaEigenproblem, t.backTransformation, t.total,
                                   reduction.multiply, reduction.trailing, reduction.panel, reduction.communication,
+                                  back.single, back.gather, back.products, back.allreduce, back.update,
                                   parts.bisection, parts.grouping, parts.vectors, parts.exchange, parts.order})
         {
             count += time != 0.0 ? 1 : 0;
@@ -461,6 +463,12 @@ public:
                                   reduction.multiply + reduction.trailing + reduction.panel + reduction.communication <=
                                       t.reduction,
                               "with logTimings, the times of the reduction's parts are measured");
+                const PentaSolver::BackTransformationTimings &back = t.backTransformationParts;
+                const double backSum = back.single + back.gather + back.products + back.allreduce + back.update;
+                Checks::check(back.single >= 0.0 && back.gather >= 0.0 && back.products >= 0.0 &&
+                                  back.allreduce >= 0.0 && back.update >= 0.0 && backSum > 0.0 &&
+                                  backSum <= t.backTransformation,
+                              "with logTimings, the times of the back-transformation's parts are measured");
                 Checks::check(parts.bisection >= 0.0 && parts.grouping >= 0.0 && parts.vectors >= 0.0 &&
                                   parts.exchange >= 0.0 && parts.order >= 0.0 && partsSum <= t.pentaEigenproblem &&
                                   (logBisectAndInvIter ? partsSum > 0.0 : partsSum == 0.0),

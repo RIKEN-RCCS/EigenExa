@@ -298,7 +298,7 @@ private:
             }
         }
         {
-            BackTransformation backTransformation(grid, n, sizes.backTransformation, kHalfBandwidth);
+            BackTransformation backTransformation(grid, n, sizes.backTransformation, kHalfBandwidth, false);
             std::vector<double> beta(e.begin() + lde, e.begin() + lde + n);
             backTransformation.apply(a.data(), ld, beta.data(), q.data(), ld);
         }
@@ -443,7 +443,7 @@ private:
             }
         }
         {
-            BackTransformation backTransformation(grid, n, blockSize, kHalfBandwidth);
+            BackTransformation backTransformation(grid, n, blockSize, kHalfBandwidth, false);
             std::vector<double> beta = sigma;
             backTransformation.apply(a.data(), ld, beta.data(), q.data(), ld);
         }

@@ -91,7 +91,7 @@ private:
 public:
     /// The case: n x n matrices on @p grid (grid order @p order), block size @p blockSize.
     BackTransformationTest(const ProcessGrid &grid, char order, Index n, Index blockSize) :
-        BackTransformation(grid, n, blockSize, kHalfBandwidth),
+        BackTransformation(grid, n, blockSize, kHalfBandwidth, false),
         m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", block size " +
                 std::to_string(blockSize))
     {

@@ -95,6 +95,25 @@ public:
     };
 
     /**
+     * @brief Wall-clock times of the parts of the back-transformation in
+     *        one solve() on the calling process, in seconds (MPI_Wtime, no
+     *        extra synchronisation); measured only with Options::logTimings,
+     *        otherwise all zero.
+     *
+     * Consecutive, so they add up to the back-transformation's own work
+     * (Timings::backTransformation adds its set-up); the two communication
+     * parts include the waiting for slower processes (optimisation.md, Q34).
+     */
+    struct BackTransformationTimings
+    {
+        double single = 0.0;     ///< The normalisation and the reflectors applied one by one, with their MPI calls.
+        double gather = 0.0;     ///< The blocks of reflectors into the grid rows (pack, MPI_Allgather, unpack).
+        double products = 0.0;   ///< S := -V^T V and W := V^T Z of each block (dgemm).
+        double allreduce = 0.0;  ///< The sums of S and W over the grid columns.
+        double update = 0.0;     ///< V := V S^-1 (dtrsm) and Z := Z + V W (dgemm) of each block.
+    };
+
+    /**
      * @brief Wall-clock times of the parts of B&II in one solve() on the
      *        calling process, in seconds (MPI_Wtime, no extra
      *        synchronisation); measured only with Options::logTimings,
@@ -125,8 +144,9 @@ public:
         double pentaEigenproblem = 0.0;   ///< The eigenproblem of T (Options::pentaEigensolver), with its input.
         double backTransformation = 0.0;  ///< Back-transformation of the eigenvectors.
         double total = 0.0;               ///< The whole solve(), including the argument checks.
-        ReductionTimings reductionParts;           ///< The parts of reduction.
-        BisectAndInvIterTimings bisectAndInvIter;  ///< The parts of pentaEigenproblem with B&II.
+        ReductionTimings reductionParts;                    ///< The parts of reduction.
+        BackTransformationTimings backTransformationParts;  ///< The parts of backTransformation.
+        BisectAndInvIterTimings bisectAndInvIter;           ///< The parts of pentaEigenproblem with B&II.
     };
 
 private:

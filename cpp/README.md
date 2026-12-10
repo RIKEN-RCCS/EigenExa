@@ -140,7 +140,9 @@ Frobenius norm of A), with a Makefile (section 4).
 - `lastTimings()`: wall-clock times of the stages of the last solve on this
   process (scaling, reduction, `pentaEigenproblem`, back-transformation,
   total; the reduction's parts in `reductionParts`: multiply, trailing,
-  panel, communication; with B&II also its parts in `bisectAndInvIter`:
+  panel, communication; the back-transformation's in
+  `backTransformationParts`: single, gather, products, allreduce, update;
+  with B&II also its parts in `bisectAndInvIter`:
   bisection, grouping, vectors, exchange, order); measured only with
   `logTimings`, otherwise all 0.
 
@@ -405,7 +407,11 @@ only then) it also reports the time of each stage, and the summary adds
 for the reference) and the reduction's parts (`red_multiply=...
 red_trailing=... red_panel=... red_comm=...`: v := A u, the trailing
 update, the rest of the panel work, and all MPI calls with the waiting for
-slower processes; the compute parts without their communication). With `--penta-eigensolver bii` the pentadiagonal T is
+slower processes; the compute parts without their communication) and the
+back-transformation's (`bt_single=... bt_gather=... bt_products=...
+bt_allreduce=... bt_update=...`: the reflectors applied one by one, the
+gather of each block of reflectors, S and W, their sums, and the update of
+Z). With `--penta-eigensolver bii` the pentadiagonal T is
 solved by bisection and inverse iteration (B&II) instead of the
 divide-and-conquer (`PentaSolver::Options::pentaEigensolver`), and with
 `--log-timings` the summary adds the times of its parts

@@ -18,14 +18,16 @@
 namespace EigenExa
 {
 
-BackTransformation::BackTransformation(const ProcessGrid &grid, Index n, Index blockSize, Index halfBandwidth) :
+BackTransformation::BackTransformation(const ProcessGrid &grid, Index n, Index blockSize, Index halfBandwidth,
+                                       bool timed) :
     m_grid(grid),
     m_layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), blockSize),
     m_n(n),
     m_blockSize(std::clamp<Index>(blockSize, 1, kMaxBlockSize)),
     m_halfBandwidth(halfBandwidth),
     m_reflector(static_cast<std::size_t>(std::max<Index>(m_layout.localRows(), 1))),
-    m_products(static_cast<std::size_t>(std::max<Index>(m_layout.localCols(), 1)))
+    m_products(static_cast<std::size_t>(std::max<Index>(m_layout.localCols(), 1))),
+    m_timed(timed)
 {
     // nop.
 }
@@ -250,7 +252,9 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
     }
 
     // Sums over the grid column, S and W in one message.
+    m_timer.lap(m_timings.products);
     MPI::allreduceInPlace(s, kWOffset + cols * m, MPI_SUM, m_grid.colComm());
+    m_timer.lap(m_timings.allreduce);
 
     for (Index k = 0; k < m; ++k)
     {
@@ -290,10 +294,15 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
             }
         }
     }
+    m_timer.lap(m_timings.update);
 }
 
 void BackTransformation::apply(const double *a, Index lda, double *beta, double *z, Index ldz)
 {
+    // The parts' times (m_timings): each lap is the time since the previous one.
+    m_timings = PentaSolver::BackTransformationTimings{};
+    m_timer = Timer(m_timed);
+
     // Parts 1 and 2: the first `count` reflectors one by one.
     const Index count = singleReflectorCount();
     normalise(a, lda, beta, count);
@@ -304,6 +313,7 @@ void BackTransformation::apply(const double *a, Index lda, double *beta, double 
             applySingleReflector(i, beta[i], a, lda, z, ldz);
         }
     }
+    m_timer.lap(m_timings.single);
 
     // Part 3: the rest in blocks of blockSize reflectors, in ascending order.
     // One V and one S / W buffer: the reference's three buffers each allowed
@@ -316,9 +326,11 @@ void BackTransformation::apply(const double *a, Index lda, double *beta, double 
         for (Index first = count; first < m_n; first += m_blockSize)
         {
             gatherBlock(first, a, lda, m_block.data(), ldv);
+            m_timer.lap(m_timings.gather);
             applyBlock(first, z, ldz, ldv);
         }
     }
+    m_timer = Timer(false);
 }
 
 }  // namespace EigenExa
