@@ -96,5 +96,23 @@ foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
         PASS_REGULAR_EXPRESSION ": ok \\(estimated from 8 random vectors")
 endforeach()
 
+# The timings' keys, the rates and the bandwidth in the summary (step A0.2e;
+# optimisation.md 5.2.5), with the D&C and with B&II.
+foreach(eigensolver IN ITEMS dc bii)
+    set(_name penta_rates.${eigensolver})
+    if(eigensolver STREQUAL "dc")
+        set(_keys "dc_pdgemm_gflops=[0-9.]+")
+    else()
+        set(_keys "bii_bisection=[0-9.]+")
+    endif()
+    add_test(NAME ${_name}
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
+                     --penta-eigensolver ${eigensolver} --n 200 --log-timings --bandwidth)
+    set_tests_properties(${_name} PROPERTIES
+        PROCESSORS 2 ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "RESULT .* bandwidth_gbs=[0-9.]+ scaling=[0-9.]+ .* red_gflops=[0-9.]+ red_trailing_gflops=[0-9.]+ red_multiply_gbs=[0-9.]+ .* bt_gflops=[0-9.]+ .*${_keys}")
+endforeach()
+
 # MKL_CBWR for every test of this directory (EIGENEXA_TEST_MKL_CBWR); last.
 eigenexa_set_test_environment()

@@ -7,7 +7,7 @@
  *   benchmark_solver [--impl penta|reference] [--penta-eigensolver dc|bii] [--n N] [--seed S]
  *                    [--magnitude M] [--order C|R] [--mf M] [--mb M] [--repeat R] [--check]
  *                    [--eigenvalues FILE] [--tol-residual T] [--tol-orthogonality T]
- *                    [--check-samples K] [--digest] [--log-timings] [--spectrum FAMILY]
+ *                    [--check-samples K] [--digest] [--log-timings] [--bandwidth] [--spectrum FAMILY]
  *
  *   --impl           solver: PentaSolver (penta, default) or the reference's eigen_sx
  *                    (reference: only in builds with the reference, n < 2^31)
@@ -45,6 +45,10 @@
  *                    solve an INFO line with the stage times, one with the
  *                    reduction's dependent pairs (C12), with bii also one
  *                    with B&II's statistics (blocks, paths, rounds)
+ *   --bandwidth      after the solves (and peak_rss_mib), measure the memory
+ *                    bandwidth of the run's own configuration: a STREAM-like
+ *                    triad over 3 x 32 MiB per thread in every process and
+ *                    thread at once (optimisation.md 5.2.5, step A0.2e)
  *   --spectrum       instead of the test matrix, the matrix with the known
  *                    eigenvalues of one of the tests' families
  *                    (support/KnownSpectrum.hpp; Spectrum::families(), its
@@ -76,9 +80,19 @@
  * with bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange,
  * bii_order: the parts of penta_eigenproblem
  * (PentaSolver::BisectAndInvIterTimings). Each part is the maximum over the
- * processes, so the parts of a stage may add up to more than the stage. peak_rss_mib: peak
- * resident memory of the largest process, measured right after the solves
- * (before the accuracy check).
+ * processes, so the parts of a stage may add up to more than the stage.
+ * With penta and --log-timings also the rates from the operation counts
+ * of optimisation.md 5.2.1 (leading terms): red_gflops = (4/3) n^3 /
+ * reduction, red_trailing_gflops = (2/3) n^3 / red_trailing (the half of
+ * the reduction's flops in the trailing update), red_multiply_gbs =
+ * (2/3) n^3 bytes / red_multiply (the upper triangle read once per pair by
+ * v := A u, the bound of 5.2.1, to compare with bandwidth_gbs), with the
+ * D&C dc_pdgemm_gflops = dc_pdgemm_gflop / dc_pdgemm (counted flops), and
+ * bt_gflops = 2 n^3 / backtransform; GFLOP/s and GB/s of all processes
+ * together. bandwidth_gbs (with --bandwidth): the triad's bandwidth of all
+ * processes together, in GB/s (24 bytes per element, as STREAM).
+ * peak_rss_mib: peak resident memory of the largest process, measured right
+ * after the solves (before the accuracy check).
  */
 #include "Digest.hpp"
 #include "EigenExa/Config.hpp"
@@ -143,6 +157,7 @@ private:
         bool digest = false;
         std::string pentaEigensolver = "dc";  // dc or bii
         bool logTimings = false;
+        bool bandwidth = false;
         std::string spectrum;  // empty: the test matrix; otherwise a key of spectrumKey()
     };
 
@@ -241,6 +256,10 @@ private:
             else if (arg == "--log-timings")
             {
                 o.logTimings = true;
+            }
+            else if (arg == "--bandwidth")
+            {
+                o.bandwidth = true;
             }
             else if (arg == "--spectrum" && hasValue)
             {
@@ -387,6 +406,63 @@ private:
                                         {-1.0, -1.0, -1.0, -1.0, -1.0}};
         }
     };
+
+    /// The triad's doubles per thread and array: 32 MiB, far beyond the caches.
+    static constexpr Index kTriadLength = Index{1} << 22;
+    /// The triad's repeats; the fastest counts.
+    static constexpr int kTriadRepeats = 10;
+
+    /**
+     * @brief The memory bandwidth of the run's own configuration
+     *        (optimisation.md 5.2.5), in GB/s, all processes together.
+     *        Collective.
+     *
+     * A STREAM-like triad a := b + s c over three arrays of kTriadLength
+     * doubles per thread, in every process and thread at once (the threads
+     * touch their parts first, as in the solve, with the same pinning); the
+     * fastest of kTriadRepeats, each between barriers; 24 bytes per element
+     * (STREAM's count, without the write-allocate of a).
+     */
+    static double measureBandwidth()
+    {
+        int size = 0;
+        MPI_Comm_size(MPI_COMM_WORLD, &size);
+        const Index length = kTriadLength * omp_get_max_threads();
+        const auto count = static_cast<std::size_t>(length);
+        std::unique_ptr<double[]> a(new double[count]);
+        std::unique_ptr<double[]> b(new double[count]);
+        std::unique_ptr<double[]> c(new double[count]);
+        constexpr double kScalar = 3.0;
+#pragma omp parallel for schedule(static)
+        for (Index i = 0; i < length; ++i)
+        {
+            a[i] = 0.0;
+            b[i] = 1.0;
+            c[i] = 2.0;
+        }
+        double best = std::numeric_limits<double>::infinity();
+        for (int r = 0; r < kTriadRepeats; ++r)
+        {
+            MPI_Barrier(MPI_COMM_WORLD);
+            const double start = MPI_Wtime();
+#pragma omp parallel for schedule(static)
+            for (Index i = 0; i < length; ++i)
+            {
+                a[i] = b[i] + kScalar * c[i];
+            }
+            MPI_Barrier(MPI_COMM_WORLD);
+            best = std::min(best, MPI_Wtime() - start);
+        }
+        // a is read back, so the triad cannot be left out: b + 3 c = 7 everywhere.
+        if (a[0] != 7.0 || a[count - 1] != 7.0)
+        {
+            Log::fail("benchmark_solver: the triad's result is wrong", MPI_COMM_WORLD, 2);
+        }
+        return 1e-9 * 24.0 * static_cast<double>(length) * static_cast<double>(size) / best;
+    }
+
+    /// @p amount / @p seconds, or 0 if @p seconds is not positive.
+    static double rate(double amount, double seconds) { return seconds > 0.0 ? amount / seconds : 0.0; }
 
 public:
     SolverBenchmark() = delete;
@@ -601,6 +677,14 @@ public:
             }
         }  // the solver is released here, before MPI_Finalize
 
+        // After the solves and the measurement of peak_rss_mib, which the triad's arrays would raise.
+        const double bandwidth = o.bandwidth ? measureBandwidth() : -1.0;
+        if (rank == 0 && o.bandwidth)
+        {
+            std::printf("memory bandwidth (triad, %d processes x %d threads): %.1f GB/s\n", size,
+                        omp_get_max_threads(), bandwidth);
+        }
+
         if (rank == 0)
         {
             const double nominalFlops =
@@ -614,17 +698,27 @@ public:
                         static_cast<unsigned long long>(o.seed), size, gridRows, gridCols, o.order,
                         omp_get_max_threads(), bestTime, sumTime / o.repeat, 1e-9 * nominalFlops / bestTime, peakRss,
                         residual, orthogonality);
+            if (o.bandwidth)
+            {
+                std::printf(" bandwidth_gbs=%.3f", bandwidth);
+            }
             if (o.logTimings)
             {
                 std::printf(" scaling=%.6f reduction=%.6f penta_eigenproblem=%.6f backtransform=%.6f", bestStages[0],
                             bestStages[1], bestStages[2], bestStages[3]);
             }
+            // The rates from the counts of optimisation.md 5.2.1 (GFLOP and GB of all processes).
+            const double cube = 1e-9 * nominalFlops * 3.0 / 10.0;  // n^3 / 1e9
             if (o.impl == "penta" && o.logTimings)
             {
                 std::printf(" red_multiply=%.6f red_trailing=%.6f red_panel=%.6f red_comm=%.6f", bestStages[9],
                             bestStages[10], bestStages[11], bestStages[12]);
+                std::printf(" red_gflops=%.3f red_trailing_gflops=%.3f red_multiply_gbs=%.3f",
+                            rate(4.0 / 3.0 * cube, bestStages[1]), rate(2.0 / 3.0 * cube, bestStages[10]),
+                            rate(2.0 / 3.0 * cube, bestStages[9]));
                 std::printf(" bt_single=%.6f bt_gather=%.6f bt_products=%.6f bt_allreduce=%.6f bt_update=%.6f",
                             bestStages[13], bestStages[14], bestStages[15], bestStages[16], bestStages[17]);
+                std::printf(" bt_gflops=%.3f", rate(2.0 * cube, bestStages[3]));
             }
             if (o.impl == "penta" && !bisectAndInvIter && o.logTimings)
             {
@@ -632,6 +726,7 @@ public:
                             "dc_sort=%.6f dc_redistribute=%.6f",
                             bestStages[18], bestStages[19], bestStages[20], bestStages[21], 1e-9 * bestStages[24],
                             bestStages[22], bestStages[23]);
+                std::printf(" dc_pdgemm_gflops=%.3f", rate(1e-9 * bestStages[24], bestStages[21]));
             }
             if (bisectAndInvIter && o.logTimings)
             {

@@ -415,7 +415,12 @@ bt_allreduce=... bt_update=...`: the reflectors applied one by one, the
 gather of each block of reflectors, S and W, their sums, and the update of
 Z); with the divide-and-conquer also its parts (`dc_leaves=...
 dc_deflation=... dc_secular=... dc_pdgemm=... dc_pdgemm_gflop=...
-dc_sort=... dc_redistribute=...`, the GFLOP of its `pdgemm` calls). With `--penta-eigensolver bii` the pentadiagonal T is
+dc_sort=... dc_redistribute=...`, the GFLOP of its `pdgemm` calls), and
+the rates of `optimisation.md` 5.2.1 (`red_gflops=... red_trailing_gflops=...
+red_multiply_gbs=... bt_gflops=... dc_pdgemm_gflops=...`). `--bandwidth`
+adds the memory bandwidth of the run's configuration (`bandwidth_gbs=...`:
+a triad over 3 x 32 MiB per thread in every process and thread at once,
+after the solves), to compare with `red_multiply_gbs`. With `--penta-eigensolver bii` the pentadiagonal T is
 solved by bisection and inverse iteration (B&II) instead of the
 divide-and-conquer (`PentaSolver::Options::pentaEigensolver`), and with
 `--log-timings` the summary adds the times of its parts
@@ -437,7 +442,8 @@ Options: `--impl penta|reference`, `--penta-eigensolver dc|bii` (dc),
 scaling),
 `--order C|R`, `--mf` / `--mb` (block sizes, 48 / 128), `--repeat`, `--check`,
 `--eigenvalues FILE`, `--tol-residual`, `--tol-orthogonality`,
-`--check-samples K`, `--digest`, `--log-timings` (stage times and
+`--check-samples K`, `--digest`, `--bandwidth` (the triad's memory
+bandwidth), `--log-timings` (stage times and
 statistics, among them the reduction's dependent pairs, C12), `--spectrum FAMILY`
 (instead of the test matrix, a matrix with known eigenvalues from the
 tests' families, e.g. `cluster_1e-14`, `double`, `degenerate`,
