@@ -17,7 +17,7 @@
 namespace EigenExa
 {
 
-DivideAndConquer::DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz) :
+DivideAndConquer::DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz, bool timed) :
     m_grid(grid),
     m_n(n),
     m_ldz(ldz),
@@ -27,7 +27,8 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz) 
     m_localRows(m_rowDistribution.localCount(n, grid.myRow())),
     m_localCols(m_colDistribution.localCount(n, grid.myCol())),
     m_ldq(qLeadingDimension(grid, n)),
-    m_qColumns(qColumnCount(grid, n))
+    m_qColumns(qColumnCount(grid, n)),
+    m_timed(timed)
 {
     // Every size passed to BLAS, LAPACK or ScaLAPACK below is at most n or
     // m_ldq, checked here, so the plain casts to Lapack::Int do not narrow
@@ -783,6 +784,7 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
     double *u = &q2[ldq2 * nq];
 
     deflate(first, size, firstHalf, d, q, rho, z, dlamda, w, q2, ldq2);
+    m_timer.lap(m_timings.deflation);
     const Deflation &def = m_deflation;
     if (def.k == 0)
     {
@@ -804,6 +806,7 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
     const Lapack::Int ione = 1;
     pdlaset_("A", &n, &n, &zero, &one, u, &ione, &ione, descU, 1);
     const Index result = solveSecular(first, size, d, rho, dlamda, w, z, u, ldq2);
+    m_timer.lap(m_timings.secular);
 
     // Q := Q2 U on the columns of the update (1-based ScaLAPACK indices).
     const Lapack::Int nn = static_cast<Lapack::Int>(def.nn);
@@ -821,6 +824,7 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
         {
             pdgemm_("N", "N", &n1, &nn, &nn1, &one, q2, &ione, &iq1, descQ2, u, &iq1, &iqq, descU, &zero, q, &qFirst,
                     &jnq, m_descQ, 1, 1);
+            countFlops(n1, nn, nn1);
         }
         if (nn2 > 0)
         {
@@ -829,12 +833,14 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
             const Lapack::Int inq = qFirst + n1;
             pdgemm_("N", "N", &n2, &nn, &nn2, &one, q2, &secondRow, &iq2, descQ2, u, &iq2, &iqq, descU, &zero, q,
                     &inq, &jnq, m_descQ, 1, 1);
+            countFlops(n2, nn, nn2);
         }
     }
     else if (nn > 0)
     {
         pdgemm_("N", "N", &n, &nn, &nn, &one, q2, &ione, &iqq, descQ2, u, &iqq, &iqq, descU, &zero, q, &qFirst, &jnq,
                 m_descQ, 1, 1);
+        countFlops(n, nn, nn);
     }
 
     // The deflated columns back from Q2.
@@ -850,6 +856,7 @@ Index DivideAndConquer::rankOneUpdate(Index stage, Index first, Index size, Inde
             std::copy(from, from + np, &qSub[cols.localIndex(column) * m_ldq]);
         }
     }
+    m_timer.lap(m_timings.pdgemm);
     return result;
 }
 
@@ -1027,7 +1034,11 @@ Index DivideAndConquer::solveBlockCyclic(double *d, double *e, Index lde, double
     const double norm = scaleT(d, e, lde);
     tear(d, e, lde);
     solveLeaves(d, e, lde, q);
+    m_timer.lap(m_timings.leaves);
+    // The merges lap deflation, secular and pdgemm (rankOneUpdate); the
+    // next z (formZ) and a merge without update go with the next deflation.
     const Index info = mergeSubproblems(d, e, lde, q);
+    m_timer.lap(m_timings.deflation);
     sortEigenpairs(d, q);
     if (norm != 0.0)
     {
@@ -1204,10 +1215,17 @@ void DivideAndConquer::checkIntegerLimits(const ProcessGrid &grid, Index n)
 
 Index DivideAndConquer::solve(double *d, double *e, Index lde, double *z)
 {
+    // The parts' times (m_timings): each lap is the time since the previous one.
+    m_timings = PentaSolver::DivideAndConquerTimings{};
+    m_timer = Timer(m_timed);
+
     std::fill(z, z + qSize(), 0.0);
     const Index info = solveBlockCyclic(d, e, lde, z);
+    m_timer.lap(m_timings.sort);
     redistribute(z);
     MPI::bcast(d, m_n, 0, m_grid.comm());
+    m_timer.lap(m_timings.redistribute);
+    m_timer = Timer(false);
     return info;
 }
 

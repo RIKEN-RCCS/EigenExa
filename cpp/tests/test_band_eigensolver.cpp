@@ -122,7 +122,7 @@ private:
     {
         return {{"divide-and-conquer",
                  [](const ProcessGrid &grid, Index n, Index ldz, double *d, double *e, Index lde, double *z) {
-                     DivideAndConquer divideAndConquer(grid, n, ldz);
+                     DivideAndConquer divideAndConquer(grid, n, ldz, false);
                      return divideAndConquer.solve(d, e, lde, z);
                  }}};
     }

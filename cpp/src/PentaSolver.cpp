@@ -84,7 +84,7 @@ void PentaSolver::checkThreads() const
 
 void PentaSolver::logStageTimes(Index n) const
 {
-    char method[256];
+    char method[384];
     if (m_options.pentaEigensolver == PentaEigensolver::BisectAndInvIter)
     {
         const BisectAndInvIterTimings &parts = m_timings.bisectAndInvIter;
@@ -96,7 +96,12 @@ void PentaSolver::logStageTimes(Index n) const
     }
     else
     {
-        std::snprintf(method, sizeof(method), "divide-and-conquer %.3f s", m_timings.pentaEigenproblem);
+        const DivideAndConquerTimings &parts = m_timings.divideAndConquer;
+        std::snprintf(method, sizeof(method),
+                      "divide-and-conquer %.3f s (leaves %.3f s, deflation %.3f s, secular %.3f s, pdgemm %.3f s, "
+                      "%.3g GFLOP, sort %.3f s, redistribute %.3f s)",
+                      m_timings.pentaEigenproblem, parts.leaves, parts.deflation, parts.secular, parts.pdgemm,
+                      1e-9 * parts.pdgemmFlops, parts.sort, parts.redistribute);
     }
     const ReductionTimings &reduction = m_timings.reductionParts;
     const BackTransformationTimings &back = m_timings.backTransformationParts;
@@ -210,8 +215,9 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
         {
             w[i] = d[static_cast<std::size_t>(i)];
         }
-        DivideAndConquer divideAndConquer(*m_grid, n, ldz);
+        DivideAndConquer divideAndConquer(*m_grid, n, ldz, m_options.logTimings);
         const Index info = divideAndConquer.solve(w, shifted.data(), lde, z);
+        m_timings.divideAndConquer = divideAndConquer.timings();
         if (info != 0)
         {
             Log::fail("PentaSolver::solve: the divide-and-conquer failed (info = " + std::to_string(info) + ")", comm,

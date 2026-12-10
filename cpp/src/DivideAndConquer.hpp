@@ -35,8 +35,10 @@
 #pragma once
 
 #include "BlockCyclic.hpp"
+#include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
 #include "Lapack.hpp"
+#include "Timer.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -179,6 +181,13 @@ protected:
      * new eigenvalues, those of its grid column, those of all (n each).
      */
     std::vector<double> m_secularWork;
+
+    /// Whether solve() measures the times of its parts (Options::logTimings; Q34).
+    bool m_timed = false;
+    /// The times of the parts of the last solve() and its pdgemm flops (all 0 unless m_timed).
+    PentaSolver::DivideAndConquerTimings m_timings;
+    /// The timer of the parts in the current solve(): each phase laps it at its end (disabled outside solve()).
+    Timer m_timer{false};
 
     /**
      * @brief Scales T by its largest magnitude (my_pdsxedc):
@@ -500,14 +509,25 @@ protected:
      */
     void redistribute(double *z);
 
+    /// Adds the flops of a pdgemm, 2 m n k (C m x n, inner dimension k), to m_timings.pdgemmFlops if timed.
+    void countFlops(Lapack::Int m, Lapack::Int n, Lapack::Int k)
+    {
+        if (m_timed)
+        {
+            m_timings.pdgemmFlops += 2.0 * static_cast<double>(m) * static_cast<double>(n) * static_cast<double>(k);
+        }
+    }
+
 public:
     /**
      * @brief Prepares the divide-and-conquer for n x n matrices on @p grid.
      * @param grid  Process grid; must outlive this object.
      * @param n     Matrix size, n >= 1.
      * @param ldz   Leading dimension of the element-cyclic Z (LocalLayout::ld()).
+     * @param timed Whether solve() measures the times of its parts
+     *              (timings(); Options::logTimings).
      */
-    DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz);
+    DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz, bool timed);
 
     DivideAndConquer(const DivideAndConquer &) = delete;
     DivideAndConquer &operator=(const DivideAndConquer &) = delete;
@@ -544,6 +564,9 @@ public:
      * @return The merges' info on this process (D29), 0 on success.
      */
     Index solve(double *d, double *e, Index lde, double *z);
+
+    /// The times of the parts of the last solve() on this process, and its pdgemm flops (all 0 unless timed).
+    const PentaSolver::DivideAndConquerTimings &timings() const { return m_timings; }
 };
 
 }  // namespace EigenExa

@@ -346,7 +346,7 @@ add_test(NAME penta_solver_log_timings
                  $<TARGET_FILE:test_penta_solver> ${MPIEXEC_POSTFLAGS} --log-timings)
 set_tests_properties(penta_solver_log_timings PROPERTIES
     PROCESSORS 2 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
-    PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s \\(multiply [0-9.]+ s, trailing [0-9.]+ s, panel [0-9.]+ s, communication [0-9.]+ s\\), divide-and-conquer [0-9.]+ s, back-transformation [0-9.]+ s \\(single [0-9.]+ s, gather [0-9.]+ s, products [0-9.]+ s, allreduce [0-9.]+ s, update [0-9.]+ s\\), total [0-9.]+ s"
+    PASS_REGULAR_EXPRESSION "${_eigenexa_log_line_start}2\\] INFO: solve n = 100: scaling [0-9.]+ s, reduction [0-9.]+ s \\(multiply [0-9.]+ s, trailing [0-9.]+ s, panel [0-9.]+ s, communication [0-9.]+ s\\), divide-and-conquer [0-9.]+ s \\(leaves [0-9.]+ s, deflation [0-9.]+ s, secular [0-9.]+ s, pdgemm [0-9.]+ s, [0-9.e+-]+ GFLOP, sort [0-9.]+ s, redistribute [0-9.]+ s\\), back-transformation [0-9.]+ s \\(single [0-9.]+ s, gather [0-9.]+ s, products [0-9.]+ s, allreduce [0-9.]+ s, update [0-9.]+ s\\), total [0-9.]+ s"
     FAIL_REGULAR_EXPRESSION "rank 1/2\\] INFO")
 # The same with B&II for T: its statistics, then the times with its parts (rank 0 only).
 add_test(NAME penta_solver_log_timings_bii

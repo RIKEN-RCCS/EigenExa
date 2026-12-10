@@ -32,8 +32,9 @@
  * --log-timings-bii: the same with B&II for T (CTest checks the
  * INFO line of the times, with B&II's parts); both check that the times
  * were measured: the stages positive and together at most the total, the
- * parts of the reduction, the back-transformation and B&II positive and
- * together at most their stage.
+ * parts of the reduction, the back-transformation and the method for T
+ * (D&C or B&II, the other's zero) positive and together at most their
+ * stage.
  *
  * Other modes end the job through Log::fail; CTest checks the message:
  *   --nan                a NaN in the matrix;
@@ -408,11 +409,13 @@ public:
     {
         const PentaSolver::ReductionTimings &reduction = t.reductionParts;
         const PentaSolver::BackTransformationTimings &back = t.backTransformationParts;
+        const PentaSolver::DivideAndConquerTimings &dc = t.divideAndConquer;
         const PentaSolver::BisectAndInvIterTimings &parts = t.bisectAndInvIter;
         int count = 0;
         for (const double time : {t.scaling, t.reduction, t.pentaEigenproblem, t.backTransformation, t.total,
                                   reduction.multiply, reduction.trailing, reduction.panel, reduction.communication,
-                                  back.single, back.gather, back.products, back.allreduce, back.update,
+                                  back.single, back.gather, back.products, back.allreduce, back.update, dc.leaves,
+                                  dc.deflation, dc.secular, dc.pdgemm, dc.sort, dc.redistribute, dc.pdgemmFlops,
                                   parts.bisection, parts.grouping, parts.vectors, parts.exchange, parts.order})
         {
             count += time != 0.0 ? 1 : 0;
@@ -469,6 +472,14 @@ public:
                                   back.allreduce >= 0.0 && back.update >= 0.0 && backSum > 0.0 &&
                                   backSum <= t.backTransformation,
                               "with logTimings, the times of the back-transformation's parts are measured");
+                // The D&C's parts with the D&C (positive, within the stage; pdgemm flops counted), zero with B&II.
+                const PentaSolver::DivideAndConquerTimings &dc = t.divideAndConquer;
+                const double dcSum = dc.leaves + dc.deflation + dc.secular + dc.pdgemm + dc.sort + dc.redistribute;
+                Checks::check(dc.leaves >= 0.0 && dc.deflation >= 0.0 && dc.secular >= 0.0 && dc.pdgemm >= 0.0 &&
+                                  dc.sort >= 0.0 && dc.redistribute >= 0.0 && dcSum <= t.pentaEigenproblem &&
+                                  (logBisectAndInvIter ? dcSum == 0.0 && dc.pdgemmFlops == 0.0
+                                                       : dcSum > 0.0 && dc.pdgemmFlops > 0.0),
+                              "with logTimings, the times of the divide-and-conquer's parts are measured");
                 Checks::check(parts.bisection >= 0.0 && parts.grouping >= 0.0 && parts.vectors >= 0.0 &&
                                   parts.exchange >= 0.0 && parts.order >= 0.0 && partsSum <= t.pentaEigenproblem &&
                                   (logBisectAndInvIter ? partsSum > 0.0 : partsSum == 0.0),

@@ -647,7 +647,7 @@ public:
         std::vector<double> w = band.d;
         std::vector<double> e = band.subdiagonals(lde);
         std::vector<double> z(static_cast<std::size_t>(ld * layout.colCapacity()), 0.0);
-        DivideAndConquer divideAndConquer(alone, n, ld);
+        DivideAndConquer divideAndConquer(alone, n, ld, false);
         divideAndConquer.solve(w.data(), e.data(), lde, z.data());
         std::vector<Index> all(static_cast<std::size_t>(n));
         for (Index j = 0; j < n; ++j)

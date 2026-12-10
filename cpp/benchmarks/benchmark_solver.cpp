@@ -68,7 +68,11 @@
  * their communication, red_comm with the waiting for slower processes), and
  * bt_single, bt_gather, bt_products, bt_allreduce, bt_update: the parts of
  * backtransform (PentaSolver::BackTransformationTimings; bt_gather and
- * bt_allreduce its communication of the blocks, with the waiting);
+ * bt_allreduce its communication of the blocks, with the waiting); with
+ * the D&C also dc_leaves, dc_deflation, dc_secular, dc_pdgemm, dc_sort,
+ * dc_redistribute: the parts of penta_eigenproblem
+ * (PentaSolver::DivideAndConquerTimings, each phase with its
+ * communication) and dc_pdgemm_gflop, the GFLOP of its pdgemm calls;
  * with bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange,
  * bii_order: the parts of penta_eigenproblem
  * (PentaSolver::BisectAndInvIterTimings). Each part is the maximum over the
@@ -379,6 +383,7 @@ private:
                                         -1.0,
                                         {-1.0, -1.0, -1.0, -1.0},
                                         {-1.0, -1.0, -1.0, -1.0, -1.0},
+                                        {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0},
                                         {-1.0, -1.0, -1.0, -1.0, -1.0}};
         }
     };
@@ -401,8 +406,8 @@ public:
         double bestTime = std::numeric_limits<double>::infinity();
         double sumTime = 0.0;
         // scaling, reduction, the eigenproblem of T, back-transformation; B&II's parts; the reduction's parts;
-        // the back-transformation's parts.
-        constexpr int kStages = 18;
+        // the back-transformation's parts; the D&C's parts and its pdgemm flops.
+        constexpr int kStages = 25;
         double bestStages[kStages];
         std::fill(bestStages, bestStages + kStages, -1.0);
         const bool bisectAndInvIter = o.impl == "penta" && o.pentaEigensolver == "bii";
@@ -472,12 +477,16 @@ public:
                 const PentaSolver::BisectAndInvIterTimings &parts = timings.bisectAndInvIter;
                 const PentaSolver::ReductionTimings &reduction = timings.reductionParts;
                 const PentaSolver::BackTransformationTimings &back = timings.backTransformationParts;
+                const PentaSolver::DivideAndConquerTimings &dc = timings.divideAndConquer;
                 double stages[kStages] = {timings.scaling,           timings.reduction,     timings.pentaEigenproblem,
                                           timings.backTransformation, parts.bisection,       parts.grouping,
                                           parts.vectors,              parts.exchange,        parts.order,
                                           reduction.multiply,         reduction.trailing,    reduction.panel,
                                           reduction.communication,    back.single,           back.gather,
-                                          back.products,              back.allreduce,        back.update};
+                                          back.products,              back.allreduce,        back.update,
+                                          dc.leaves,                  dc.deflation,          dc.secular,
+                                          dc.pdgemm,                  dc.sort,               dc.redistribute,
+                                          dc.pdgemmFlops};
                 MPI_Allreduce(MPI_IN_PLACE, stages, kStages, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
                 if (t < bestTime)
                 {
@@ -497,6 +506,13 @@ public:
                         std::printf("; back-transformation: single %.3f, gather %.3f, products %.3f, allreduce %.3f, "
                                     "update %.3f",
                                     stages[13], stages[14], stages[15], stages[16], stages[17]);
+                        if (!bisectAndInvIter)
+                        {
+                            std::printf("; D&C: leaves %.3f, deflation %.3f, secular %.3f, pdgemm %.3f (%.3g GFLOP), "
+                                        "sort %.3f, redistribute %.3f",
+                                        stages[18], stages[19], stages[20], stages[21], 1e-9 * stages[24], stages[22],
+                                        stages[23]);
+                        }
                         if (bisectAndInvIter)
                         {
                             std::printf("; B&II: bisection %.3f, grouping %.3f, vectors %.3f, exchange "
@@ -609,6 +625,13 @@ public:
                             bestStages[10], bestStages[11], bestStages[12]);
                 std::printf(" bt_single=%.6f bt_gather=%.6f bt_products=%.6f bt_allreduce=%.6f bt_update=%.6f",
                             bestStages[13], bestStages[14], bestStages[15], bestStages[16], bestStages[17]);
+            }
+            if (o.impl == "penta" && !bisectAndInvIter && o.logTimings)
+            {
+                std::printf(" dc_leaves=%.6f dc_deflation=%.6f dc_secular=%.6f dc_pdgemm=%.6f dc_pdgemm_gflop=%.3f "
+                            "dc_sort=%.6f dc_redistribute=%.6f",
+                            bestStages[18], bestStages[19], bestStages[20], bestStages[21], 1e-9 * bestStages[24],
+                            bestStages[22], bestStages[23]);
             }
             if (bisectAndInvIter && o.logTimings)
             {

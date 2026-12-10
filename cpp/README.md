@@ -142,7 +142,9 @@ Frobenius norm of A), with a Makefile (section 4).
   total; the reduction's parts in `reductionParts`: multiply, trailing,
   panel, communication; the back-transformation's in
   `backTransformationParts`: single, gather, products, allreduce, update;
-  with B&II also its parts in `bisectAndInvIter`:
+  with the divide-and-conquer its parts in `divideAndConquer`: leaves,
+  deflation, secular, pdgemm, sort, redistribute, and the flops of its
+  `pdgemm` calls; with B&II also its parts in `bisectAndInvIter`:
   bisection, grouping, vectors, exchange, order); measured only with
   `logTimings`, otherwise all 0.
 
@@ -411,7 +413,9 @@ slower processes; the compute parts without their communication) and the
 back-transformation's (`bt_single=... bt_gather=... bt_products=...
 bt_allreduce=... bt_update=...`: the reflectors applied one by one, the
 gather of each block of reflectors, S and W, their sums, and the update of
-Z). With `--penta-eigensolver bii` the pentadiagonal T is
+Z); with the divide-and-conquer also its parts (`dc_leaves=...
+dc_deflation=... dc_secular=... dc_pdgemm=... dc_pdgemm_gflop=...
+dc_sort=... dc_redistribute=...`, the GFLOP of its `pdgemm` calls). With `--penta-eigensolver bii` the pentadiagonal T is
 solved by bisection and inverse iteration (B&II) instead of the
 divide-and-conquer (`PentaSolver::Options::pentaEigensolver`), and with
 `--log-timings` the summary adds the times of its parts

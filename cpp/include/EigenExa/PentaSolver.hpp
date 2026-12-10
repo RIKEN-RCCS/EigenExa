@@ -114,6 +114,29 @@ public:
     };
 
     /**
+     * @brief Wall-clock times of the parts of the divide-and-conquer in one
+     *        solve() on the calling process, in seconds (MPI_Wtime, no
+     *        extra synchronisation), and the flops of its pdgemm; measured
+     *        only with Options::logTimings, otherwise all zero, and all zero
+     *        with B&II.
+     *
+     * Consecutive phases, each with its own communication (which is
+     * interleaved with the computing there), so they add up to the
+     * divide-and-conquer's own work (Timings::pentaEigenproblem adds its
+     * set-up); optimisation.md, Q34.
+     */
+    struct DivideAndConquerTimings
+    {
+        double leaves = 0.0;        ///< The scaling and tearing of T, the leaves' eigenproblems (dstedc).
+        double deflation = 0.0;     ///< Each merge's z, the deflation with its rotations and the column grouping.
+        double secular = 0.0;       ///< Each merge's secular equation: roots, Loewner factors, the vectors U.
+        double pdgemm = 0.0;        ///< Each merge's Q := Q2 U (pdgemm), and its deflated columns back.
+        double sort = 0.0;          ///< The eigenpairs into ascending order, and the unscaling.
+        double redistribute = 0.0;  ///< Z into the caller's element-cyclic layout, the eigenvalues' broadcast.
+        double pdgemmFlops = 0.0;   ///< Not a time: the flops of all pdgemm calls, 2 m n k each (all processes).
+    };
+
+    /**
      * @brief Wall-clock times of the parts of B&II in one solve() on the
      *        calling process, in seconds (MPI_Wtime, no extra
      *        synchronisation); measured only with Options::logTimings,
@@ -146,6 +169,7 @@ public:
         double total = 0.0;               ///< The whole solve(), including the argument checks.
         ReductionTimings reductionParts;                    ///< The parts of reduction.
         BackTransformationTimings backTransformationParts;  ///< The parts of backTransformation.
+        DivideAndConquerTimings divideAndConquer;           ///< The parts of pentaEigenproblem with the D&C.
         BisectAndInvIterTimings bisectAndInvIter;           ///< The parts of pentaEigenproblem with B&II.
     };
 

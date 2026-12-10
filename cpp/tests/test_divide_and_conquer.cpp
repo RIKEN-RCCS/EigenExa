@@ -959,7 +959,8 @@ public:
     }
 
     DivideAndConquerTest(const ProcessGrid &grid, char order, int n, Kind kind) :
-        DivideAndConquer(grid, n, LocalLayout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128).ld()),
+        DivideAndConquer(grid, n, LocalLayout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128).ld(),
+                         false),
         m_where("order " + std::string(1, order) + ", n = " + std::to_string(n) + ", " + nameOf(kind)),
         m_n32(n),
         m_lde(static_cast<int>(Math::roundUp(n, 4))),
