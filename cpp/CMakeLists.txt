@@ -98,14 +98,6 @@ set_property(CACHE EIGENEXA_FP_CONTRACT PROPERTY STRINGS AUTO ON OFF)
 set(EIGENEXA_ARCH NONE CACHE STRING
     "Target architecture of the library's C++ code: NONE (compiler default), NATIVE (-march=native), or a -march value such as x86-64-v3 or x86-64-v4")
 
-# Variant of the reduction's matrix-vector kernel (D20): the reference's
-# Intel variant (compiled by ifort and ifx) or its generic one (gfortran and
-# others). AUTO = the one the reference was compiled with (by the Fortran
-# compiler CMake uses for it), INTEL without the reference.
-set(EIGENEXA_REDUCTION_KERNEL AUTO CACHE STRING
-    "Variant of the reduction's matrix-vector kernel: AUTO (that of the reference's Fortran compiler, INTEL without the reference), INTEL, GENERIC")
-set_property(CACHE EIGENEXA_REDUCTION_KERNEL PROPERTY STRINGS AUTO INTEL GENERIC)
-
 if(EIGENEXA_ILP64 AND NOT EIGENEXA_MATH_BACKEND STREQUAL "MKL")
     message(FATAL_ERROR "EIGENEXA_ILP64=ON requires EIGENEXA_MATH_BACKEND=MKL.")
 endif()
@@ -170,29 +162,6 @@ endif()
 # library itself has no Fortran since step 5.9).
 if(EIGENEXA_WITH_REFERENCE)
     include(EigenExaReference)   # defines EigenExa::FortranReference
-endif()
-
-# The kernel variant (D20). The reference's eigen_prd_t2.F chooses it with
-# __INTEL_COMPILER, which ifort and ifx define (ifx: CMake's IntelLLVM).
-string(TOUPPER "${EIGENEXA_REDUCTION_KERNEL}" _eigenexa_reduction_kernel)
-if(_eigenexa_reduction_kernel STREQUAL "AUTO")
-    if(EIGENEXA_WITH_REFERENCE AND NOT CMAKE_Fortran_COMPILER_ID MATCHES "^Intel")
-        set(_eigenexa_reduction_kernel GENERIC)
-    else()
-        set(_eigenexa_reduction_kernel INTEL)
-    endif()
-elseif(NOT _eigenexa_reduction_kernel MATCHES "^(INTEL|GENERIC)$")
-    message(FATAL_ERROR
-        "EIGENEXA_REDUCTION_KERNEL must be AUTO, INTEL or GENERIC (got '${EIGENEXA_REDUCTION_KERNEL}').")
-endif()
-if(EIGENEXA_WITH_REFERENCE AND CMAKE_Fortran_COMPILER_ID MATCHES "^(Fujitsu|XL|XLClang|NEC)$")
-    message(WARNING "The reference compiled by ${CMAKE_Fortran_COMPILER_ID} uses a kernel variant that is not "
-                    "ported (D20): the reduction is not bit for bit equal to it.")
-endif()
-if(_eigenexa_reduction_kernel STREQUAL "INTEL")
-    set(EIGENEXA_REDUCTION_KERNEL_INTEL ON)
-else()
-    set(EIGENEXA_REDUCTION_KERNEL_INTEL OFF)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -338,7 +307,6 @@ message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
 message(STATUS "EigenExa: architecture    = ${EIGENEXA_ARCH_NAME} (EIGENEXA_ARCH=${EIGENEXA_ARCH})")
 message(STATUS "EigenExa: FMA contraction = ${EIGENEXA_FP_CONTRACT_ENABLED} (EIGENEXA_FP_CONTRACT=${EIGENEXA_FP_CONTRACT})")
-message(STATUS "EigenExa: matvec kernel   = ${_eigenexa_reduction_kernel} (EIGENEXA_REDUCTION_KERNEL=${EIGENEXA_REDUCTION_KERNEL})")
 message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE}")
 message(STATUS "EigenExa: test processes  = ${EIGENEXA_TEST_NPROCS} (oversubscribe: ${EIGENEXA_TEST_OVERSUBSCRIBE})")
 message(STATUS "EigenExa: Python tests    = ${EIGENEXA_PYTHON_TESTS}")

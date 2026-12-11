@@ -35,7 +35,7 @@
  *                    padding, combined in rank order) of the last solve, to
  *                    compare builds bit for bit (LP64 against ILP64, step 6.2);
  *                    with the build settings that decide the bits (integers,
- *                    FMA contraction, kernel variant): digests are comparable
+ *                    FMA contraction, architecture): digests are comparable
  *                    only between runs with the same three and the same
  *                    numbers of processes and threads (with bii the eigenvalues
  *                    and the eigenvectors of T are the same on every grid, but
@@ -740,11 +740,11 @@ public:
             }
             if (o.digest)
             {
-                // With the build settings that decide the bits (D5, D18, D20, C1):
-                // digests compare only between runs with the same four (and the same machine with "native").
-                std::printf(" integers=%s contract=%s arch=%s kernel=%s digest_w=%016llx digest_z=%016llx",
+                // With the build settings that decide the bits (D5, D18, C1):
+                // digests compare only between runs with the same three (and the same machine with "native").
+                std::printf(" integers=%s contract=%s arch=%s digest_w=%016llx digest_z=%016llx",
                             EIGENEXA_ILP64 ? "ilp64" : "lp64", EIGENEXA_FP_CONTRACT_ENABLED ? "on" : "off",
-                            EIGENEXA_ARCH_NAME, EIGENEXA_REDUCTION_KERNEL_INTEL ? "intel" : "generic",
+                            EIGENEXA_ARCH_NAME,
                             static_cast<unsigned long long>(digestW), static_cast<unsigned long long>(digestZ));
             }
             std::printf("\n");

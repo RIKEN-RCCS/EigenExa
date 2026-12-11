@@ -26,6 +26,10 @@
  *    orthogonal, and Q equal to the product of the reflectors formed
  *    serially, one by one in the stage's order (column 2 first, column
  *    n - 1 last), to within kSerialTolerance. Block sizes 1, 5, 16, 128.
+ * 3. The reduction's T does not depend on the number of threads (C2): the
+ *    random test matrix, n = 130 and 1000 (block sizes 48 and 4), reduced
+ *    with 1 thread and with omp_get_max_threads(), d and e bit for bit
+ *    equal (meaningful in the runs with more than one thread, np6.threads2).
  *
  * The reduction's dependent pairs (C12, found by A0.1c and this test):
  * nearly dependent pairs (cluster 1e-14, degenerate), A already tridiagonal
@@ -73,6 +77,7 @@
 #include "EigenExa/LocalLayout.hpp"
 
 #include <mpi.h>
+#include <omp.h>
 
 #include <algorithm>
 #include <cmath>
@@ -399,6 +404,26 @@ private:
                           format(", tolerance %.2e", tolerance(kEigenvalueTolerance, n)));
     }
 
+    // ---- 3. T independent of the number of threads -------------------------------------
+
+    /// T (d, then both parts of e) of the random test matrix of size @p n, reduced with @p threads threads.
+    static std::vector<double> reduceWithThreads(Index n, Index blockSize, int threads)
+    {
+        const ProcessGrid grid(MPI_COMM_WORLD, GridOrder::ColumnMajor);
+        const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), blockSize);
+        const Index ld = layout.ld();
+        std::vector<double> a = TestMatrix::local(n, kSeed, layout, ld);
+        std::vector<double> de(static_cast<std::size_t>(3 * n), 0.0);  // d, e, then e's second part at lde = n
+        const int saved = omp_get_max_threads();
+        omp_set_num_threads(threads);
+        {
+            PentadiagonalReduction reduction(grid, n, blockSize, false);
+            reduction.reduce(a.data(), ld, de.data(), &de[static_cast<std::size_t>(n)], n);
+        }
+        omp_set_num_threads(saved);
+        return de;
+    }
+
     // ---- 2. Back-transformation alone ------------------------------------------------
 
     /// max |Q - Q_serial| and ||Q^T Q - I||_F for arbitrary reflectors (see the file comment).
@@ -604,6 +629,19 @@ public:
                         "||Q^T Q - I|| %.2e (tolerances %.0f and %.0f times max(n, %lld) eps)\n",
                         worstSerial, worstOrthogonality, kSerialTolerance, kOrthogonalityTolerance,
                         static_cast<long long>(kFloorRows));
+        }
+
+        // 3. T independent of the number of threads.
+        for (const auto &[n, blockSize] : {std::pair<Index, Index>{130, 48}, std::pair<Index, Index>{1000, 4}})
+        {
+            if (onlyN == 0)
+            {
+                Checks::check(Checks::sameBits(reduceWithThreads(n, blockSize, 1),
+                                               reduceWithThreads(n, blockSize, omp_get_max_threads())),
+                              "T with 1 and " + std::to_string(omp_get_max_threads()) + " threads, n = " +
+                                  std::to_string(n) + ", block size " + std::to_string(blockSize) +
+                                  ": not bit for bit equal");
+            }
         }
 
         const int result = Checks::summarise("reduction and back-transformation by their invariants");

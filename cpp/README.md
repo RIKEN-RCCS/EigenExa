@@ -467,7 +467,7 @@ reference.
 `--digest` adds 64-bit digests of the eigenvalues and of all local
 eigenvectors to the summary (`digest_w=... digest_z=...`), with the build
 settings that decide the bits (`integers=lp64|ilp64 contract=on|off
-kernel=intel|generic`). Equal digests mean bit-for-bit equal results; they
+arch=...`, the last `EIGENEXA_ARCH`). Equal digests mean bit-for-bit equal results; they
 compare only between runs with the same three settings and the same
 processes and threads. To compare an ILP64 build with an LP64 build that has
 the reference, configure the ILP64 build with `-DEIGENEXA_FP_CONTRACT=OFF`
@@ -540,7 +540,6 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
 | `EIGENEXA_ARCH`                      | `NONE`                          | Target architecture of the library's C++ code (`-march`): `NONE` (compiler default; on x86-64 no FMA), `NATIVE` (the build host), or a `-march` value, e.g. `x86-64-v3`, `x86-64-v4`; checked at configure time. The Fortran reference keeps its own flags (optimisation.md, C1) |
 | `EIGENEXA_FP_CONTRACT`               | `AUTO`                          | Fusing `a * b + c` into FMA within an expression: `AUTO` = `OFF` with the reference (bit-for-bit tests), `ON` without it; FMA needs a target that has it (`EIGENEXA_ARCH`). Never reassociates (doc D18) |
-| `EIGENEXA_REDUCTION_KERNEL`          | `AUTO`                          | Variant of the reduction's matrix-vector kernel: `INTEL` or `GENERIC`, as the reference's `eigen_prd_t2.F` compiled by ifort/ifx or by other compilers (gfortran). `AUTO` = that of the reference's Fortran compiler (bit-for-bit tests), `INTEL` without the reference (doc D20) |
 | `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids `1x1`, `1x2`, `2x2`) |
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |
 | `EIGENEXA_LARGE_TESTS`               | `OFF`                           | Also test MPI messages above `2^31` elements (about 2.2 GB per process; `ctest -L large`) |

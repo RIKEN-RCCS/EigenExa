@@ -32,9 +32,8 @@
  * i_base = base, m0 = width, i - 1 = column (the second column of a pair),
  * L = column - 1, TRD_COMM_WORLD = comm, x_COMM_WORLD = colComm,
  * y_COMM_WORLD = rowComm; in eigen_prd_au: x_pos = rowLength, y_pos =
- * columnLength, n2 (iloop_end) = columnCount, u0_z, u1_z, v0_z, v1_z =
- * m_threadProducts, DO_UNROLL = kUnroll, DO_ITR = kGroupsPerShare,
- * LX = kRowBlock, VLEN = kRowChunk.
+ * columnLength, n2 (iloop_end) = columnCount (the kernel itself is not the
+ * reference's since optimisation.md C2).
  */
 #pragma once
 
@@ -229,7 +228,8 @@ protected:
     /**
      * @brief v := A_L u for the pair of reflectors of the global columns
      *        column - 1 and column of the panel that starts at @p base (the
-     *        reference's eigen_prd_au, src/eigen_prd_t2.F). Collective over
+     *        reference's eigen_prd_au, src/eigen_prd_t2.F, with a kernel of
+     *        its own since C2). Collective over
      *        the grid; call from one thread (it opens its own parallel region).
      *
      * With L = column - 1, A_L = A(0 .. L - 1, 0 .. L - 1) is the part of A
@@ -242,31 +242,23 @@ protected:
      *   v_k = U u_k + U^T u_k + D u_k, \qquad k = 0, 1,
      * @f]
      * with U the strictly upper triangle of A_L and D its diagonal.
-     *  1. If column is the panel's last column (its first pair), A's local
-     *     rows just below the diagonal that the unrolled kernel reads, global
-     *     rows g + 1 .. g + (kShare - 1) cols of every local column g < L,
-     *     := 0 (up to lda), as the reference.
-     *  2. Each thread accumulates its share of U u_k (by local row, from u in
-     *     the column distribution) and U^T u_k (by local column, column dot
-     *     products with u in the row distribution) into its own vectors, in
-     *     the reference's kernel (D20; its Intel or generic variant,
-     *     kIntelKernel): row blocks of kRowBlock, local columns one by one
-     *     up to a multiple of kShare, then shares of kShare columns (groups
-     *     of kUnroll), dealt round-robin to the threads; chunks of kRowChunk
-     *     rows.
-     *  3. The threads' vectors summed in thread order, pairwise
-     *     (sumOverThreads; the result depends on the number of threads, as
-     *     in the reference).
-     *  4. U^T u_k summed over the grid column (colComm), then added, with
+     *  1. The kernel (C2), by blocks of kMultiplyRowBlock local rows dealt
+     *     to the threads (multiplyBlock): each block computes U u_k at its
+     *     rows completely, and its part of U^T u_k by local column.
+     *  2. U^T u_k: the blocks' parts summed in block order. The blocks do
+     *     not depend on the number of threads, and neither does the
+     *     result; the dot products are summed in vector lanes
+     *     (`omp simd reduction`), so it depends on the target's vector
+     *     width (EIGENEXA_ARCH) and on contraction (D18).
+     *  3. U^T u_k summed over the grid column (colComm), then added, with
      *     D u_k, at this process's diagonal elements g < L (where the
      *     column and the row distribution meet).
-     *  5. v_k summed over the grid row (rowComm).
+     *  4. v_k summed over the grid row (rowComm).
      * The result is in m_vx at the panel slots of the two columns: local
      * rows of the global rows < L, and zeros up to ceil(L / rows). Nothing
-     * else of m_vx is written. The arithmetic is the reference's, operation
-     * by operation, for the same number of threads.
+     * else of m_vx is written. A is only read (strictly upper triangle).
      */
-    void multiplyMatrix(double *a, Index lda, Index base, Index width, Index column);
+    void multiplyMatrix(const double *a, Index lda, Index base, Index column);
 
     /**
      * @brief The vectors of the rank-2 update for the pair of reflectors of
@@ -351,44 +343,22 @@ private:
     static constexpr double kDependence = 0.5;
 
     /**
-     * Whether the matrix-vector kernel is the reference's Intel variant
-     * (EIGENEXA_REDUCTION_KERNEL; D20): the reference compiles it with Intel
-     * Fortran compilers (ifort, ifx: __INTEL_COMPILER), the generic variant
-     * with others (gfortran). Both are ported, so that the port computes as
-     * the reference it is compared with; they differ only in the constants
-     * below (blocks of rows, columns per thread share).
+     * Local rows per block of the matrix-vector kernel (C2): the unit of
+     * work dealt to the threads and of the partial sums of U^T u, so that
+     * the result does not depend on the number of threads. Its rows of the
+     * two vectors u and U u (16 KiB) stay in the L1 cache while the block's
+     * columns stream through.
      */
-    static constexpr bool kIntelKernel = EIGENEXA_REDUCTION_KERNEL_INTEL != 0;
+    static constexpr Index kMultiplyRowBlock = 512;
 
-    /// Columns per unrolled group of the matrix-vector kernel (the reference's DO_UNROLL, 4 in both variants).
-    static constexpr Index kUnroll = 4;
-
-    /// Groups of kUnroll columns per thread share (the reference's DO_ITR: Intel 4, generic 1).
-    static constexpr Index kGroupsPerShare = kIntelKernel ? 4 : 1;
-
-    /// Consecutive local columns dealt to one thread at a time (DO_UNROLL * DO_ITR: Intel 16, generic 4).
-    static constexpr Index kShare = kUnroll * kGroupsPerShare;
+    /// Columns per group of the kernel: an unroll-and-jam that reads and writes the rows' vectors once per group.
+    static constexpr Index kMultiplyGroup = 4;
 
     /**
-     * Local rows per block of the matrix-vector kernel (generic: the
-     * reference's LX = VLEN * LX_ITR = 576, K_LOOP = 1; Intel: K_LOOP = 0,
-     * all rows in one block, here the largest Index: the loop over the
-     * blocks then ends after one block without overflowing).
+     * Per row block of the kernel: its parts of U^T u_0 and U^T u_1 by local
+     * column, m_ldv each (2 m_ldv per block, resized as needed).
      */
-    static constexpr Index kRowBlock = kIntelKernel ? std::numeric_limits<Index>::max() : 576;
-
-    /// Local rows per chunk within a block (the reference's VLEN: Intel 160, generic 96; no effect on the arithmetic).
-    static constexpr Index kRowChunk = kIntelKernel ? 160 : 96;
-
-    /// Vectors of m_ldv per thread in m_threadProducts.
-    static constexpr Index kProductsPerThread = 4;
-
-    /**
-     * Per thread: its parts of U u_0, U u_1 (by local row) and of
-     * U^T u_0, U^T u_1 (by local column), m_ldv each, in this order (the
-     * reference's u0_z, u1_z, v0_z, v1_z). Sized for omp_get_max_threads().
-     */
-    std::vector<double> m_threadProducts;
+    std::vector<double> m_blockProducts;
 
     /// Two vectors packed for one reduction (the reference's u_t, v_t in eigen_prd_au); 2 m_ldv.
     std::vector<double> m_packed;
@@ -423,79 +393,53 @@ private:
      */
     Timer m_timer{false};
 
-    /// The vectors of thread @p thread in m_threadProducts (kProductsPerThread x m_ldv).
-    double *threadProducts(int thread)
-    {
-        return &m_threadProducts[static_cast<std::size_t>(thread * kProductsPerThread * m_ldv)];
-    }
 
     /**
-     * @brief One thread's share of the kernel of multiplyMatrix (step 2; the
-     *        reference's eigen_prd_au_body1, after the zeroing): adds a(r, c) u_k(c) to the row vectors at r and
-     *        a(r, c) u_k(r) to the column vectors at c of threadProducts(@p
-     *        thread), for the local columns c < @p columnCount (global < L)
-     *        and their local rows r above the diagonal.
+     * @brief Row block @p block of the kernel of multiplyMatrix (C2): for its
+     *        local rows r and the local columns c < @p columnCount whose
+     *        diagonal is below r, U u_k at r := sum_c a(r, c) u_k(c) (into
+     *        @p vx0, @p vx1: complete, the block's rows belong to it alone),
+     *        and the block's part of U^T u_k at c := sum_r a(r, c) u_k(r)
+     *        (into its vectors of m_blockProducts, for the columns from
+     *        blockFirstColumn(block) on).
      *
-     * Columns and rows as the reference: per block of kRowBlock local rows,
-     * the columns with global index >= that of the block's first row; the
-     * first (count mod kShare) of them one by one, the k-th to thread
-     * k mod threads, the rest in shares of kShare columns, the k-th share
-     * to thread k mod threads; a share takes the rows above the diagonal of
-     * its last column for all its columns (so it reads the zeros below the
-     * others' diagonals). Each column, or each group of kUnroll columns of a
-     * share, in chunks of kRowChunk rows (accumulateColumn,
-     * accumulateGroup); per chunk the groups of a share one after the other
-     * (as the reference's loop over DO_ITR inside the one over chunks).
+     * Columns in groups of kMultiplyGroup (multiplyGroup) over the rows that
+     * all of a group's columns have, the rest of each column alone
+     * (multiplyColumn); no zeros below the diagonal are read.
      *
      * @param slot  Panel slot of the pair's first column (u in m_ux, m_uy).
      */
-    void accumulateProducts(const double *a, Index lda, Index slot, Index columnCount, int thread, int threads);
+    void multiplyBlock(const double *a, Index lda, Index slot, Index columnCount, Index block, double *vx0,
+                       double *vx1);
+
+    /// The first local column with rows of row block @p block above its diagonal.
+    Index blockFirstColumn(Index block) const
+    {
+        return m_layout.localColCount(m_layout.globalRow(block * kMultiplyRowBlock) + 1);
+    }
 
     /**
-     * @brief The kernel on one chunk of one column a (the reference's loops
-     *        for single columns): w_k := w_k + sum_r a(r) u_k(r), in the order
-     *        of r, then rows_k(r) := rows_k(r) + (0 + a(r) y_k), for
-     *        r = 0 .. count - 1 and k = 0, 1.
+     * @brief The kernel on @p count rows of a group of kMultiplyGroup columns
+     *        (at a + j lda): rows_k(r) += sum_j a(r, j) y_k(j), and
+     *        w_k(j) := sum_r a(r, j) u_k(r) (summed in vector lanes).
      *
-     * The arrays must not overlap. The kernel's loops are separate
-     * functions so that their pointers can be declared __restrict (as the
-     * reference's dummy arrays are, by Fortran's rules): only then do the
-     * compilers vectorize them (GCC 13: the row updates, and the in-order
-     * sums of the dot products, not reassociated).
+     * The arrays must not overlap (__restrict, so that the compilers
+     * vectorise).
      *
-     * @param a       The column's local rows of the chunk.
-     * @param u0, u1  The reflectors (row distribution) at the same rows.
-     * @param y0, y1  The reflectors (column distribution) at the column.
-     * @param rows0, rows1  The thread's U u_k at the same rows.
-     * @param w0, w1  The thread's U^T u_k at the column.
+     * @param u0, u1        The reflectors (row distribution) at the rows.
+     * @param y0, y1        The reflectors (column distribution) at the columns.
+     * @param rows0, rows1  U u_k at the rows, added to.
+     * @param w0, w1        The columns' dot products, assigned.
      */
-    static void accumulateColumn(const double *__restrict a, const double *__restrict u0,
-                                 const double *__restrict u1, double y0, double y1, Index count,
-                                 double *__restrict rows0, double *__restrict rows1, double &w0, double &w1);
+    static void multiplyGroup(const double *__restrict a, Index lda, const double *__restrict u0,
+                              const double *__restrict u1, const double (&y0)[kMultiplyGroup],
+                              const double (&y1)[kMultiplyGroup], Index count, double *__restrict rows0,
+                              double *__restrict rows1, double (&w0)[kMultiplyGroup], double (&w1)[kMultiplyGroup]);
 
-    /**
-     * @brief The kernel on one chunk of a group of kUnroll columns (the
-     *        reference's unrolled loops): for each column j of the group,
-     *        w_k(j) := w_k(j) + sum_r a(r, j) u_k(r) in the order of r; and
-     *        rows_k(r) := rows_k(r) + ((((0 + a(r, 0) y_k(0)) + a(r, 1) y_k(1))
-     *        + a(r, 2) y_k(2)) + a(r, 3) y_k(3)). As the reference, the dot
-     *        products of columns 0 and 1 in a loop of their own, those of
-     *        columns 2 and 3 together with the row updates. Parameters as
-     *        accumulateColumn, with the group's columns at a + j lda, and
-     *        y_k, w_k one value per column.
-     */
-    static void accumulateGroup(const double *__restrict a, Index lda, const double *__restrict u0,
-                                const double *__restrict u1, const double (&y0)[kUnroll],
-                                const double (&y1)[kUnroll], Index count, double *__restrict rows0,
-                                double *__restrict rows1, double (&w0)[kUnroll], double (&w1)[kUnroll]);
-
-    /**
-     * @brief Sum of the @p threads values p_t = first[t stride] in the
-     *        reference's order (eigen_prd_au_body2): for an odd count
-     *        s = p_0, then s = (s + p_1) + p_2, s = (s + p_3) + p_4, ...;
-     *        for an even count s = p_0 + p_1, then s = (s + p_2) + p_3, ...
-     */
-    static double sumOverThreads(const double *first, Index stride, int threads);
+    /// The same for one column: rows_k(r) += a(r) y_k, and w_k += sum_r a(r) u_k(r) (added to, not assigned).
+    static void multiplyColumn(const double *__restrict a, const double *__restrict u0, const double *__restrict u1,
+                               double y0, double y1, Index count, double *__restrict rows0, double *__restrict rows1,
+                               double &w0, double &w1);
 
 public:
     /**

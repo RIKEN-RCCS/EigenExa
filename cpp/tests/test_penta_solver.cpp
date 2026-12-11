@@ -10,15 +10,13 @@
  *  - the residual and the orthogonality error are below 1e-12, also with
  *    an odd padding of the leading dimensions (no alignment assumed);
  *  - in builds with the reference (EIGENEXA_TEST_WITH_REFERENCE; not ILP64):
- *    PentaSolver::solve gives bit-for-bit the eigenvalues and eigenvectors
- *    of the reference's eigen_sx on the same input, except for matrices that
- *    the port's scaling scales (outside [2^-200, 8.2e76], D15), and on grids
- *    where the reference's reduction sums by hand
- *    (ReferenceSums::byHandInReduction: icpx builds with 3 or more processes
- *    in a grid row or column; doc/C++PORT.md, D16 and step 4.6): there the
- *    eigenvalues within kEigenvalueTolerance relative to the largest
- *    |eigenvalue|, and the eigenvectors only through the residual and the
- *    orthogonality;
+ *    PentaSolver::solve gives the eigenvalues of the reference's eigen_sx
+ *    on the same input within kEigenvalueTolerance relative to the largest
+ *    |eigenvalue|, except for matrices that the port's scaling scales
+ *    (outside [2^-200, 8.2e76], D15); the eigenvectors are checked only
+ *    through the residual and the orthogonality. (Bit for bit until
+ *    optimisation.md C2: since then the reduction's v := A u sums in its own
+ *    order, as did the reference's own hand-made sums on some grids, D16.)
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
  *  - without Options::logTimings the times (lastTimings()) are not
  *    measured: all zero (Q34);
@@ -54,7 +52,6 @@
 #include "EigenExa/PentaSolver.hpp"
 #include "LargeArray.hpp"
 #include "ProcessGrid.hpp"
-#include "ReferenceSums.hpp"
 #include "TestMatrix.hpp"
 #include "Verification.hpp"
 
@@ -171,13 +168,10 @@ private:
 
     /**
      * The port's solution @p port of case @p c against eigen_sx's on the same
-     * input: bit for bit, or by the eigenvalues within kEigenvalueTolerance
-     * where the reference's reduction sums by hand (it counts the one or the
-     * other).
+     * input: the eigenvalues within kEigenvalueTolerance (since C2; counted).
      */
     static void compareWithReference(const Case &c, const PentaSolver::Options &options, Index n, std::uint64_t seed,
-                                     const Solution &port, const std::string &where, int &compared,
-                                     int &comparedEigenvalues)
+                                     const Solution &port, const std::string &where, int &comparedEigenvalues)
     {
         const ProcessGrid grid(MPI_COMM_WORLD, c.order);
         const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), c.backTransformBlockSize);
@@ -188,53 +182,17 @@ private:
         }
         const Solution reference = solveWithReference(n, seed, options, c.extraLd, c.magnitude, layout);
 
-        if (ReferenceSums::byHandInReduction(grid.rows(), grid.cols()))
-        {
-            double difference = 0.0;
-            for (std::size_t i = 0; i < port.w.size(); ++i)
-            {
-                const double d = std::abs(port.w[i] - reference.w[i]);
-                difference = std::max(difference, std::isnan(d) ? HUGE_VAL : d);
-            }
-            const double scale = std::max(std::abs(reference.w.front()), std::abs(reference.w.back()));
-            Checks::check(difference <= kEigenvalueTolerance * scale,
-                          where + ": eigenvalues differ from eigen_sx beyond the tolerance (max difference " +
-                              std::to_string(difference) + ", largest |eigenvalue| " +
-                              std::to_string(scale) + ")");
-            ++comparedEigenvalues;
-            return;
-        }
-
-        // Bit-for-bit comparison; the largest difference is reported if any.
-        double maxDiffW = 0.0;
+        double difference = 0.0;
         for (std::size_t i = 0; i < port.w.size(); ++i)
         {
-            if (std::memcmp(&port.w[i], &reference.w[i], sizeof(double)) != 0)
-            {
-                maxDiffW = std::max(maxDiffW, std::isnan(port.w[i] - reference.w[i])
-                                                  ? HUGE_VAL
-                                                  : std::abs(port.w[i] - reference.w[i]));
-            }
+            const double d = std::abs(port.w[i] - reference.w[i]);
+            difference = std::max(difference, std::isnan(d) ? HUGE_VAL : d);
         }
-        const Index ld = layout.ld() + c.extraLd;
-        double maxDiffZ = 0.0;
-        for (Index j = 0; j < layout.localCols(); ++j)
-        {
-            for (Index i = 0; i < layout.localRows(); ++i)
-            {
-                const double p = port.z[static_cast<std::size_t>(i + j * ld)];
-                const double r = reference.z[static_cast<std::size_t>(i + j * ld)];
-                if (std::memcmp(&p, &r, sizeof(double)) != 0)
-                {
-                    maxDiffZ = std::max(maxDiffZ, std::isnan(p - r) ? HUGE_VAL : std::abs(p - r));
-                }
-            }
-        }
-        Checks::check(maxDiffW == 0.0, where + ": eigenvalues differ from eigen_sx (max difference " +
-                                           std::to_string(maxDiffW) + ")");
-        Checks::check(maxDiffZ == 0.0, where + ": eigenvectors differ from eigen_sx (max difference " +
-                                           std::to_string(maxDiffZ) + ")");
-        ++compared;
+        const double scale = std::max(std::abs(reference.w.front()), std::abs(reference.w.back()));
+        Checks::check(difference <= kEigenvalueTolerance * scale,
+                      where + ": eigenvalues differ from eigen_sx beyond the tolerance (max difference " +
+                          std::to_string(difference) + ", largest |eigenvalue| " + std::to_string(scale) + ")");
+        ++comparedEigenvalues;
     }
 
 #endif  // EIGENEXA_TEST_WITH_REFERENCE
@@ -300,7 +258,6 @@ private:
             {GridOrder::RowMajor, 48, 128, 0, 1e100, false},
         };
         int solves = 0;
-        int compared = 0;
         int comparedEigenvalues = 0;
         for (const Case &c : cases)
         {
@@ -335,16 +292,15 @@ private:
 #if EIGENEXA_TEST_WITH_REFERENCE
                 if (c.sameAsReference)
                 {
-                    compareWithReference(c, options, n, seed, port, where, compared, comparedEigenvalues);
+                    compareWithReference(c, options, n, seed, port, where, comparedEigenvalues);
                 }
 #endif
             }
         }
         if (m_rank == 0)
         {
-            std::printf("%d solves checked for accuracy; %d compared with eigen_sx bit for bit, %d by the "
-                        "eigenvalues\n",
-                        solves, compared, comparedEigenvalues);
+            std::printf("%d solves checked for accuracy; %d compared with eigen_sx by the eigenvalues\n", solves,
+                        comparedEigenvalues);
         }
     }
 

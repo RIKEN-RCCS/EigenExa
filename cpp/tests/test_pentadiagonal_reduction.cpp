@@ -42,15 +42,15 @@
  *    (grids with 3 or more grid rows, icpx builds;
  *    ReferenceSums::byHand), the pair's reflectors (in the panel buffer,
  *    u_x, u_y), e and c are compared with a tolerance instead (D16);
- *  - multiplyMatrix (eigen_prd_au), for every pair: A (the zeroing below
- *    the diagonal), the result v in v_x (the local rows of
- *    the global rows < L), and all other buffers unchanged. Below the result
+ *  - multiplyMatrix (eigen_prd_au), for every pair: the result v in v_x
+ *    (the local rows of the global rows < L) within a tolerance (C2, see
+ *    below), and all other buffers unchanged. Below the result
  *    the port has zeros up to ceil(L / rows) and leaves v_x alone beyond;
  *    the reference's values there are dead (its compute_v zeroes them), and
  *    on grids where rows does not divide cols its diagonal step can write
  *    there (counted, see doc/C++PORT.md, step 4.4). Where the reference
- *    sums v over 3 or more processes by hand (ReferenceSums::byHand; icpx
- *    builds), v is compared with a tolerance instead (D16). The time of each
+ *    sums v over 3 or more processes by hand does not matter any more
+ *    (the tolerance applies everywhere). The time of each
  *    call is summed for the port and the reference (each call including the
  *    start of its parallel region);
  *  - computeUpdateVectors (eigen_prd_compute_v), for every pair, run with
@@ -65,10 +65,9 @@
  *    parts).
  * The driver itself is checked too: its A, d and e equal those of eigen_prd
  * called as a whole (eigenexa_reference_prd). Then the port's
- * whole stage, reduce(), on the initial A, d and e: bit for bit equal to
- * eigen_prd's, except where the reference sums by hand somewhere in the
- * stage (then the eigenvalues of T within a tolerance) or the port found a
- * dependent pair (C12: then only the invariants); in every case T must
+ * whole stage, reduce(), on the initial A, d and e: the eigenvalues of T
+ * within a tolerance of eigen_prd's (since C2), except where the port found
+ * a dependent pair (C12: then only the invariants); in every case T must
  * keep A's trace and Frobenius norm (compareWholeStage).
  *
  * Cases in lockstep: block sizes 2, 4, 16, 48 for n = 1 .. 100, block sizes
@@ -87,10 +86,13 @@
  * size M runs, grid order 'C': for timing v := A u at sizes where it
  * matters (the summary line gives the times, maximum over the processes).
  *
- * multiplyMatrix is bit for bit equal only if the port's kernel variant is
- * the one the reference was compiled with (EIGENEXA_REDUCTION_KERNEL: AUTO
- * takes care of that; doc/C++PORT.md, D20); the summary line names the
- * port's variant.
+ * Since optimisation.md C2, multiplyMatrix has a kernel of its own (it
+ * sums in another order, independent of the number of threads, and does
+ * not zero rows below the diagonal): its v is compared within kTolerance,
+ * A not at all, and the whole stage by the eigenvalues of T. Every other
+ * part still runs on copies of the reference's inputs and is compared bit
+ * for bit. The --n mode compares the times of the two kernels (C2's
+ * benchmark).
  *
  * The test class derives from PentadiagonalReduction: the port's parts and
  * buffers are its protected members.
@@ -180,8 +182,7 @@ private:
     /// Tolerance of the invariants of T (trace and Frobenius norm, relative).
     static constexpr double kInvariantTolerance = 1e-12;
 
-    /// Stages whose reduce() was compared bit for bit, by the eigenvalues of T, or only by the invariants (C12).
-    Index m_stageExact = 0;
+    /// Stages whose reduce() was compared by the eigenvalues of T (since C2), or only by the invariants (C12).
     Index m_stageTolerance = 0;
     Index m_stageDependent = 0;
     double m_largestStageDifference = 0.0;  ///< of the eigenvalues
@@ -386,21 +387,24 @@ private:
     }
 
     /// Before the reference's au: the port's multiplyMatrix on copies of its inputs.
-    void runMultiplyMatrix(int iBase, int m0, int i)
+    void runMultiplyMatrix(int iBase, int i)
     {
         saveInputs();
         copyBuffersToPort();
         m_vxInput = m_vx;
         const double start = MPI_Wtime();
-        multiplyMatrix(m_aPort.data(), m_nm, iBase, m0, Index{i} - 1);
+        multiplyMatrix(m_aPort.data(), m_nm, iBase, Index{i} - 1);
         m_portSeconds += MPI_Wtime() - start;
         ++m_products;
     }
 
     /**
-     * After the reference's au: A, v and the other buffers against the
-     * port's. v must be equal in the local rows of the global rows < L (the
-     * result). Below them, the port has zeros up to the common local length
+     * After the reference's au: v and the other buffers against the port's.
+     * Since C2 the port's kernel is its own (it sums in another order and
+     * reads A only, where the reference zeroes rows below the diagonal), so
+     * A is not compared (the port's is const) and v is compared within
+     * kTolerance in the local rows of the global rows < L (the result),
+     * relative to the largest |v| of the column on all processes. Below them, the port has zeros up to the common local length
      * ceil(L / rows) and v_x unchanged beyond; the reference's entries there
      * are not compared (they are dead: its compute_v zeroes them up to
      * ceil(L / rows) and nothing reads the rest), only counted where they
@@ -411,7 +415,6 @@ private:
         const Index column = Index{i} - 1;
         const Index L = column - 1;
         const std::string part = "multiplyMatrix(column " + std::to_string(column) + ")";
-        compareMatrix(part);
 
         std::vector<double> vxExpected(vx(), vx() + m_vx.size());
         const Index resultRows = m_layout.localRowCount(L);
@@ -432,14 +435,9 @@ private:
             ++m_referenceBeyond;
         }
 
-        // Where the reference sums v by hand, the result within kTolerance,
-        // relative to the largest |v| of the column on all processes (a
-        // process may hold only a few, small entries of a short v). The
-        // condition is the same on every process, so the reduction is safe.
-        const Index rows = m_layout.gridRows();
-        const Index cols = m_layout.gridCols();
-        if (ReferenceSums::byHand(2 * Math::ceilDiv(column + 1, cols), rows) ||
-            ReferenceSums::byHand(2 * Math::ceilDiv(column - 1, rows), cols))
+        // The result within kTolerance, relative to the largest |v| of the
+        // column on all processes (a process may hold only a few, small
+        // entries of a short v).
         {
             ++m_toleranceProducts;
             for (Index k = slot; k <= slot + 1; ++k)
@@ -623,7 +621,7 @@ private:
                 });
                 compareReflectors(i, slot);
 
-                runMultiplyMatrix(iBase, m0, i);
+                runMultiplyMatrix(iBase, i);
                 const double start = MPI_Wtime();
                 onAllThreads([&]
                 {
@@ -711,11 +709,15 @@ private:
         checkInvariants(a, dPort, ePort);
 
         // e beyond the n entries of each part: unchanged.
-        std::vector<double> eExpected = e;
+        bool eBeyond = true;
         for (const Index first : {Index{0}, Index{m_lde}})
         {
-            std::copy_n(eReference.begin() + first, m_n, eExpected.begin() + first);
+            for (Index k = first + m_n; k < first + m_lde && k < static_cast<Index>(e.size()); ++k)
+            {
+                eBeyond = eBeyond && Checks::sameBits(e[static_cast<std::size_t>(k)], ePort[static_cast<std::size_t>(k)]);
+            }
         }
+        Checks::check(eBeyond, at("reduce(): e written beyond its n entries"));
 
         int dependent = dependentPairs() > 0 ? 1 : 0;
         MPI_Allreduce(MPI_IN_PLACE, &dependent, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
@@ -726,18 +728,10 @@ private:
             return;
         }
 
-        if (ReferenceSums::byHandInReduction(m_layout.gridRows(), m_layout.gridCols()))
-        {
-            ++m_stageTolerance;
-            compareSpectra(dReference, eReference, dPort, ePort);
-            return;
-        }
-
-        ++m_stageExact;
-        Checks::check(Checks::sameValues(withPadding(aReference, a), aPort),
-                      at("reduce(): A differs from eigen_prd's (or its padding was written)"));
-        Checks::check(Checks::sameValues(dReference, dPort), at("reduce(): d differs from eigen_prd's"));
-        Checks::check(Checks::sameValues(eExpected, ePort), at("reduce(): e differs from eigen_prd's"));
+        // Since C2 the port's v := A u sums in its own order: T by its
+        // eigenvalues (as where the reference sums by hand).
+        ++m_stageTolerance;
+        compareSpectra(dReference, eReference, dPort, ePort);
     }
 
     /// T as a dense n x n matrix (column-major, lower triangle) from @p d and @p e.
@@ -933,7 +927,6 @@ public:
         double largestDifference = 0.0;  ///< the largest relative difference there
         double portSeconds = 0.0;       ///< time of the port's multiplyMatrix
         double referenceSeconds = 0.0;  ///< time of the reference's eigen_prd_au
-        Index stageExact = 0;           ///< stages whose reduce() equals eigen_prd's bit for bit
         Index stageTolerance = 0;       ///< stages whose reduce() was compared by the eigenvalues of T
         Index stageDependent = 0;       ///< stages with a dependent pair: only reduce()'s invariants (C12)
         double largestStageDifference = 0.0;      ///< the largest relative difference of those with tolerance
@@ -951,7 +944,6 @@ public:
             largestDifference = std::max(largestDifference, other.largestDifference);
             portSeconds += other.portSeconds;
             referenceSeconds += other.referenceSeconds;
-            stageExact += other.stageExact;
             stageTolerance += other.stageTolerance;
             stageDependent += other.stageDependent;
             largestStageDifference = std::max(largestStageDifference, other.largestStageDifference);
@@ -981,7 +973,6 @@ public:
         summary.largestDifference = m_largestDifference;
         summary.portSeconds = m_portSeconds;
         summary.referenceSeconds = m_referenceSeconds;
-        summary.stageExact = m_stageExact;
         summary.stageTolerance = m_stageTolerance;
         summary.stageDependent = m_stageDependent;
         summary.largestStageDifference = m_largestStageDifference;
@@ -1116,15 +1107,15 @@ public:
         double stageDifferences[2] = {summary.largestStageDifference, summary.largestInvariantDifference};
         MPI_Allreduce(MPI_IN_PLACE, stageDifferences, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
         std::ostringstream stage;
-        stage << "reduce() against eigen_prd: " << summary.stageExact << " bit for bit, " << summary.stageTolerance
+        stage << "reduce() against eigen_prd: " << summary.stageTolerance
               << " by the eigenvalues of T (largest relative difference " << std::scientific << std::setprecision(1)
               << stageDifferences[0] << "), " << summary.stageDependent
               << " only by the invariants (dependent pairs, C12); invariants of T within " << stageDifferences[1];
 
         const int result = Checks::summarise(
             "PentadiagonalReduction on a " + std::to_string(rows) + " x " + std::to_string(cols) + " grid, " +
-            std::to_string(omp_get_max_threads()) + " thread(s), " + (EIGENEXA_REDUCTION_KERNEL_INTEL ? "Intel" : "generic") +
-            " kernel: " + std::to_string(orders.size() * cases.size()) + " stages; " + stage.str() + "; " +
+            std::to_string(omp_get_max_threads()) + " thread(s): " + std::to_string(orders.size() * cases.size()) +
+            " stages; " + stage.str() + "; " +
             std::to_string(summary.panels) + " panels in lockstep with the reference (dependent pairs, C12: " +
             std::to_string(summary.dependentPairs) + " on this process; the reference's v_x differs below the "
             "result in " + std::to_string(referenceBeyond) + " pair(s) on all processes together" + tolerance.str() +

@@ -757,7 +757,18 @@ datacast only moves data, V is the same either way (tested on 1-6
 processes, both paths of the reference). Kon: one call is better than
 many unless proven otherwise.
 
-### D20. The reduction is ported in the reference's Intel and generic variants, chosen at build time, with its thread partition. **Agreed** (Phase 4 plan; revised in step 4.4)
+### D20. The reduction is ported in the reference's Intel and generic variants, chosen at build time, with its thread partition. **Agreed** (Phase 4 plan; revised in step 4.4), **superseded by C2**
+
+*Superseded* (optimisation.md, C2): `multiplyMatrix` has one kernel of its
+own, plain loops (`multiplyBlock`, `multiplyGroup`, `multiplyColumn`):
+blocks of 512 local rows dealt to the threads, groups of 4 columns
+(unroll-and-jam), the dot products summed in vector lanes (`omp simd
+reduction`), U^T u summed over the blocks in block order. It reads A only
+(no zeroing below the diagonal) and its result does not depend on the
+number of threads. `EIGENEXA_REDUCTION_KERNEL` and
+`EIGENEXA_REDUCTION_KERNEL_INTEL` are gone; the lockstep test compares v
+within a tolerance and the whole stage by the eigenvalues of T. The text
+below is D20 as decided in phase 4.
 
 The reduction's hand-written kernels fix the order of every floating-point
 operation (unrolling by 4 and 6, row blocks of 576, chunks of 96, explicit
