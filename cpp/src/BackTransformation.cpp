@@ -193,19 +193,24 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
     const Index rows = m_layout.localRowCount(first + m - m_halfBandwidth);  // the block's local rows
     const Index cols = m_layout.localCols();
     double *v = m_block.data();
-    double *s = m_blockProducts.data();  // S, kSLeadingDimension x kSLeadingDimension
-    double *w = &s[kWOffset];            // W, m x cols
+    double *s = m_s.data();                    // S, m x m
+    double *message = m_blockProducts.data();  // S's lower triangle, then W
+    const Index triangle = triangleSize(m);
+    double *w = &message[triangle];  // W, m x cols
 
-    // S and W start from zero: S's upper triangle stays 0, and so does
-    // everything on processes without rows of the block (the reference
-    // zeroes these buffers in its datacast).
-    std::fill(s, w + cols * m, 0.0);
+    // A process without rows of the block contributes zeros (the reference
+    // zeroes its buffers in its datacast); otherwise the products below
+    // write all of the message.
+    if (rows == 0)
+    {
+        std::fill(message, w + cols * m, 0.0);
+    }
 
     const Lapack::Int blasRows = Lapack::toInt(rows, "BackTransformation: local rows", comm);
     const Lapack::Int blasM = Lapack::toInt(m, "BackTransformation: block size", comm);
     const Lapack::Int blasLdv = Lapack::toInt(ldv, "BackTransformation: ldv", comm);
     const Lapack::Int blasLdz = Lapack::toInt(ldz, "BackTransformation: ldz", comm);
-    const Lapack::Int blasLds = kSLeadingDimension;
+    const Lapack::Int blasLds = blasM;
     const double one = 1.0;
     const double minusOne = -1.0;
     const double zero = 0.0;
@@ -239,7 +244,7 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
                 const Lapack::Int tileRows = static_cast<Lapack::Int>(std::min(kSTile, m - i0));
                 const Lapack::Int tileCols = static_cast<Lapack::Int>(std::min(kSTile, m - j0));
                 dgemm_("T", "N", &tileRows, &tileCols, &blasRows, &minusOne, &v[i0 * ldv], &blasLdv, &v[j0 * ldv],
-                       &blasLdv, &zero, &s[i0 + j0 * kSLeadingDimension], &blasLds, 1, 1);
+                       &blasLdv, &zero, &s[i0 + j0 * m], &blasLds, 1, 1);
             }
 #pragma omp for schedule(static)
             for (Index c0 = 0; c0 < cols; c0 += kWTileColumns)
@@ -251,14 +256,29 @@ void BackTransformation::applyBlock(Index first, double *z, Index ldz, Index ldv
         }
     }
 
-    // Sums over the grid column, S and W in one message.
+    // Sums over the grid column, S's lower triangle and W in one message.
+    if (rows > 0)
+    {
+        double *packed = message;
+        for (Index j = 0; j < m; ++j)
+        {
+            const double *column = &s[j + j * m];  // rows j .. m - 1 of column j
+            packed = std::copy(column, column + (m - j), packed);
+        }
+    }
     m_timer.lap(m_timings.products);
-    MPI::allreduceInPlace(s, kWOffset + cols * m, MPI_SUM, m_grid.colComm());
+    MPI::allreduceInPlace(message, triangle + cols * m, MPI_SUM, m_grid.colComm());
     m_timer.lap(m_timings.allreduce);
+    const double *summed = message;
+    for (Index j = 0; j < m; ++j)
+    {
+        std::copy(summed, summed + (m - j), &s[j + j * m]);
+        summed += m - j;
+    }
 
     for (Index k = 0; k < m; ++k)
     {
-        double &diagonal = s[k + k * kSLeadingDimension];
+        double &diagonal = s[k + k * m];
         diagonal = diagonal == 0.0 ? 1.0 : diagonal * 0.5;
     }
 
@@ -322,7 +342,9 @@ void BackTransformation::apply(const double *a, Index lda, double *beta, double 
     {
         const Index ldv = blockLeadingDimension();
         m_block.assign(static_cast<std::size_t>(ldv * m_blockSize), 0.0);
-        m_blockProducts.assign(static_cast<std::size_t>(kWOffset + m_layout.localCols() * m_blockSize), 0.0);
+        m_s.assign(static_cast<std::size_t>(m_blockSize * m_blockSize), 0.0);
+        m_blockProducts.assign(static_cast<std::size_t>(triangleSize(m_blockSize) + m_layout.localCols() * m_blockSize),
+                               0.0);
         for (Index first = count; first < m_n; first += m_blockSize)
         {
             gatherBlock(first, a, lda, m_block.data(), ldv);

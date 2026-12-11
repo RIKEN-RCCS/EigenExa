@@ -67,15 +67,8 @@ protected:
     /// Columns of Z per dgemv / dger call (the reference's groups of 8).
     static constexpr Index kGroupWidth = 8;
 
-    /// Leading dimension of S in the block products (the reference's nsm).
-    static constexpr Index kSLeadingDimension = kMaxBlockSize;
-
-    /**
-     * Offset of W in the block products (the reference's ns0): S takes
-     * kSLeadingDimension^2 doubles, followed by 6 that the reference used for
-     * timings (zeros here, D17), so that the message keeps its length.
-     */
-    static constexpr Index kWOffset = kSLeadingDimension * kSLeadingDimension + 6;
+    /// The doubles of the lower triangle of an m x m matrix, with its diagonal.
+    static constexpr Index triangleSize(Index m) { return m * (m + 1) / 2; }
 
     /// Tile size of S = -V^T V (the reference's blas_chunk1, blas_chunk2).
     static constexpr Index kSTile = 16;
@@ -111,10 +104,15 @@ protected:
     /// A block of reflectors V, local rows (the reference's v1, v2, v3).
     std::vector<double> m_block;
 
+    /// S of a block, blockSize x blockSize with leading dimension blockSize (lower triangle and diagonal tiles).
+    std::vector<double> m_s;
+
     /**
-     * S (kSLeadingDimension x kSLeadingDimension, at offset 0) and W
-     * (blockSize x local columns of Z, at kWOffset) of a block, reduced
-     * together (the reference's ss1, ss2, ss3).
+     * The message that sums a block's products over the grid column: S's
+     * lower triangle packed by columns (triangleSize(blockSize) doubles),
+     * then W (blockSize x local columns of Z). The reference sent all of S
+     * padded to 256 x 256 and 6 timing values (the reference's ss1, ss2,
+     * ss3; optimisation.md C7).
      */
     std::vector<double> m_blockProducts;
 

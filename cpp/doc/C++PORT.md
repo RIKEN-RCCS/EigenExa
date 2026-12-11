@@ -662,6 +662,12 @@ cache-alignment offsets, the unused `nss` argument and the `TIMER_PRINT`
 output. Everything that determines the arithmetic (BLAS call shapes,
 tiles, padded S, message lengths) is kept.
 
+*Since optimisation.md C7*: the 6 slots and the padding of S to 256 x 256
+are gone too; the block's message is S's lower triangle (packed) and W,
+and S has leading dimension blockSize. This changes the message length,
+so with 3 or more processes in a grid column the bits may differ from the
+reference's at rounding level (MPI's choice of reduction algorithm).
+
 ### D18. Floating-point model of the library. **Agreed** (found and implemented in step 3.0, revised with Kon)
 
 The reference compiles all its C++ (`comm_C.cpp`, `trbakwy4_C.cpp`, the
