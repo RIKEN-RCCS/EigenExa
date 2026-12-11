@@ -8,7 +8,7 @@ benchmark:
 	OMP_NUM_THREADS=2 mpiexec -n 4 build-lp64/benchmarks/benchmark_solver --impl reference --n 10000 --repeat 3
 
 config-lp64:
-	CXX=icpx FC=ifx cmake -S . -B build-lp64 -DMPI_CXX_COMPILER=mpiicpx -DMPI_Fortran_COMPILER=mpiifx
+	CXX=icpx FC=ifx cmake -S . -B build-lp64 -DEIGENEXA_ARCH=NATIVE -DMPI_CXX_COMPILER=mpiicpx -DMPI_Fortran_COMPILER=mpiifx
 
 build-lp64:
 	cmake --build build-lp64 -j
@@ -17,7 +17,7 @@ test-lp64:
 	ctest --test-dir build-lp64 --output-on-failure
 
 config-ilp64:
-	CXX=icpx cmake -S . -B build-ilp64 -DMPI_CXX_COMPILER=mpiicpx -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF
+	CXX=icpx cmake -S . -B build-ilp64 -DEIGENEXA_ARCH=NATIVE -DMPI_CXX_COMPILER=mpiicpx -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF
 
 build-ilp64:
 	cmake --build build-ilp64 -j

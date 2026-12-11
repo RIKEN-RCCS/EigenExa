@@ -740,11 +740,11 @@ public:
             }
             if (o.digest)
             {
-                // With the build settings that decide the bits (D5, D18, D20):
-                // digests compare only between runs with the same three.
-                std::printf(" integers=%s contract=%s kernel=%s digest_w=%016llx digest_z=%016llx",
+                // With the build settings that decide the bits (D5, D18, D20, C1):
+                // digests compare only between runs with the same four (and the same machine with "native").
+                std::printf(" integers=%s contract=%s arch=%s kernel=%s digest_w=%016llx digest_z=%016llx",
                             EIGENEXA_ILP64 ? "ilp64" : "lp64", EIGENEXA_FP_CONTRACT_ENABLED ? "on" : "off",
-                            EIGENEXA_REDUCTION_KERNEL_INTEL ? "intel" : "generic",
+                            EIGENEXA_ARCH_NAME, EIGENEXA_REDUCTION_KERNEL_INTEL ? "intel" : "generic",
                             static_cast<unsigned long long>(digestW), static_cast<unsigned long long>(digestZ));
             }
             std::printf("\n");

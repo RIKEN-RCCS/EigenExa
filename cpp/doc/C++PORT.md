@@ -706,6 +706,12 @@ Decision:
    choice through `CMAKE_CXX_FLAGS` for now; without them x86-64 code has
    no FMA at all. A proper option and its measurement come in phase 8
    (Kon, phase 7 plan; first planned for phase 4 or 7).
+   *Since optimisation.md C1*: the option `EIGENEXA_ARCH` (`NONE` by
+   default, `NATIVE`, or a `-march` value such as `x86-64-v4`), `-march`
+   for every compiler (Intel's `-x` options are not used: their code
+   refuses to run on AMD), C++ only; the benchmark's digest line names
+   it (`arch=`), since it decides the bits together with the three
+   settings below.
 4. **Porting rule**: contraction can break exact cancellation and symmetry
    (`x*x - y*y` with `x == y` becomes `fma(x, x, -(y*y))`, the rounding
    error of `y*y`, possibly negative; `a*b + c*d` becomes `fma(a, b,

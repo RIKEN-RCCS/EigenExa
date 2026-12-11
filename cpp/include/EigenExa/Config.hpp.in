@@ -39,6 +39,14 @@
 #cmakedefine01 EIGENEXA_FP_CONTRACT_ENABLED
 
 /**
+ * @brief The target architecture of the library's C++ code (EIGENEXA_ARCH):
+ *        "none" (the compiler's default), "native" or a -march value such as
+ *        "x86-64-v4". Only with a target that has FMA does contraction fuse.
+ *        See optimisation.md, C1.
+ */
+#define EIGENEXA_ARCH_NAME "@EIGENEXA_ARCH_NAME@"
+
+/**
  * @brief 1 if the reduction's matrix-vector kernel is the reference's Intel
  *        variant, 0 if its generic variant (EIGENEXA_REDUCTION_KERNEL; by
  *        default the variant of the reference the build compares with).

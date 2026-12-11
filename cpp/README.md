@@ -284,10 +284,15 @@ LP64 library), `linux-generic` or `macos`, then `make run` (4 processes x
   1e-14 and orthogonality `||Z^T Z - I||_F / n` about 1e-16, up to
   `n = 46500`.
 - **Compiler flags**: the build is `Release` (`-O3`) by default.
-  Architecture flags (`-DCMAKE_CXX_FLAGS=-march=native`, `-xHost` with
-  icpx) bring FMA and wider vectors but are not measured yet;
-  `EIGENEXA_FP_CONTRACT` (section 9) controls whether `a * b + c` may be
-  fused.
+  `EIGENEXA_ARCH` (section 9) sets the target architecture of the
+  library's C++ code: `NONE` (the default, the compiler's portable
+  baseline), `NATIVE` (the build host) or a `-march` value such as
+  `x86-64-v4` (AVX-512: Kon's workstation and both cluster queues) or
+  `x86-64-v3` (AVX2 and FMA). With a target that has FMA,
+  `EIGENEXA_FP_CONTRACT` (section 9) lets `a * b + c` be fused, and
+  `std::fma` (the double-double arithmetic of B&II) is one instruction
+  instead of a library call. All nodes of a run must execute the same
+  binary on the same kind of processor.
 
 ---
 
@@ -533,7 +538,8 @@ The reference then prints `TRD-BLK` (reduction), `D&C` and `TRDBAK`
 | `EIGENEXA_REFERENCE_EXTRA_LIBRARIES` | empty                           | Extra libraries the reference needs on some platforms (see below) |
 | `EIGENEXA_SCALAPACK_LIBRARY`         | searched                        | ScaLAPACK library (Generic backend) |
 | `BLA_VENDOR`                         | `OpenBLAS` on macOS, else any   | BLAS/LAPACK vendor for FindBLAS (Generic backend) |
-| `EIGENEXA_FP_CONTRACT`               | `AUTO`                          | Fusing `a * b + c` into FMA within an expression: `AUTO` = `OFF` with the reference (bit-for-bit tests), `ON` without it; FMA needs a target that has it, e.g. `-DCMAKE_CXX_FLAGS=-march=native` (`-xHost` for icpx). Never reassociates (doc D18) |
+| `EIGENEXA_ARCH`                      | `NONE`                          | Target architecture of the library's C++ code (`-march`): `NONE` (compiler default; on x86-64 no FMA), `NATIVE` (the build host), or a `-march` value, e.g. `x86-64-v3`, `x86-64-v4`; checked at configure time. The Fortran reference keeps its own flags (optimisation.md, C1) |
+| `EIGENEXA_FP_CONTRACT`               | `AUTO`                          | Fusing `a * b + c` into FMA within an expression: `AUTO` = `OFF` with the reference (bit-for-bit tests), `ON` without it; FMA needs a target that has it (`EIGENEXA_ARCH`). Never reassociates (doc D18) |
 | `EIGENEXA_REDUCTION_KERNEL`          | `AUTO`                          | Variant of the reduction's matrix-vector kernel: `INTEL` or `GENERIC`, as the reference's `eigen_prd_t2.F` compiled by ifort/ifx or by other compilers (gfortran). `AUTO` = that of the reference's Fortran compiler (bit-for-bit tests), `INTEL` without the reference (doc D20) |
 | `EIGENEXA_TEST_NPROCS`               | `1;2;4`                         | Process counts every MPI test runs with (grids `1x1`, `1x2`, `2x2`) |
 | `EIGENEXA_PYTHON_TESTS`              | `ON`                            | Tests comparing with Python/numpy (numpy required) |

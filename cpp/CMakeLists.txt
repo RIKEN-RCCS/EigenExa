@@ -88,6 +88,16 @@ set(EIGENEXA_FP_CONTRACT AUTO CACHE STRING
     "Let the compiler fuse a * b + c into FMA within an expression: AUTO (OFF with EIGENEXA_WITH_REFERENCE, else ON), ON, OFF")
 set_property(CACHE EIGENEXA_FP_CONTRACT PROPERTY STRINGS AUTO ON OFF)
 
+# Target architecture of the library's own C++ code (optimisation.md, C1;
+# doc/C++PORT.md, D18 item 3): NONE = the compiler's default (on x86-64 the
+# baseline: SSE2, no FMA), NATIVE = the build host (-march=native), or any
+# -march value, e.g. x86-64-v3 (AVX2 and FMA) or x86-64-v4 (AVX-512: both
+# cluster queues and the workstation). Only with a target that has FMA does
+# EIGENEXA_FP_CONTRACT=ON fuse, and does std::fma (double-double, B&II) run as
+# one instruction instead of a library call.
+set(EIGENEXA_ARCH NONE CACHE STRING
+    "Target architecture of the library's C++ code: NONE (compiler default), NATIVE (-march=native), or a -march value such as x86-64-v3 or x86-64-v4")
+
 # Variant of the reduction's matrix-vector kernel (D20): the reference's
 # Intel variant (compiled by ifort and ifx) or its generic one (gfortran and
 # others). AUTO = the one the reference was compiled with (by the Fortran
@@ -228,6 +238,32 @@ add_compile_options(
     "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:${_eigenexa_intel_flags}>"
     "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:${_eigenexa_contract_flags}>")
 
+# Target architecture (EIGENEXA_ARCH; optimisation.md, C1): -march for every
+# compiler (GCC, Clang, AppleClang and icpx accept it; Intel's -x options are
+# not used, since their code refuses to run on AMD processors). C++ only, for
+# this directory tree only, like the floating-point flags: the Fortran
+# reference keeps its own flags, and programs that use the library their own.
+# Every node of a run must execute the same instructions (one binary on one
+# kind of node), so that all processes compute the same bits (5.1, P7).
+string(TOUPPER "${EIGENEXA_ARCH}" _eigenexa_arch)
+if(_eigenexa_arch STREQUAL "NONE" OR _eigenexa_arch STREQUAL "")
+    set(EIGENEXA_ARCH_FLAG "")
+    set(EIGENEXA_ARCH_NAME "none")
+else()
+    if(_eigenexa_arch STREQUAL "NATIVE")
+        set(EIGENEXA_ARCH_NAME "native")
+    else()
+        set(EIGENEXA_ARCH_NAME "${EIGENEXA_ARCH}")
+    endif()
+    set(EIGENEXA_ARCH_FLAG "-march=${EIGENEXA_ARCH_NAME}")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag("${EIGENEXA_ARCH_FLAG}" EIGENEXA_ARCH_FLAG_ACCEPTED_${EIGENEXA_ARCH_NAME})
+    if(NOT EIGENEXA_ARCH_FLAG_ACCEPTED_${EIGENEXA_ARCH_NAME})
+        message(FATAL_ERROR "EIGENEXA_ARCH=${EIGENEXA_ARCH}: the C++ compiler does not accept ${EIGENEXA_ARCH_FLAG}.")
+    endif()
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${EIGENEXA_ARCH_FLAG}>")
+endif()
+
 # ---------------------------------------------------------------------------
 # Library
 # ---------------------------------------------------------------------------
@@ -300,6 +336,7 @@ add_subdirectory(examples)    # built in every build (step 7.2)
 
 message(STATUS "EigenExa: math backend    = ${EIGENEXA_MATH_BACKEND}")
 message(STATUS "EigenExa: ILP64           = ${EIGENEXA_ILP64}")
+message(STATUS "EigenExa: architecture    = ${EIGENEXA_ARCH_NAME} (EIGENEXA_ARCH=${EIGENEXA_ARCH})")
 message(STATUS "EigenExa: FMA contraction = ${EIGENEXA_FP_CONTRACT_ENABLED} (EIGENEXA_FP_CONTRACT=${EIGENEXA_FP_CONTRACT})")
 message(STATUS "EigenExa: matvec kernel   = ${_eigenexa_reduction_kernel} (EIGENEXA_REDUCTION_KERNEL=${EIGENEXA_REDUCTION_KERNEL})")
 message(STATUS "EigenExa: with reference  = ${EIGENEXA_WITH_REFERENCE}")

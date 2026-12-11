@@ -550,7 +550,11 @@ private:
                                                std::abs(zTzQD.toDouble() - zTzDense)}) /
                                      rayleighUnit;
         Checks::check(rayleighWorst <= 1.0, where + format(": z^T T z %.2f of the bound", rayleighWorst));
-        Checks::check(zzKernel == zz, where + ": z^T z differs from the sum of squares");
+        // The same sum in the same order, but the compiler may fuse either into FMA or not (D18, C1):
+        // equal up to one rounding per term.
+        Checks::check(std::abs(zzKernel - zz) <= static_cast<double>(n) * kEps * zz,
+                      where + format(": z^T z differs from the sum of squares by %.2e (relative)",
+                                     std::abs(zzKernel - zz) / std::max(zz, std::numeric_limits<double>::min())));
         Checks::check(std::abs(zzDD.toDouble() - zz) <= static_cast<double>(n) * kEps * zz,
                       where + ": z^T z in double-double");
         Checks::check(std::abs(zzQD.toDouble() - zz) <= static_cast<double>(n) * kEps * zz,
