@@ -242,10 +242,11 @@ protected:
      *   v_k = U u_k + U^T u_k + D u_k, \qquad k = 0, 1,
      * @f]
      * with U the strictly upper triangle of A_L and D its diagonal.
-     *  1. The kernel (C2), by blocks of kMultiplyRowBlock local rows dealt
-     *     to the threads (multiplyBlock): each block computes U u_k at its
-     *     rows completely, and its part of U^T u_k by local column.
-     *  2. U^T u_k: the blocks' parts summed in block order. The blocks do
+     *  1. The kernel (C2), by panels of kMultiplyPanel local columns dealt
+     *     to the threads (multiplyPanel): each panel computes U^T u_k at
+     *     its columns completely, and its part of U u_k by local row (into
+     *     its own vectors of m_panelRows).
+     *  2. U u_k: the panels' parts summed in panel order. The panels do
      *     not depend on the number of threads, and neither does the
      *     result; the dot products are summed in vector lanes
      *     (`omp simd reduction`), so it depends on the target's vector
@@ -343,22 +344,41 @@ private:
     static constexpr double kDependence = 0.5;
 
     /**
-     * Local rows per block of the matrix-vector kernel (C2): the unit of
-     * work dealt to the threads and of the partial sums of U^T u, so that
-     * the result does not depend on the number of threads. Its rows of the
-     * two vectors u and U u (16 KiB) stay in the L1 cache while the block's
-     * columns stream through.
+     * Local columns per panel of the matrix-vector kernel (C2): the unit of
+     * work dealt to the threads and of the partial sums of U u, so that the
+     * result does not depend on the number of threads. Each panel has its
+     * own U u vectors (2 m_ldv), about 2 / kMultiplyPanel of the local
+     * matrix's memory and of its bytes per multiply. A multiple of
+     * kMultiplyShare; 256 was the fastest of 128, 256 and 512 on Varuna
+     * (optimisation.md, C2).
      */
-    static constexpr Index kMultiplyRowBlock = 512;
+    static constexpr Index kMultiplyPanel = 256;
+
+    /**
+     * Columns of a panel streamed down together, chunk by chunk (as the
+     * reference's Intel variant): long sequential reads of each column,
+     * which the hardware prefetcher follows; blocks of a few hundred rows
+     * per column instead cost 10 to 15 % of the bandwidth (the C2 probe).
+     */
+    static constexpr Index kMultiplyShare = 16;
+
+    /// Rows per chunk of a share: its rows of u and U u (5 KiB) stay in the L1 cache while the share's columns pass.
+    static constexpr Index kMultiplyChunk = 160;
 
     /// Columns per group of the kernel: an unroll-and-jam that reads and writes the rows' vectors once per group.
     static constexpr Index kMultiplyGroup = 4;
 
+    static_assert(kMultiplyPanel % kMultiplyShare == 0 && kMultiplyShare % kMultiplyGroup == 0,
+                  "a panel is made of whole shares, a share of whole groups");
+
     /**
-     * Per row block of the kernel: its parts of U^T u_0 and U^T u_1 by local
-     * column, m_ldv each (2 m_ldv per block, resized as needed).
+     * Per panel of the kernel: its parts of U u_0 and U u_1 by local row,
+     * m_ldv each (2 m_ldv per panel, resized as needed).
      */
-    std::vector<double> m_blockProducts;
+    std::vector<double> m_panelRows;
+
+    /// Per panel of the kernel: the local rows its last column has above the diagonal (those its parts cover).
+    std::vector<Index> m_panelRowCounts;
 
     /// Two vectors packed for one reduction (the reference's u_t, v_t in eigen_prd_au); 2 m_ldv.
     std::vector<double> m_packed;
@@ -395,46 +415,42 @@ private:
 
 
     /**
-     * @brief Row block @p block of the kernel of multiplyMatrix (C2): for its
-     *        local rows r and the local columns c < @p columnCount whose
-     *        diagonal is below r, U u_k at r := sum_c a(r, c) u_k(c) (into
-     *        @p vx0, @p vx1: complete, the block's rows belong to it alone),
-     *        and the block's part of U^T u_k at c := sum_r a(r, c) u_k(r)
-     *        (into its vectors of m_blockProducts, for the columns from
-     *        blockFirstColumn(block) on).
+     * @brief Panel @p panel of the kernel of multiplyMatrix (C2): for its
+     *        local columns c < @p columnCount and the local rows r above
+     *        their diagonals, U^T u_k at c := sum_r a(r, c) u_k(r) (into
+     *        @p packed at c and columnLength + c: complete, the panel's
+     *        columns belong to it alone), and the panel's part of U u_k at
+     *        r := sum_c a(r, c) u_k(c) (into its vectors of m_panelRows,
+     *        rows 0 .. m_panelRowCounts[panel] - 1).
      *
-     * Columns in groups of kMultiplyGroup (multiplyGroup) over the rows that
-     * all of a group's columns have, the rest of each column alone
-     * (multiplyColumn); no zeros below the diagonal are read.
+     * Columns in shares of kMultiplyShare streamed down together in chunks
+     * of kMultiplyChunk rows over the rows all of a share's columns have,
+     * in groups of kMultiplyGroup (multiplyGroup); the rest of each column
+     * alone (multiplyColumn); no zeros below the diagonal are read. At the
+     * panel's end, shares of fewer groups, then single columns.
      *
      * @param slot  Panel slot of the pair's first column (u in m_ux, m_uy).
      */
-    void multiplyBlock(const double *a, Index lda, Index slot, Index columnCount, Index block, double *vx0,
-                       double *vx1);
-
-    /// The first local column with rows of row block @p block above its diagonal.
-    Index blockFirstColumn(Index block) const
-    {
-        return m_layout.localColCount(m_layout.globalRow(block * kMultiplyRowBlock) + 1);
-    }
+    void multiplyPanel(const double *a, Index lda, Index slot, Index columnCount, Index panel, double *packed,
+                       Index columnLength);
 
     /**
      * @brief The kernel on @p count rows of a group of kMultiplyGroup columns
      *        (at a + j lda): rows_k(r) += sum_j a(r, j) y_k(j), and
-     *        w_k(j) := sum_r a(r, j) u_k(r) (summed in vector lanes).
+     *        w_k(j) += sum_r a(r, j) u_k(r) (the sum over the rows in
+     *        vector lanes, then added to w_k(j)).
      *
      * The arrays must not overlap (__restrict, so that the compilers
      * vectorise).
      *
      * @param u0, u1        The reflectors (row distribution) at the rows.
-     * @param y0, y1        The reflectors (column distribution) at the columns.
+     * @param y0, y1        The reflectors (column distribution) at the group's kMultiplyGroup columns.
      * @param rows0, rows1  U u_k at the rows, added to.
-     * @param w0, w1        The columns' dot products, assigned.
+     * @param w0, w1        The group's kMultiplyGroup dot products, added to.
      */
     static void multiplyGroup(const double *__restrict a, Index lda, const double *__restrict u0,
-                              const double *__restrict u1, const double (&y0)[kMultiplyGroup],
-                              const double (&y1)[kMultiplyGroup], Index count, double *__restrict rows0,
-                              double *__restrict rows1, double (&w0)[kMultiplyGroup], double (&w1)[kMultiplyGroup]);
+                              const double *__restrict u1, const double *y0, const double *y1, Index count,
+                              double *__restrict rows0, double *__restrict rows1, double *w0, double *w1);
 
     /// The same for one column: rows_k(r) += a(r) y_k, and w_k += sum_r a(r) u_k(r) (added to, not assigned).
     static void multiplyColumn(const double *__restrict a, const double *__restrict u0, const double *__restrict u1,

@@ -440,13 +440,18 @@ void PentadiagonalReduction::multiplyMatrix(const double *a, Index lda, Index ba
     const Index rowLength = Math::ceilDiv(L, m_grid.rows());            // common local length of v (x)
     const Index columnLength = Math::ceilDiv(column + 1, m_grid.cols());  // the reference's y_pos
 
-    // The rows above the diagonal of the last column, in blocks.
-    const Index rowCount = columnCount > 0 ? m_layout.localRowCount(m_layout.globalCol(columnCount - 1)) : 0;
-    const Index blocks = Math::ceilDiv(rowCount, kMultiplyRowBlock);
-    const auto productsSize = static_cast<std::size_t>(2 * m_ldv * std::max<Index>(blocks, 1));
-    if (m_blockProducts.size() < productsSize)
+    // The panels of columns, and the rows each one's last column has above its diagonal.
+    const Index panels = Math::ceilDiv(columnCount, kMultiplyPanel);
+    const auto rowsSize = static_cast<std::size_t>(2 * m_ldv * std::max<Index>(panels, 1));
+    if (m_panelRows.size() < rowsSize)
     {
-        m_blockProducts.resize(productsSize);
+        m_panelRows.resize(rowsSize);
+    }
+    m_panelRowCounts.resize(static_cast<std::size_t>(panels));
+    for (Index q = 0; q < panels; ++q)
+    {
+        const Index last = std::min(columnCount, (q + 1) * kMultiplyPanel) - 1;
+        m_panelRowCounts[static_cast<std::size_t>(q)] = m_layout.localRowCount(m_layout.globalCol(last));
     }
 
     double *vx0 = &m_vx[static_cast<std::size_t>(slot * m_ldv)];
@@ -455,33 +460,37 @@ void PentadiagonalReduction::multiplyMatrix(const double *a, Index lda, Index ba
 
 #pragma omp parallel
     {
-        // 1. The blocks, the largest (first) ones first; the rows below them 0.
+        // 1. The panels, the largest (last) ones first: U^T u complete at
+        //    their columns, U u in parts; U^T u 0 at the columns beyond.
 #pragma omp for schedule(dynamic, 1) nowait
-        for (Index block = 0; block < blocks; ++block)
+        for (Index q = panels - 1; q >= 0; --q)
         {
-            multiplyBlock(a, lda, slot, columnCount, block, vx0, vx1);
+            multiplyPanel(a, lda, slot, columnCount, q, packed, columnLength);
         }
 #pragma omp for schedule(static)
-        for (Index r = rowCount; r < rowLength; ++r)
+        for (Index c = columnCount; c < columnLength; ++c)
         {
-            vx0[r] = 0.0;
-            vx1[r] = 0.0;
+            packed[c] = 0.0;
+            packed[columnLength + c] = 0.0;
         }
 
-        // 2. U^T u: the blocks' parts in block order (those that reach the column).
+        // 2. U u: the parts of the panels that reach the row, in panel order (the rows below them 0).
 #pragma omp for schedule(static)
-        for (Index c = 0; c < columnLength; ++c)
+        for (Index r = 0; r < rowLength; ++r)
         {
             double sum0 = 0.0;
             double sum1 = 0.0;
-            for (Index block = 0; block < blocks && c < columnCount && blockFirstColumn(block) <= c; ++block)
+            for (Index q = 0; q < panels; ++q)
             {
-                const double *products = &m_blockProducts[static_cast<std::size_t>(2 * m_ldv * block)];
-                sum0 = sum0 + products[c];
-                sum1 = sum1 + products[m_ldv + c];
+                if (r < m_panelRowCounts[static_cast<std::size_t>(q)])
+                {
+                    const double *rows = &m_panelRows[static_cast<std::size_t>(2 * m_ldv * q)];
+                    sum0 = sum0 + rows[r];
+                    sum1 = sum1 + rows[m_ldv + r];
+                }
             }
-            packed[c] = sum0;
-            packed[columnLength + c] = sum1;
+            vx0[r] = sum0;
+            vx1[r] = sum1;
         }
     }
 
@@ -511,74 +520,79 @@ void PentadiagonalReduction::multiplyMatrix(const double *a, Index lda, Index ba
     m_timer.lap(m_timings.multiply);
 }
 
-void PentadiagonalReduction::multiplyBlock(const double *a, Index lda, Index slot, Index columnCount, Index block,
-                                           double *vx0, double *vx1)
+void PentadiagonalReduction::multiplyPanel(const double *a, Index lda, Index slot, Index columnCount, Index panel,
+                                           double *packed, Index columnLength)
 {
     const double *ux0 = &m_ux[static_cast<std::size_t>(slot * m_ldv)];
     const double *ux1 = &ux0[m_ldv];
     const double *uy0 = &m_uy[static_cast<std::size_t>(slot * m_ldv)];
     const double *uy1 = &uy0[m_ldv];
-    double *cols0 = &m_blockProducts[static_cast<std::size_t>(2 * m_ldv * block)];  // the block's U^T u_k
-    double *cols1 = &cols0[m_ldv];
+    double *rows0 = &m_panelRows[static_cast<std::size_t>(2 * m_ldv * panel)];  // the panel's U u_k
+    double *rows1 = &rows0[m_ldv];
 
-    const Index first = block * kMultiplyRowBlock;
-    const Index rowCount = m_layout.localRowCount(m_layout.globalCol(columnCount - 1));
-    const Index last = std::min(rowCount, first + kMultiplyRowBlock);
-    std::fill(&vx0[first], vx0 + last, 0.0);
-    std::fill(&vx1[first], vx1 + last, 0.0);
+    const Index first = panel * kMultiplyPanel;
+    const Index last = std::min(columnCount, first + kMultiplyPanel);
+    const Index rowCount = m_panelRowCounts[static_cast<std::size_t>(panel)];
+    std::fill(rows0, rows0 + rowCount, 0.0);
+    std::fill(rows1, rows1 + rowCount, 0.0);
 
-    // The rows of the block above column c's diagonal: first .. end(c) - 1 (end grows with c).
-    const auto end = [&](Index c) { return std::min(last, m_layout.localRowCount(m_layout.globalCol(c))); };
-    Index c = blockFirstColumn(block);
-    for (; c + kMultiplyGroup <= columnCount; c += kMultiplyGroup)
+    // The rows above column c's diagonal: 0 .. rows(c) - 1 (growing with c).
+    const auto rows = [&](Index c) { return m_layout.localRowCount(m_layout.globalCol(c)); };
+    Index c = first;
+    while (c < last)
     {
-        double y0[kMultiplyGroup];
-        double y1[kMultiplyGroup];
-        double w0[kMultiplyGroup];
-        double w1[kMultiplyGroup];
-        for (Index k = 0; k < kMultiplyGroup; ++k)
+        // A share: kMultiplyShare columns, fewer (whole groups) at the panel's end, or one.
+        const Index width = std::min(kMultiplyShare, (last - c) / kMultiplyGroup * kMultiplyGroup);
+        if (width == 0)
         {
-            y0[k] = uy0[c + k];
-            y1[k] = uy1[c + k];
+            double w0 = 0.0;
+            double w1 = 0.0;
+            multiplyColumn(&a[c * lda], ux0, ux1, uy0[c], uy1[c], rows(c), rows0, rows1, w0, w1);
+            packed[c] = w0;
+            packed[columnLength + c] = w1;
+            ++c;
+            continue;
         }
-        // The rows all four columns have, then each column's own further rows.
-        const Index common = end(c);
-        multiplyGroup(&a[c * lda + first], lda, &ux0[first], &ux1[first], y0, y1, common - first, &vx0[first],
-                      &vx1[first], w0, w1);
-        for (Index k = 1; k < kMultiplyGroup; ++k)
+
+        // The rows all the share's columns have, chunk by chunk, then each column's own further rows.
+        double w0[kMultiplyShare] = {};
+        double w1[kMultiplyShare] = {};
+        const Index common = rows(c);
+        for (Index chunk = 0; chunk < common; chunk += kMultiplyChunk)
         {
-            const Index own = end(c + k);
-            multiplyColumn(&a[(c + k) * lda + common], &ux0[common], &ux1[common], y0[k], y1[k], own - common,
-                           &vx0[common], &vx1[common], w0[k], w1[k]);
+            const Index count = std::min(common, chunk + kMultiplyChunk) - chunk;
+            for (Index g = 0; g < width; g += kMultiplyGroup)
+            {
+                multiplyGroup(&a[(c + g) * lda + chunk], lda, &ux0[chunk], &ux1[chunk], &uy0[c + g], &uy1[c + g],
+                              count, &rows0[chunk], &rows1[chunk], &w0[g], &w1[g]);
+            }
         }
-        for (Index k = 0; k < kMultiplyGroup; ++k)
+        for (Index k = 1; k < width; ++k)
         {
-            cols0[c + k] = w0[k];
-            cols1[c + k] = w1[k];
+            multiplyColumn(&a[(c + k) * lda + common], &ux0[common], &ux1[common], uy0[c + k], uy1[c + k],
+                           rows(c + k) - common, &rows0[common], &rows1[common], w0[k], w1[k]);
         }
-    }
-    for (; c < columnCount; ++c)
-    {
-        double w0 = 0.0;
-        double w1 = 0.0;
-        multiplyColumn(&a[c * lda + first], &ux0[first], &ux1[first], uy0[c], uy1[c], end(c) - first, &vx0[first],
-                       &vx1[first], w0, w1);
-        cols0[c] = w0;
-        cols1[c] = w1;
+        for (Index k = 0; k < width; ++k)
+        {
+            packed[c + k] = w0[k];
+            packed[columnLength + c + k] = w1[k];
+        }
+        c += width;
     }
 }
 
 void PentadiagonalReduction::multiplyGroup(const double *__restrict a, Index lda, const double *__restrict u0,
-                                           const double *__restrict u1, const double (&y0)[kMultiplyGroup],
-                                           const double (&y1)[kMultiplyGroup], Index count, double *__restrict rows0,
-                                           double *__restrict rows1, double (&w0)[kMultiplyGroup],
-                                           double (&w1)[kMultiplyGroup])
+                                           const double *__restrict u1, const double *y0, const double *y1,
+                                           Index count, double *__restrict rows0, double *__restrict rows1,
+                                           double *w0, double *w1)
 {
     static_assert(kMultiplyGroup == 4, "multiplyGroup is written out for groups of 4 columns");
     const double *__restrict a0 = a;
     const double *__restrict a1 = &a[lda];
     const double *__restrict a2 = &a[2 * lda];
     const double *__restrict a3 = &a[3 * lda];
+    const double e0 = y0[0], e1 = y0[1], e2 = y0[2], e3 = y0[3];  // u_0 at the four columns
+    const double f0 = y1[0], f1 = y1[1], f2 = y1[2], f3 = y1[3];  // u_1's
     double d00 = 0.0, d01 = 0.0, d02 = 0.0, d03 = 0.0;  // u_0's dot products with the four columns
     double d10 = 0.0, d11 = 0.0, d12 = 0.0, d13 = 0.0;  // u_1's
 #pragma omp simd reduction(+ : d00, d01, d02, d03, d10, d11, d12, d13)
@@ -598,17 +612,17 @@ void PentadiagonalReduction::multiplyGroup(const double *__restrict a, Index lda
         d11 += c1 * x1;
         d12 += c2 * x1;
         d13 += c3 * x1;
-        rows0[r] += c0 * y0[0] + c1 * y0[1] + c2 * y0[2] + c3 * y0[3];
-        rows1[r] += c0 * y1[0] + c1 * y1[1] + c2 * y1[2] + c3 * y1[3];
+        rows0[r] += c0 * e0 + c1 * e1 + c2 * e2 + c3 * e3;
+        rows1[r] += c0 * f0 + c1 * f1 + c2 * f2 + c3 * f3;
     }
-    w0[0] = d00;
-    w0[1] = d01;
-    w0[2] = d02;
-    w0[3] = d03;
-    w1[0] = d10;
-    w1[1] = d11;
-    w1[2] = d12;
-    w1[3] = d13;
+    w0[0] += d00;
+    w0[1] += d01;
+    w0[2] += d02;
+    w0[3] += d03;
+    w1[0] += d10;
+    w1[1] += d11;
+    w1[2] += d12;
+    w1[3] += d13;
 }
 
 void PentadiagonalReduction::multiplyColumn(const double *__restrict a, const double *__restrict u0,
