@@ -7,6 +7,10 @@ benchmark:
 	OMP_NUM_THREADS=2 mpiexec -n 4 build-lp64/benchmarks/benchmark_solver --impl penta --n 10000 --repeat 3
 	OMP_NUM_THREADS=2 mpiexec -n 4 build-lp64/benchmarks/benchmark_solver --impl reference --n 10000 --repeat 3
 
+benchmark10k:
+	I_MPI_PIN_CELL=core KMP_AFFINITY=compact,0,1 OMP_NUM_THREADS=2 mpiexec -n 4 ./build-ilp64/benchmarks/benchmark_solver --n 10000 --check --check-samples 16 --penta-eigensolver dc --log-timings --bandwidth
+	I_MPI_PIN_CELL=core KMP_AFFINITY=compact,0,1 OMP_NUM_THREADS=2 mpiexec -n 4 ./build-ilp64/benchmarks/benchmark_solver --n 10000 --check --check-samples 16 --penta-eigensolver bii --log-timings --bandwidth
+
 config-lp64:
 	CXX=icpx FC=ifx cmake -S . -B build-lp64 -DEIGENEXA_ARCH=NATIVE -DMPI_CXX_COMPILER=mpiicpx -DMPI_Fortran_COMPILER=mpiifx
 
