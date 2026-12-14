@@ -93,33 +93,6 @@ void eigenexa_reference_scaling(int n, double *a, int lda, double *sigma);
 /// @brief Releases the reference's resources (eigen_free and what it leaves behind).
 void eigenexa_reference_free();
 
-// ---- Parts of the reference's back-transformation (C++, src/trbakwy4/) ----
-// Called directly; they need the reference's state from eigen_init
-// (eigenexa_reference_init). 1-based indices.
-
-/**
- * @brief The reference's back-transformation eigen_common_trbakwy: Z := Q Z
- *        with the reflectors that its reduction left in A and its beta (the
- *        second half of e), which it normalises in place. nvec = n here.
- */
-void eigen_common_trbakwy_dbl(int n, int nvec, const double *a, int nma0, double *z, int nmz0, double *beta,
-                              int m0, int iblk);
-
-/**
- * @brief Allocates the reference's gather buffer trbk_buf (@p size doubles);
- *        trbakwy_datacast_dbl needs blockSize * ldv of them.
- */
-void trbakwy_alloc_buffer(int size);
-
-/**
- * @brief The reference's trbakwy_datacast: gathers the block of reflectors
- *        of global columns i .. i + m - 1 (1-based) into @p v (leading
- *        dimension @p nm) on every process of the grid row; also zeroes
- *        ss[0 .. iloopEnd * m + 65542).
- */
-void trbakwy_datacast_dbl(int iloopEnd, int m, int i, const double *a, int nma, double *v, int nm, double *ss,
-                          int iblk);
-
 // ---- Index helpers and the row-to-column redistribution of the reduction ----
 // They need the reference's state from eigen_init. 1-based indices.
 
@@ -162,32 +135,6 @@ void comm_datacast_dbl2(double *urY, double *uiY, double *urX, double *uiX, doub
  * @param blockSize  Block size of the reduction (m_forward).
  */
 void eigenexa_reference_prd(int n, double *a, int lda, double *d, double *e, int lde, int blockSize);
-
-// ---- The parts of the pentadiagonal reduction (eigen_prd_body, src/eigen_prd.F) ----
-// For a driver that mirrors eigen_prd_body; they need the reference's state
-// from eigen_init. Arguments as in the reference: 1-based i and iBase,
-// leading dimensions nm (A and the panel w) and nv (u_x, u_y, v_x, v_y);
-// a column k of a buffer is passed as the address of its first element.
-// computeU, au, computeV and common2update must be called by all threads of
-// the OpenMP parallel region, the others by one thread (as in eigen_prd_body).
-// c is the 2 x 2 matrix shared by compute_u and compute_v.
-
-void eigenexa_reference_prd_init(double *a, int nm, int n, double *d, double *e, int ne, double *uT, double *vT,
-                                 int nv);
-void eigenexa_reference_prd_panel_load(double *a, double *w, int nm, double *dT, double *ux, double *uy,
-                                       double *vx, double *vy, int nv, int m, int iBase, int iBlock);
-void eigenexa_reference_prd_compute_u(double *w, int nm, double *ux, double *uy, int nv, double *uT, double *vT,
-                                      int i, double *c, double *e, int ne);
-void eigenexa_reference_prd_au(double *a, int nm, double *ux, double *uy, double *vx, int nv, double *uT,
-                               double *vT, double *dT, int i, int iBase, int m);
-void eigenexa_reference_prd_compute_v(double *ux, double *vx, double *vy, int nv, double *uT, double *vT,
-                                      double *c, int i, int iBase, int m);
-void eigenexa_reference_prd_local_2update(double *w, int nm, double *ux, double *uy, double *vx, double *vy,
-                                          int nv, int iBase, int i);
-void eigenexa_reference_prd_panel_store(double *a, double *w, int nm, double *dT, int m, int iBase);
-void eigenexa_reference_common_2update(double *a, int nm, double *ux, double *uy, double *vx, double *vy, int nv,
-                                       int m, int iBase);
-void eigenexa_reference_prd_final(double *a, int nm, int n, double *d, double *e, int ne, double *uT);
 
 // ---- The parts of the divide-and-conquer (eigen_dcx, src/dcx.F and the files it calls) ----
 // For a driver that mirrors eigen_dcx, my_pdsxedc, my_pdlaed0 and my_pdlaed1;

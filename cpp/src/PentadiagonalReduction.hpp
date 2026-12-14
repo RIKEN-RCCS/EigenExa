@@ -56,7 +56,7 @@ class ProcessGrid;
 /// Pentadiagonal reduction for one matrix size; owns its workspace.
 class PentadiagonalReduction
 {
-protected:
+private:
     /// Half-bandwidth of T: the reflectors come in pairs (the reference's MBAND).
     static constexpr Index kHalfBandwidth = 2;
 
@@ -339,7 +339,6 @@ protected:
      */
     void updateTrailingMatrix(double *a, Index lda, Index base, Index width);
 
-private:
     /// C12: u0 counts as dependent on u1 if the second pass leaves it below this fraction of its squared norm.
     static constexpr double kDependence = 0.5;
 
@@ -408,8 +407,7 @@ private:
      * The timer of the parts in the current reduce(): each part laps it at
      * its end, a compute part (m_timings.multiply, .trailing, .panel)
      * before each MPI call, m_timings.communication after it, so that the
-     * four add up to reduce(). Disabled outside reduce() (a part called
-     * alone, as by the lockstep test, measures nothing).
+     * four add up to reduce(). Disabled outside reduce().
      */
     Timer m_timer{false};
 

@@ -344,7 +344,8 @@ bisection and inverse iteration, the name of its two halves, beside
   `orderFromLetter` convert between `GridOrder` and the reference's 'C' /
   'R'. A test that needs internals of a unit derives from it, and the unit
   declares those members `protected` instead of `private` (`MPI`,
-  `Scaling`, `BackTransformation`, `PentadiagonalReduction`): no friend
+  `Scaling`; `BackTransformation` and `PentadiagonalReduction` until
+  their lockstep tests went, optimisation.md roadmap item 8): no friend
   classes, no public "for testing" functions. `protected` only on demand
   (Q11): `private` still says that nobody else uses a member.
 - No test code in the library (Kon, step 4.3 review): no members,
@@ -1184,6 +1185,12 @@ created.
 4. **Per stage:** while porting, the C++ stage and the Fortran stage get
    identical inputs and their outputs are compared. The rest of the pipeline
    stays Fortran (strangler approach, see section 5).
+   Since the optimisation (optimisation.md, P6, roadmap item 8) a stage
+   whose arithmetic has changed is tested by its invariants instead: the
+   reduction and the back-transformation by `test_reduction_invariants`
+   on the lockstep tests' grid set (`eigenexa_add_grid_test`, P7); their
+   lockstep tests and the shim routines only these used are gone. The
+   D&C's lockstep test stays while its arithmetic is unchanged.
 5. **Performance:** per-stage timings of C++ vs Fortran on the same machine,
    same `n`, same `p`, same threads.
 6. **Reference and ILP64:** the reference uses the LP64 MKL libraries, and
@@ -1208,8 +1215,8 @@ created.
      and no benchmarks;
    - Kon runs the complete CTest suite on Linux, and on macOS the
      `quicktest` target of `cpp/Makefile.macos` (the default there: CTest
-     without the reduction's lockstep runs on 4 or more processes, which
-     starve on the Mac), and reports back: for each failing test its full
+     without the grid-set runs on 4 or more processes, which starve on
+     the Mac), and reports back: for each failing test its full
      output (at least the first `FAILED:` lines); when the delivery note
      asks for them, the summary lines of named passing tests (e.g.
      `ctest -V -R <pattern> | grep "<summary prefix>"`), whose numbers the

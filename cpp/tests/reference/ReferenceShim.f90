@@ -16,13 +16,6 @@ module eigenexa_reference_shim
     use eigen_blacs_mod, only : eigen_blacs_exit
     use eigen_scaling_mod, only : eigen_scaling
     use eigen_prd_mod, only : eigen_prd
-    use eigen_prd_t8_mod, only : eigen_prd_init, eigen_prd_final
-    use eigen_prd_t7_mod, only : eigen_prd_panel_load, eigen_prd_panel_store
-    use eigen_prd_t4x_mod, only : eigen_prd_compute_u
-    use eigen_prd_t2_mod, only : eigen_prd_au
-    use eigen_prd_t6_3_mod, only : eigen_prd_compute_v
-    use eigen_prd_t5_mod, only : eigen_prd_local_2update
-    use eigen_t1_mod, only : eigen_common_2update
     use eigen_blacs_mod, only : eigen_get_blacs_context
     use my_pdlaedz_mod, only : my_pdlaedz
     use my_pdlaed2_mod, only : my_pdlaed2
@@ -191,83 +184,6 @@ contains
         real(c_double), intent(out) :: e(*)
         call eigen_prd(int(n), a, int(lda), d, e, int(lde), int(block_size))
     end subroutine reference_prd
-
-    ! ---- The parts of the pentadiagonal reduction (eigen_prd_body, src/eigen_prd.F) ----
-    ! For a driver that mirrors eigen_prd_body (tests/test_pentadiagonal_reduction.cpp).
-    ! Arguments as in the reference (1-based i, i_base); arrays are passed by
-    ! their first element, so a column k of w is passed as the address of w(1, k).
-    ! compute_u, au, compute_v and common_2update must be called by all
-    ! threads of the parallel region, the others by one.
-
-    !> eigen_prd_init(a, nm, n, d, e, ne, u_t, v_t, nv).
-    subroutine reference_prd_init(a, nm, n, d, e, ne, u_t, v_t, nv) bind(C, name="eigenexa_reference_prd_init")
-        integer(c_int), value, intent(in) :: nm, n, ne, nv
-        real(c_double), intent(inout) :: a(nm, *), d(*), e(ne, *), u_t(*), v_t(*)
-        call eigen_prd_init(a, int(nm), int(n), d, e, int(ne), u_t, v_t, int(nv))
-    end subroutine reference_prd_init
-
-    !> eigen_prd_panel_load(a, w, nm, d_t, u_x, u_y, v_x, v_y, nv, m, i_base, i_block).
-    subroutine reference_prd_panel_load(a, w, nm, d_t, u_x, u_y, v_x, v_y, nv, m, i_base, i_block) &
-            bind(C, name="eigenexa_reference_prd_panel_load")
-        integer(c_int), value, intent(in) :: nm, nv, m, i_base, i_block
-        real(c_double), intent(inout) :: a(nm, *), w(nm, *), d_t(*)
-        real(c_double), intent(inout) :: u_x(nv, *), u_y(nv, *), v_x(nv, *), v_y(nv, *)
-        call eigen_prd_panel_load(a, w, int(nm), d_t, u_x, u_y, v_x, v_y, int(nv), int(m), int(i_base), int(i_block))
-    end subroutine reference_prd_panel_load
-
-    !> eigen_prd_compute_u(w(1, k), nm, u_x(1, k), u_y(1, k), nv, u_t, v_t, i, c, e, ne).
-    subroutine reference_prd_compute_u(w, nm, u_x, u_y, nv, u_t, v_t, i, c, e, ne) &
-            bind(C, name="eigenexa_reference_prd_compute_u")
-        integer(c_int), value, intent(in) :: nm, nv, i, ne
-        real(c_double), intent(inout) :: w(nm, *), u_x(nv, *), u_y(nv, *), u_t(*), v_t(*), c(2, 2), e(ne, *)
-        call eigen_prd_compute_u(w, int(nm), u_x, u_y, int(nv), u_t, v_t, int(i), c, e, int(ne))
-    end subroutine reference_prd_compute_u
-
-    !> eigen_prd_au(a, nm, u_x(1, k), u_y(1, k), v_x(1, k), nv, u_t, v_t, d_t, i, i_base, m).
-    subroutine reference_prd_au(a, nm, u_x, u_y, v_x, nv, u_t, v_t, d_t, i, i_base, m) &
-            bind(C, name="eigenexa_reference_prd_au")
-        integer(c_int), value, intent(in) :: nm, nv, i, i_base, m
-        real(c_double), intent(inout) :: a(nm, *), u_x(nv, *), u_y(nv, *), v_x(nv, *), u_t(*), v_t(nv, *), d_t(*)
-        call eigen_prd_au(a, int(nm), u_x, u_y, v_x, int(nv), u_t, v_t, d_t, int(i), int(i_base), int(m))
-    end subroutine reference_prd_au
-
-    !> eigen_prd_compute_v(u_x, v_x, v_y, nv, u_t, v_t, c, i, i_base, m).
-    subroutine reference_prd_compute_v(u_x, v_x, v_y, nv, u_t, v_t, c, i, i_base, m) &
-            bind(C, name="eigenexa_reference_prd_compute_v")
-        integer(c_int), value, intent(in) :: nv, i, i_base, m
-        real(c_double), intent(inout) :: u_x(nv, *), v_x(nv, *), v_y(nv, *), u_t(4, *), v_t(*), c(2, 2)
-        call eigen_prd_compute_v(u_x, v_x, v_y, int(nv), u_t, v_t, c, int(i), int(i_base), int(m))
-    end subroutine reference_prd_compute_v
-
-    !> eigen_prd_local_2update(w, nm, u_x, u_y, v_x, v_y, nv, i_base, i).
-    subroutine reference_prd_local_2update(w, nm, u_x, u_y, v_x, v_y, nv, i_base, i) &
-            bind(C, name="eigenexa_reference_prd_local_2update")
-        integer(c_int), value, intent(in) :: nm, nv, i_base, i
-        real(c_double), intent(inout) :: w(nm, *), u_x(nv, *), u_y(nv, *), v_x(nv, *), v_y(nv, *)
-        call eigen_prd_local_2update(w, int(nm), u_x, u_y, v_x, v_y, int(nv), int(i_base), int(i))
-    end subroutine reference_prd_local_2update
-
-    !> eigen_prd_panel_store(a, w, nm, d_t, m, i_base).
-    subroutine reference_prd_panel_store(a, w, nm, d_t, m, i_base) bind(C, name="eigenexa_reference_prd_panel_store")
-        integer(c_int), value, intent(in) :: nm, m, i_base
-        real(c_double), intent(inout) :: a(nm, *), w(nm, *), d_t(*)
-        call eigen_prd_panel_store(a, w, int(nm), d_t, int(m), int(i_base))
-    end subroutine reference_prd_panel_store
-
-    !> eigen_common_2update(a, nm, u_x, u_y, v_x, v_y, nv, m, i_base).
-    subroutine reference_common_2update(a, nm, u_x, u_y, v_x, v_y, nv, m, i_base) &
-            bind(C, name="eigenexa_reference_common_2update")
-        integer(c_int), value, intent(in) :: nm, nv, m, i_base
-        real(c_double), intent(inout) :: a(nm, *), u_x(nv, *), u_y(nv, *), v_x(nv, *), v_y(nv, *)
-        call eigen_common_2update(a, int(nm), u_x, u_y, v_x, v_y, int(nv), int(m), int(i_base))
-    end subroutine reference_common_2update
-
-    !> eigen_prd_final(a, nm, n, d, e, ne, u_t).
-    subroutine reference_prd_final(a, nm, n, d, e, ne, u_t) bind(C, name="eigenexa_reference_prd_final")
-        integer(c_int), value, intent(in) :: nm, n, ne
-        real(c_double), intent(inout) :: a(nm, *), d(*), e(ne, *), u_t(*)
-        call eigen_prd_final(a, int(nm), int(n), d, e, int(ne), u_t)
-    end subroutine reference_prd_final
 
     ! ---- The parts of the divide-and-conquer (eigen_dcx, src/dcx.F and the files it calls) ----
     ! For a driver that mirrors eigen_dcx, my_pdsxedc, my_pdlaed0 and my_pdlaed1

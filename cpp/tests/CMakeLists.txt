@@ -31,8 +31,8 @@ endfunction()
 # matrices with known eigenvalues (support/KnownSpectrum.hpp), pentadiagonal
 # test matrices (support/TestBands.hpp),
 # accuracy measures (support/Verification.hpp), command lines and raw files
-# (support/CommandLine.hpp, support/RawFile.hpp), where the reference sums by
-# hand (support/ReferenceSums.hpp), digests of results (support/Digest.hpp),
+# (support/CommandLine.hpp, support/RawFile.hpp), digests of results
+# (support/Digest.hpp),
 # arrays mapped on first touch and the peak resident memory
 # (support/LargeArray.hpp, support/ResidentMemory.hpp).
 # Tests may use library-internal headers from ../src (e.g. Lapack.hpp,
@@ -45,7 +45,6 @@ add_library(eigenexa_test_support STATIC
     support/LargeArray.cpp
     support/RawFile.cpp
     support/TestBands.cpp
-    support/ReferenceSums.cpp
     support/ResidentMemory.cpp
     support/TestMatrix.cpp
     support/Verification.cpp)
@@ -212,17 +211,46 @@ add_test(NAME penta_solver_families.np6.threads2
 set_tests_properties(penta_solver_families.np6.threads2 PROPERTIES
     PROCESSORS 12 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 1200)
 
+#[[
+eigenexa_add_grid_test(<name> <target>)
+
+Registers <target> as <name>.np<processes>.threads<threads> on every grid
+shape up to 20 processes that differs in a way the stages care about (1 x p
+grids, rows dividing cols or not, 3 or more grid rows), each with 1, 2 and 3
+OpenMP threads: the D&C's lockstep test (the reference's results depend on
+the number of threads) and the mathematical tests of the stages
+(optimisation.md, P7). The larger runs oversubscribe a workstation
+(20 processes x 3 threads), hence OMP_WAIT_POLICY=passive and the longer
+timeouts (and, with Open MPI, --oversubscribe: EIGENEXA_TEST_OVERSUBSCRIBE).
+]]
+function(eigenexa_add_grid_test name target)
+    foreach(np IN ITEMS 1 2 3 4 5 6 8 10 12 20)
+        foreach(threads IN ITEMS 1 2 3)
+            set(_name ${name}.np${np}.threads${threads})
+            math(EXPR _processors "${np} * ${threads}")
+            if(_processors GREATER 12)
+                set(_timeout 1800)
+            else()
+                set(_timeout 600)
+            endif()
+            add_test(NAME ${_name}
+                     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                             ${MPIEXEC_PREFLAGS} $<TARGET_FILE:${target}> ${MPIEXEC_POSTFLAGS})
+            set_tests_properties(${_name} PROPERTIES
+                PROCESSORS ${_processors}
+                ENVIRONMENT "OMP_NUM_THREADS=${threads};OMP_WAIT_POLICY=passive"
+                TIMEOUT ${_timeout})
+        endforeach()
+    endforeach()
+endfunction()
+
 # --- The reduction and the back-transformation by their invariants, without
-# the reference (optimisation.md, 5.1, P4, step A0.1d). Also on a 2 x 3 grid
-# with 2 threads per process.
+# the reference (optimisation.md, 5.1, P4, step A0.1d), on the grid set of
+# eigenexa_add_grid_test (P7; in place of the lockstep tests of both stages,
+# roadmap item 8).
 add_executable(test_reduction_invariants test_reduction_invariants.cpp)
 target_link_libraries(test_reduction_invariants PRIVATE eigenexa_test_support)
-eigenexa_add_mpi_test(reduction_invariants test_reduction_invariants)
-add_test(NAME reduction_invariants.np6.threads2
-         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
-                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_reduction_invariants> ${MPIEXEC_POSTFLAGS})
-set_tests_properties(reduction_invariants.np6.threads2 PROPERTIES
-    PROCESSORS 12 ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 1200)
+eigenexa_add_grid_test(reduction_invariants test_reduction_invariants)
 
 # --- Digests of results, to compare builds bit for bit (support/Digest.hpp; step 6.2).
 # --- The integer width of the linked libraries (src/IntegerWidth.hpp; D32).
@@ -365,30 +393,6 @@ if(NOT EIGENEXA_ILP64)
         "DivideAndConquer: Q's local array \\(addressed by PBLAS\\) = [0-9]+ does not fit into the 32-bit integers")
 endif()
 
-# --- Back-transformation (src/BackTransformation.hpp; roadmap phase 3):
-# bit for bit the reference's eigen_common_trbakwy, with 1 and 2 threads.
-# Passive waiting: with more threads than cores (4 x 2 on 2 cores), spinning
-# threads slowed the run down about 300 times; the results do not depend on it.
-if(EIGENEXA_WITH_REFERENCE)
-    add_executable(test_back_transformation test_back_transformation.cpp)
-    target_link_libraries(test_back_transformation PRIVATE eigenexa_test_support eigenexa_reference_shim)
-    eigenexa_add_mpi_test(back_transformation test_back_transformation)
-    foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
-        add_test(NAME back_transformation_threads.np${np}
-                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
-                         ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_back_transformation> ${MPIEXEC_POSTFLAGS})
-        set_tests_properties(back_transformation_threads.np${np} PROPERTIES
-            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=2;OMP_WAIT_POLICY=passive" TIMEOUT 300)
-    endforeach()
-    # A 1 x 5 grid: the reference gathers blocks of reflectors with
-    # MPI_Allgatherv there (more than 4 grid columns, block size not divisible).
-    add_test(NAME back_transformation.np5
-             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 5
-                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_back_transformation> ${MPIEXEC_POSTFLAGS})
-    set_tests_properties(back_transformation.np5 PROPERTIES
-        PROCESSORS 5 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
-endif()
-
 # --- Scaling stage (src/Scaling.hpp; roadmap phase 2): identical to the
 # reference's eigen_scaling.
 add_executable(test_scaling test_scaling.cpp)
@@ -417,52 +421,13 @@ add_test(NAME vector_redistribution.np6
 set_tests_properties(vector_redistribution.np6 PROPERTIES
     PROCESSORS 6 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_WAIT_POLICY=passive" TIMEOUT 300)
 
-#[[
-eigenexa_add_lockstep_test(<name> <target>)
-
-Registers the lockstep test <target> as <name>.np<processes>.threads<threads>
-on every grid shape up to 20 processes that differs in a way the stages care
-about (1 x p grids, rows dividing cols or not, 3 or more grid rows), each with
-1, 2 and 3 OpenMP threads (the reference's results depend on the number of
-threads). The larger runs oversubscribe a workstation (20 processes x 3
-threads), hence OMP_WAIT_POLICY=passive and the longer timeouts (and, with
-Open MPI, --oversubscribe: EIGENEXA_TEST_OVERSUBSCRIBE).
-]]
-function(eigenexa_add_lockstep_test name target)
-    foreach(np IN ITEMS 1 2 3 4 5 6 8 10 12 20)
-        foreach(threads IN ITEMS 1 2 3)
-            set(_name ${name}.np${np}.threads${threads})
-            math(EXPR _processors "${np} * ${threads}")
-            if(_processors GREATER 12)
-                set(_timeout 1800)
-            else()
-                set(_timeout 600)
-            endif()
-            add_test(NAME ${_name}
-                     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
-                             ${MPIEXEC_PREFLAGS} $<TARGET_FILE:${target}> ${MPIEXEC_POSTFLAGS})
-            set_tests_properties(${_name} PROPERTIES
-                PROCESSORS ${_processors}
-                ENVIRONMENT "OMP_NUM_THREADS=${threads};OMP_WAIT_POLICY=passive"
-                TIMEOUT ${_timeout})
-        endforeach()
-    endforeach()
-endfunction()
-
-# --- Pentadiagonal reduction (src/PentadiagonalReduction.hpp; roadmap phase 4):
-# lockstep with the reference's eigen_prd, driven part by part.
-if(EIGENEXA_WITH_REFERENCE)
-    add_executable(test_pentadiagonal_reduction test_pentadiagonal_reduction.cpp)
-    target_link_libraries(test_pentadiagonal_reduction PRIVATE eigenexa_test_support eigenexa_reference_shim)
-    eigenexa_add_lockstep_test(pentadiagonal_reduction test_pentadiagonal_reduction)
-endif()
 
 # --- Divide-and-conquer (roadmap phase 5): lockstep with the reference's
 # eigen_dcx, driven part by part.
 if(EIGENEXA_WITH_REFERENCE)
     add_executable(test_divide_and_conquer test_divide_and_conquer.cpp)
     target_link_libraries(test_divide_and_conquer PRIVATE eigenexa_test_support eigenexa_reference_shim)
-    eigenexa_add_lockstep_test(divide_and_conquer test_divide_and_conquer)
+    eigenexa_add_grid_test(divide_and_conquer test_divide_and_conquer)
 endif()
 
 # --- The reference's binary-tree reductions (src/TreeReduction.hpp; roadmap

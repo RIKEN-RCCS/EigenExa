@@ -60,7 +60,7 @@ class ProcessGrid;
 /// Back-transformation of the eigenvectors for one matrix size; owns its workspace.
 class BackTransformation
 {
-protected:
+private:
     /// Largest block size (the reference's nsm).
     static constexpr Index kMaxBlockSize = 256;
 
