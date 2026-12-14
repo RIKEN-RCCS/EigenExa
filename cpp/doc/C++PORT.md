@@ -1396,7 +1396,11 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
   unroll factors 1 .. 16); `ld`, `colCapacity` identical to
   `eigen_get_matdims0` for n = 1 .. 3000 and larger n, block sizes 32 .. 256,
   on grids 1x1, 1x2, 2x2; index mapping consistent for grids up to 4x4; a
-  layout far beyond 2^31 elements.
+  layout far beyond 2^31 elements. *Changed by the optimisation*
+  (optimisation.md, C9b): `colCapacity()` also covers the D&C's Q with its
+  padded leading dimension (`src/QLayout.hpp`), so it exceeds `ny` for
+  some n (at most by the padding's 64 rows of Q); `test_reference_layout`
+  checks that maximum.
 - 1.4 *(done)* MPI wrappers with 64-bit counts
   (`src/MPI.hpp`, class `EigenExa::MPI`): `barrier`, `bcast`,
   `allreduce`, `allreduceInPlace`, `send`, `recv`, `isend`, `irecv` (with a
@@ -2488,7 +2492,8 @@ the suites (section 3, item 8).
   definitions. `DivideAndConquer` (src/DivideAndConquer.hpp): the
   skeleton, constructed for n and the caller's ldz: Q's row and column
   distributions (block size min(64, n), source 0), its local rows and
-  columns, leading dimension (`m_ldq`, the reference's lddz) and storage
+  columns, leading dimension (`m_ldq`, the reference's lddz; padded since
+  optimisation.md C9b, `src/QLayout.hpp`) and storage
   columns (lddw), its ScaLAPACK descriptor on the `ProcessGrid`'s BLACS
   context (D25), and the workspace with the reference's sizes (`m_work`,
   `m_iwork`; the integers as `Index`; the sizes may change with the

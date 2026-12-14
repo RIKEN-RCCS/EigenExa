@@ -253,6 +253,7 @@ add_library(EigenExaPenta
     src/PentaSolver.cpp
     src/PentadiagonalReduction.cpp
     src/ProcessGrid.cpp
+    src/QLayout.cpp
     src/Scaling.cpp
     src/TreeReduction.cpp
     src/VectorRedistribution.cpp

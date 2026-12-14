@@ -10,7 +10,8 @@
  *    eigen_get_matdims0 (mode 'O') on the current process grid, for
  *    n = 1 .. 3000, a set of larger n, and back-transformation block sizes
  *    32, 64, 128 (default) and 256 — wherever the reference does not refuse n
- *    because of its 32-bit limit.
+ *    because of its 32-bit limit; except that colCapacity() is larger where
+ *    the D&C's padded Q needs more (QLayout, optimisation.md C9b).
  * Also reports how often the public eigen_get_matdims (which adds the FS
  * solver's requirement) differs from eigen_get_matdims0 (information only).
  * Returns 0 on every rank if all checks pass.
@@ -18,11 +19,14 @@
 #include "CachePadding.hpp"
 #include "Checks.hpp"
 #include "EigenExa/LocalLayout.hpp"
+#include "Math.hpp"
 #include "ProcessGrid.hpp"
+#include "QLayout.hpp"
 #include "Reference.hpp"
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <initializer_list>
 #include <string>
@@ -81,7 +85,7 @@ int main(int argc, char **argv)
             sizes.push_back(n);
         }
 
-        long compared = 0, refused = 0, fsDiffers = 0;
+        long compared = 0, refused = 0, fsDiffers = 0, grownForQ = 0;
         for (const int mBackward : {32, 64, 128, 256})
         {
             for (const int n : sizes)
@@ -95,7 +99,14 @@ int main(int argc, char **argv)
                 }
                 ++compared;
                 const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), mBackward);
-                Checks::check(layout.ld() == nx && layout.colCapacity() == ny,
+                // Where the D&C's padded Q (optimisation.md, C9b) needs more, the capacity covers it.
+                const Index qColumns = Math::ceilDiv(QLayout::size(n, grid.rows(), grid.cols()), Index{nx});
+                const Index capacity = std::max(Index{ny}, qColumns);
+                if (capacity > ny)
+                {
+                    ++grownForQ;
+                }
+                Checks::check(layout.ld() == nx && layout.colCapacity() == capacity,
                               "n = " + std::to_string(n) + ", mb = " + std::to_string(mBackward) +
                                   ": (ld, colCapacity) = (" + std::to_string(layout.ld()) + ", " +
                                   std::to_string(layout.colCapacity()) + "), reference (" + std::to_string(nx) + ", " +
@@ -114,9 +125,10 @@ int main(int argc, char **argv)
         }
         if (rank == 0)
         {
-            std::printf("grid %d x %d: %ld layouts compared, %ld refused by the reference (32-bit limit); "
+            std::printf("grid %d x %d: %ld layouts compared, %ld refused by the reference (32-bit limit), "
+                        "%ld with a larger capacity for the D&C's padded Q; "
                         "eigen_get_matdims differs from eigen_get_matdims0 for %ld of %zu sizes (mb = 128)\n",
-                        grid.rows(), grid.cols(), compared, refused, fsDiffers, sizes.size());
+                        grid.rows(), grid.cols(), compared, refused, grownForQ, fsDiffers, sizes.size());
         }
     }
     eigenexa_reference_free();

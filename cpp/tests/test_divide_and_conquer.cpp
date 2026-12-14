@@ -17,13 +17,16 @@
  * (doc/C++PORT.md, phase 5).
  *
  * Checks (steps 5.0 to 5.9, 6.3):
- *  - the driver's eigenvalues, its Z (the whole local array, padding
- *    included) and its info equal those of eigen_dcx called as a whole
+ *  - the driver's eigenvalues, its Z (the local part; until
+ *    optimisation.md C9b the whole local array, padding included) and its
+ *    info equal those of eigen_dcx called as a whole
  *    (eigenexa_reference_dcx), bit for bit;
  *  - the port's layout of Q (block size, local rows and columns, leading
  *    dimension, storage columns), its descriptor (but its BLACS context)
  *    and its workspace sizes equal the reference's (but the term ldz nx of
- *    lwork, step 6.3);
+ *    lwork, step 6.3); since C9b the driver runs on the port's padded
+ *    leading dimension of Q, at least the reference's lddz, so the rest of
+ *    Z's array (where Q was) differs from eigen_dcx's;
  *  - scaleT (my_pdsxedc's scaling): the norm, d and e;
  *  - the subproblem tree (my_pdlaed0's IWORK after its prefix sums);
  *  - tear (my_pdlaed0's tearing): d and e;
@@ -869,8 +872,12 @@ private:
         const int nb = std::min(kLeafSize, n);
         const int np = numroc_(&n, &nb, &m_myrow, &zero, &m_nprow);
         const int nq = numroc_(&n, &nb, &m_mycol, &zero, &m_npcol);
-        int lddz = (n - 1) / m_nprow + 1;
-        lddz = ((lddz - 1) / nb + 1) * nb;
+        // The reference's lddz, and the port's padded one (QLayout, optimisation.md
+        // C9b), on which the reference's parts run here too (they take any lld).
+        int lddzReference = (n - 1) / m_nprow + 1;
+        lddzReference = ((lddzReference - 1) / nb + 1) * nb;
+        Checks::check(m_ldq >= lddzReference, at("Q's leading dimension below the reference's"));
+        const int lddz = static_cast<int>(m_ldq);
         int lddw = (n - 1) / m_npcol + 1;
         lddw = ((lddw - 1) / nb + 1) * nb;
         const int nx = (n - 1) / m_npcol + 1;
@@ -1008,7 +1015,8 @@ public:
         Checks::check(info == infoReference, at("info " + std::to_string(info) + ", eigen_dcx " +
                                                 std::to_string(infoReference)));
         Checks::check(Checks::sameValues(w, wReference), at("driver: eigenvalues differ from eigen_dcx's"));
-        Checks::check(Checks::sameValues(z, zReference), at("driver: Z differs from eigen_dcx's"));
+        Checks::check(Checks::sameValues(withLocalPart(zReference.data(), z), z),
+                      at("driver: Z's local part differs from eigen_dcx's"));
         return m_times;
     }
 

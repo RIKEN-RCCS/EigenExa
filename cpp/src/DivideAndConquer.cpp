@@ -1204,12 +1204,12 @@ void DivideAndConquer::redistribute(double *z)
 
 Index DivideAndConquer::qLeadingDimension(const ProcessGrid &grid, Index n)
 {
-    return Math::roundUp(Math::ceilDiv(n, grid.rows()), blockSizeFor(n));
+    return QLayout::leadingDimension(n, grid.rows());
 }
 
 Index DivideAndConquer::qColumnCount(const ProcessGrid &grid, Index n)
 {
-    return Math::roundUp(Math::ceilDiv(n, grid.cols()), blockSizeFor(n));
+    return QLayout::columnCount(n, grid.cols());
 }
 
 void DivideAndConquer::checkIntegerLimits(const ProcessGrid &grid, Index n)

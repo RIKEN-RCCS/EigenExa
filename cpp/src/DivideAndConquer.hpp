@@ -38,6 +38,7 @@
 #include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
 #include "Lapack.hpp"
+#include "QLayout.hpp"
 #include "Timer.hpp"
 
 #include <algorithm>
@@ -59,7 +60,7 @@ protected:
     static constexpr Index kHalfBandwidth = 2;
 
     /// Block size of Q and size of the leaves (the reference's eigen_NB).
-    static constexpr Index kLeafSize = 64;
+    static constexpr Index kLeafSize = QLayout::kBlockSize;
 
 public:
     /**
@@ -90,9 +91,9 @@ public:
 
 protected:
     /// Block size of Q for n x n matrices: min(kLeafSize, n) (the reference's nb).
-    static Index blockSizeFor(Index n) { return std::min(kLeafSize, n); }
+    static Index blockSizeFor(Index n) { return QLayout::blockSize(n); }
 
-    /// Leading dimension of Q: ceil(n / rows) rounded up to a multiple of the block size (lddz).
+    /// Leading dimension of Q: the reference's lddz, padded (QLayout::leadingDimension, step C9b).
     static Index qLeadingDimension(const ProcessGrid &grid, Index n);
 
     /// Storage columns of Q: ceil(n / cols) rounded up to a multiple of the block size (lddw).

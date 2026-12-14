@@ -6,6 +6,7 @@
 
 #include "CachePadding.hpp"
 #include "Math.hpp"
+#include "QLayout.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -53,7 +54,10 @@ LocalLayout::LocalLayout(Index n, int gridRows, int gridCols, int myGridRow, int
     const Index blockSize = std::max(backTransformBlockSize, kMinimumBlockSize);
     const Index rowsNeeded = std::max(workspaceExtent(n, gridRows, blockSize), m_ld);
     const Index colsNeeded = workspaceExtent(n, gridCols, blockSize);
-    m_colCapacity = Math::ceilDiv(rowsNeeded * colsNeeded, m_ld);
+    // The D&C keeps Q in the same memory; with its padded leading dimension
+    // (QLayout, optimisation.md C9b) Q can need a little more than that.
+    const Index doublesNeeded = std::max(rowsNeeded * colsNeeded, QLayout::size(n, gridRows, gridCols));
+    m_colCapacity = Math::ceilDiv(doublesNeeded, m_ld);
 
     // Own diagonal elements.
     m_diagonalPeriod = std::lcm(Index{gridRows}, Index{gridCols});
