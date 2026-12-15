@@ -206,10 +206,13 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
                   comm, 1);
     }
     checkThreads();
-    // The integers of the linked libraries (LP64), before any work: the
-    // leading dimensions, and the stage with the largest arrays addressed
-    // by them, the divide-and-conquer (steps 6.0, 6.4).
+    // The integers of the linked libraries (LP64), before any work: n (B&II's
+    // block path and the D&C pass it to LAPACK), the leading dimensions, and
+    // the stage with the largest arrays addressed by them, the
+    // divide-and-conquer (steps 6.0, 6.4; S13a3: every other size passed to
+    // BLAS, LAPACK or ScaLAPACK is at most n or a leading dimension).
     const bool bisectAndInvIter = m_options.pentaEigensolver == PentaEigensolver::BisectAndInvIter;
+    Lapack::toInt(n, "PentaSolver::solve: n", comm);
     Lapack::toInt(lda, "PentaSolver::solve: lda", comm);
     Lapack::toInt(ldz, "PentaSolver::solve: ldz", comm);
     if (!bisectAndInvIter)

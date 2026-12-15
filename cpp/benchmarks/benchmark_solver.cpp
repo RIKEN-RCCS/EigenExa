@@ -26,7 +26,9 @@
  *   --mf, --mb       block sizes of reduction / back-transformation; default 48, 128
  *   --repeat         number of timed solves (A is refilled before each); default 1
  *   --check          compute residual and orthogonality (support/Verification.hpp)
- *                    and fail if they exceed the tolerances
+ *                    and fail if they exceed the tolerances; with LP64 libraries
+ *                    (without --check-samples) the local arrays must have
+ *                    fewer than 2^31 elements (PBLAS), checked at the start
  *   --check-samples  with --check: estimate both from K random vectors, O(K n^2),
  *                    instead of computing them with PDGEMM, O(n^3) and slow for
  *                    large n (step 6.4); default 0 (computed)
@@ -125,6 +127,7 @@
 #include "EigenExa/Log.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "KnownSpectrum.hpp"
+#include "Lapack.hpp"
 #include "ProcessGrid.hpp"
 #include "RawFile.hpp"
 #include "ResidentMemory.hpp"
@@ -625,6 +628,14 @@ public:
             gridRows = solver.gridRows();
             gridCols = solver.gridCols();
             const Index ld = solver.ld();
+            // --check without samples: PBLAS addresses the local arrays (Verification) in Lapack::Int; an LP64
+            // build fails here, not after the solve (S13a3).
+            if (o.check && o.checkSamples == 0)
+            {
+                Lapack::toInt(ld * solver.colCapacity(),
+                              kProgram + " --check: a local array (addressed by PBLAS; --check-samples avoids it)",
+                              MPI_COMM_WORLD);
+            }
             const std::size_t localSize = static_cast<std::size_t>(ld * solver.colCapacity());
             std::vector<double> a(localSize);
             std::vector<double> z(localSize);

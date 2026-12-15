@@ -135,5 +135,16 @@ foreach(eigensolver IN ITEMS dc bii)
         PROCESSORS 1 TIMEOUT 60 PASS_REGULAR_EXPRESSION "limit_mib=5120.0 fits=0")
 endforeach()
 
+# LP64: --check without samples needs local arrays below 2^31 elements
+# (PBLAS); checked before anything is allocated (S13a3).
+if(NOT EIGENEXA_ILP64)
+    add_test(NAME benchmark_check_lp64_limit
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS} --n 46400 --check)
+    set_tests_properties(benchmark_check_lp64_limit PROPERTIES
+        PROCESSORS 1 TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1"
+        PASS_REGULAR_EXPRESSION "FAIL: benchmark_solver --check: a local array \\(addressed by PBLAS; --check-samples avoids it\\) = [0-9]+ does not fit into the 32-bit integers")
+endif()
+
 # MKL_CBWR for every test of this directory (EIGENEXA_TEST_MKL_CBWR); last.
 eigenexa_set_test_environment()

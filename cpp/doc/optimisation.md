@@ -4605,7 +4605,9 @@ for every input. The old S11 (large groups in Z) is no longer needed
   - *The square grid.* Kon's production code demands it, so every run
     uses one: p = q^2 processes of t threads, e.g. one Intel node (64
     cores) 16 x 4 or 64 x 1; 6 AMD nodes (576 cores) 144 x 4; 20 AMD
-    nodes 900 x 2 (1800 of the 1920 cores) or 400 x 4 (1600). Kon picks.
+    nodes 900 x 2 (1800 of the 1920 cores) or 400 x 4 (1600). Kon picks:
+    400 x 4 (Q40: B&II does not fit as 900 x 2; four threads per process
+    also give BLAS more threads).
   - *Queues* (Kon, Q39): `dev_cpu_il` (Intel, 8 nodes of 64 cores and
     249600 MiB, 30 minutes) for the small runs; `cpu` (AMD, 96 cores and
     380000 MiB per node, 72 hours) for the large ones. The two
@@ -4674,8 +4676,9 @@ for every input. The old S11 (large groups in Z) is no longer needed
        exchange buffers), their peak, and, with `--memory-per-process
        GIB`, whether it fits. The stages give their workspace sizes as
        static functions (as `QLayout`).
-       *Step S13a2 (for Kon's review).* A new public function (please
-       check the API): `static PentaSolver::MemoryEstimate
+       *Step S13a2 (done: Kon's review OK, the tests pass on macOS and
+       Varuna, 2026-12-15; the code stays as it is, Q40, Q41).* A new
+       public function: `static PentaSolver::MemoryEstimate
        PentaSolver::memoryEstimate(n, processes, threads, options)`,
        the estimate of the process with the largest peak, in bytes, by
        part: `matrices` (A, Z), `eigenvalues`, `band` (d, e and the
@@ -4744,6 +4747,50 @@ for every input. The old S11 (large groups in Z) is no longer needed
        2^31). Where a limit can be exceeded, a check at the start, as
        the D&C's `checkIntegerLimits`, so that the job stops at once
        with a message.
+       *Step S13a3 (for Kon's review).* The audit, over `src/`:
+       - *MPI.* Every message goes through `MPI` (`MPI.hpp`, D6): 64-bit
+         counts and displacements, the MPI-4 large-count functions or
+         chunks of 2^28 elements; no other MPI call takes a count (the
+         rest create and free communicators). The largest messages at
+         n = 575000 on 400 processes: the D&C's redistribution (a local
+         block, 8.3e8 doubles, above the chunk limit: large count or
+         chunks), B&II's rounds (at most 256 n = 1.5e8). Nothing to do.
+       - *Message tags.* `TreeReduction` (the D&C's sums and products)
+         tags with the receiver's rank in the grid, as the reference;
+         MPI guarantees tags up to 32767 only. New: the D&C's
+         `checkIntegerLimits` compares p - 1 with `MPI_TAG_UB` (the
+         sandbox's Open MPI: 2^31 - 1, so not testable here; were an
+         MPI's bound below p - 1, the D&C now stops at once with a
+         message, before the reduction). The other point-to-point
+         messages (the D&C's column exchanges) use one fixed tag; B&II,
+         the reduction and the back-transformation use collectives only.
+       - *BLAS, LAPACK, ScaLAPACK.* Every integer argument of the
+         reduction, the back-transformation and B&II is at most n, a
+         local dimension, the block size or a leading dimension (`lda`,
+         `ldz`, and the stages' own `ldv`, all at most about ld), all
+         converted with `Lapack::toInt` or bounded by those that are;
+         offsets into arrays are computed in `Index` and passed as
+         pointers. The one product of two dimensions is PBLAS's
+         addressing of the D&C's local Q (`checkIntegerLimits`, step
+         6.0). New: `PentaSolver::solve` checks n itself up front
+         (B&II's block path passes the block's rows to `dgeqrf`; before,
+         that was checked only there). B&II has no other LP64 limit: an
+         LP64 build serves it at any size the memory allows.
+       - *Where LP64 ends* (the D&C's local Q, 2^31 elements; by
+         `QLayout`): n = 575000 needs p >= 196 (p = 144: 2.30e9),
+         n = 1000000 needs p >= 484 (p = 400: 2.51e9) on square grids.
+         S13d's 400 x 4 at n = 575000: 8.3e8, so LP64 would do even for
+         the D&C; ILP64 is needed only for the D&C below those p.
+       - *`int` in the code.* The remaining `static_cast<int>` are ranks,
+         grid coordinates and step counts; nothing derived from n.
+       - *The benchmark.* `--check` without `--check-samples` runs
+         `pdgemm` on A and Z, whose local arrays PBLAS addresses in
+         `Lapack::Int`: with LP64 libraries and a local array of 2^31
+         elements or more it now fails at the start (before allocating),
+         suggesting `--check-samples`; test `benchmark_check_lp64_limit`
+         (n = 46400 on one process, LP64 builds only).
+       - Unchanged: the test support's `Verification` (its `Lapack::Int
+         m = n` narrows only for n >= 2^31).
   - **S13b** (workstation, Kon): the crossover at small n, for the
     documentation of the choice. n = 1000 .. 10000 (step 1000), both
     stages, the test matrix and two spectra (`--spectrum cluster_1e-10`,
@@ -4765,7 +4812,8 @@ for every input. The old S11 (large groups in Z) is no longer needed
   - **S13d** (`cpu`, AMD; one submission each, after S13c):
     1. a step up: n = 200000 on 6 nodes (576 cores), both stages, plus
        B&II at 300000; N1 (MKL against AOCL) here;
-    2. the goal: n = 575000 with B&II on 20 nodes, `--check` with a few
+    2. the goal: n = 575000 with B&II on 20 nodes as 400 x 4 (Q40),
+       `--check` with a few
        samples, after `--dryrun` says it fits; then 250000 and 350000
        on the same nodes, for Kon's table.
     From each run: the stage times against the model above, the
@@ -4778,6 +4826,21 @@ for every input. The old S11 (large groups in Z) is no longer needed
 
 ## 7. Open questions
 
+## 8. Resolved questions
+
+- **Q41** The D&C's `m_work`: allocated with the reference's size,
+  about 4 local blocks (6.4.3 and its comment in `DivideAndConquer.hpp`:
+  about 2.3 used, the rest never touched, so never resident). The
+  estimate counts it whole, as the heap test measures allocations; on a
+  system without overcommit it is also what the job needs. (a) Keep it
+  so (a bound, the safe side), or (b) report the touched part as well
+  (needs a careful bound of the merges', the sort's and the
+  redistribution's offsets), or (c) allocate only that (a D&C change,
+  then (a) is exact again). The D&C does not fit S13d either way; my
+  preference is (a) now and (c) only if the D&C stays (S13's decision).
+  Kon (2026-12-15): (a); a job should not rely on overcommit. If the
+  workspace shrinks, then as (c), a real fix of the D&C's logic; not a
+  priority now.
 - **Q40** B&II's round buffers at scale (found by S13a2's estimate).
   Each process computes up to `kRoundShare kExchangeBatch` = 128
   vectors of a round (plus one item) and holds them twice (computed and
@@ -4792,20 +4855,9 @@ for every input. The old S11 (large groups in Z) is no longer needed
   so the rounds double from about 10 to about 20: one alltoallv each,
   negligible against the vectors' minutes), and pack in place where an
   item's rows go to one process. The estimate follows. Alternatively
-  keep the constants and run 400 x 4. Kon?
-- **Q41** The D&C's `m_work`: allocated with the reference's size,
-  about 4 local blocks (6.4.3 and its comment in `DivideAndConquer.hpp`:
-  about 2.3 used, the rest never touched, so never resident). The
-  estimate counts it whole, as the heap test measures allocations; on a
-  system without overcommit it is also what the job needs. (a) Keep it
-  so (a bound, the safe side), or (b) report the touched part as well
-  (needs a careful bound of the merges', the sort's and the
-  redistribution's offsets), or (c) allocate only that (a D&C change,
-  then (a) is exact again). The D&C does not fit S13d either way; my
-  preference is (a) now and (c) only if the D&C stays (S13's decision).
-
-## 8. Resolved questions
-
+  keep the constants and run 400 x 4. Kon (2026-12-15): keep the code
+  and run 400 x 4, which may even be better than 900 x 2: more threads
+  per process for BLAS. S13d uses 400 x 4.
 - **Q39** The cluster's limits (S13). Kon: `cpu_il` (Intel, 64 cores
   and 249600 MiB per node, 72 hours), `cpu` (AMD, 96 cores and 380000
   MiB per node, 72 hours), both with enough nodes for 1920 cores;

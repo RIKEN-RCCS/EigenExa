@@ -589,6 +589,9 @@ public:
      *        lld) in Lapack::Int, so that it must have fewer than 2^31
      *        elements (step 6.0). Every other size the stage passes to BLAS,
      *        LAPACK or ScaLAPACK is at most n or Q's leading dimension.
+     *        Also the message tags of TreeReduction, the receivers' ranks
+     *        in the grid, against the MPI's MPI_TAG_UB (at least 32767 by
+     *        the standard; S13a3).
      *        The constructor checks it; PentaSolver::solve checks it before
      *        the solve starts, so that an LP64 build fails at once instead
      *        of after the reduction (step 6.4). Collective over the grid.

@@ -4,6 +4,7 @@
  */
 #include "DivideAndConquer.hpp"
 
+#include "EigenExa/Log.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
@@ -1248,6 +1249,18 @@ void DivideAndConquer::checkIntegerLimits(const ProcessGrid &grid, Index n)
     // PBLAS addresses Q's local array, and Q2's and U's (smaller), as
     // a + (i + j * lld) in Lapack::Int.
     Lapack::toInt(ldq * qColumnCount(grid, n), "DivideAndConquer: Q's local array (addressed by PBLAS)", comm);
+    // TreeReduction tags its messages with the receiver's rank in the grid
+    // (as the reference); MPI guarantees tags up to 32767 only (S13a3).
+    int *tagUpperBound = nullptr;
+    int found = 0;
+    MPI_Comm_get_attr(comm, MPI_TAG_UB, &tagUpperBound, &found);
+    if (found != 0 && grid.size() - 1 > *tagUpperBound)
+    {
+        Log::fail("DivideAndConquer: " + std::to_string(grid.size()) +
+                      " processes need message tags up to " + std::to_string(grid.size() - 1) +
+                      ", above this MPI's MPI_TAG_UB = " + std::to_string(*tagUpperBound),
+                  comm, 1);
+    }
 }
 
 std::string DivideAndConquer::DeflationStatistics::describe() const
