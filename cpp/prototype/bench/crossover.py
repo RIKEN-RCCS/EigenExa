@@ -16,7 +16,8 @@ The plan's shorter sweep (about 20 minutes): --matrices test cluster_1e-10 rank_
     run      calls benchmark_solver for every n, matrix and method (in this
              order, so that both methods of a pair run close in time) and
              appends the output to a log; a log that already has a run is
-             continued after it (a sweep can be stopped and resumed)
+             continued after it (a sweep can be stopped and resumed); a
+             failed accuracy check does not stop it (analyse marks the run)
     analyse  one table per matrix: the times of both methods (total and
              the stage of T), their ratio, accuracy, peak memory and B&II's
              paths; then the crossover: the smallest n from which B&II is
@@ -41,6 +42,9 @@ METHODS = ["dc", "bii"]
 # Below this n every solve is repeated (the time is the fastest repeat): the solves take well under a second there.
 REPEAT_BELOW = 5000
 REPEATS = 3
+
+# benchmark_solver's tolerance of the residual and the orthogonality (--check).
+CHECK_TOLERANCE = 1e-12
 
 
 def runs_wanted(args):
@@ -84,9 +88,12 @@ def run(args):
             line = next((l for l in result.stdout.splitlines() if l.startswith("RESULT ")), None)
             total = re.search(r" time=([0-9.eE+-]+)", line).group(1) if line else "failed"
             print(f"[{i + 1}/{len(todo)}] n = {n} {matrix} {method}: {total} s", flush=True)
-            if result.returncode != 0:
+            if line is None:
                 print(result.stdout[-2000:], result.stderr[-2000:], sep="\n", file=sys.stderr)
                 sys.exit(f"crossover: the benchmark failed at n = {n}, {matrix}, {method}")
+            if result.returncode != 0:
+                # A failed accuracy check: the times still count; analyse marks the run.
+                print(f"    the accuracy check failed (exit code {result.returncode}); see the log", flush=True)
 
 
 def parse(path):
@@ -142,13 +149,17 @@ def analyse(args):
         for n in ns:
             dc = by[(n, matrix, "dc")]
             bii = by[(n, matrix, "bii")]
+            mark = "  check FAILED: " + ", ".join(
+                name for name, r in (("D&C", dc), ("B&II", bii))
+                if max(r["residual"], r["orthogonality"]) > CHECK_TOLERANCE) if any(
+                max(r["residual"], r["orthogonality"]) > CHECK_TOLERANCE for r in (dc, bii)) else ""
             error = lambda r: f"{r['eigenvalue_error']:.1e}" if "eigenvalue_error" in r else "-"
             print(f"{n:>6} {dc['time']:>8.3f} {bii['time']:>8.3f} {bii['time'] / dc['time']:>6.2f} | "
                   f"{dc['penta_eigenproblem']:>7.3f} {bii['penta_eigenproblem']:>7.3f} "
                   f"{bii['penta_eigenproblem'] / dc['penta_eigenproblem']:>6.2f} | "
                   f"{dc['orthogonality']:>9.1e} {bii['orthogonality']:>9.1e} {error(dc):>10} {error(bii):>11} | "
                   f"{dc['peak_rss_mib']:>8.1f} {bii['peak_rss_mib']:>8.1f} | "
-                  f"{bii.get('bits212', 0):>7} {bii.get('net', 0):>5} {bii.get('block', 0):>5}")
+                  f"{bii.get('bits212', 0):>7} {bii.get('net', 0):>5} {bii.get('block', 0):>5}{mark}")
         faster = [by[(n, matrix, "bii")]["time"] < by[(n, matrix, "dc")]["time"] for n in ns]
         crossover = None
         for i in range(len(ns) - 1, -1, -1):

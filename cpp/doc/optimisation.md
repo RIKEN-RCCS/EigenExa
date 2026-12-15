@@ -4825,6 +4825,34 @@ for every input. The old S11 (large groups in Z) is no longer needed
       with n. At n = 575000 on 1600 cores the worst case would add about
       575000^2 x 9 us / 1600 = 31 minutes to a solve of about 5 hours.
       The sweep shows where the two meet on the workstation.
+    - *Found by the sweep (Varuna, 2026-12-15): the D&C's accuracy depends
+      on MKL's code path.* cluster_1e-10, n = 1000, 2 x 2 grid, 2 threads,
+      `--check-samples 16`, without `MKL_CBWR` (residual / orthogonality
+      / eigenvalue error; each configuration the same bits run after run):
+
+      | variant | residual | orthogonality | eigenvalue error |
+      |---|---|---|---|
+      | one solve | 2.7e-15 | 1.2e-16 | 8.9e-16 |
+      | `--repeat 2` or `3` | 1.5e-09 | 1.0e-09 | 1.3e-10 |
+      | `--repeat 3 --log-timings` | 1.0e-13 | 1.1e-12 | 2.6e-14 |
+      | the same, `MKL_ENABLE_INSTRUCTIONS=AVX2` | 7.3e-09 | 8.2e-09 | 5.9e-13 |
+      | the same, one thread | 3.6e-14 | 2.4e-13 | 4.3e-15 |
+      | the same, `MKL_CBWR=COMPATIBLE` (also `,STRICT`) | 2.8e-15 | 1.3e-16 | 6.7e-16 |
+      | B&II, `--repeat 3 --log-timings` | 2.2e-15 | 5.8e-17 | 8.9e-16 |
+
+      Nothing in the solver reads memory it did not write (in the
+      sandbox: Z, w and the D&C's workspace filled with NaN before each
+      solve, `MALLOC_PERTURB_`: the same bits); the sandbox's reference
+      LAPACK is accurate in every variant. What changes between the
+      variants is the heap, so the alignment of the arrays the D&C hands
+      to MKL, and MKL chooses its code path by it (the reason for
+      `MKL_CBWR`). The eigenvalues are wrong too, so the fault is where
+      they are computed: most likely MKL's `dlaed4` (the secular equation;
+      here 100 poles 2e-12 apart, terms of about 1e12 that cancel), not
+      yet proven (Q42). Why the tests never showed it: every CTest test
+      runs with `MKL_CBWR=COMPATIBLE` (`EIGENEXA_TEST_MKL_CBWR`, for the
+      bit-for-bit comparisons with the reference), the one setting that
+      hides it. B&II calls no `dlaed4` and is accurate in every variant.
   - **S13c** (`dev_cpu_il`, one job per run, each under 30 minutes;
     times by the model with about 300 GB/s per Intel node):
     1. n = 50000 on 1 node, both stages (about 10 minutes each), with
@@ -4854,6 +4882,27 @@ for every input. The old S11 (large groups in Z) is no longer needed
     baseline; C4, C8, C10 for the communication, as the runs show).
 
 ## 7. Open questions
+
+- **Q42** The D&C and MKL (S13b's finding). Proposed, for Kon:
+  1. *Pin it down:* the benchmark with Netlib's `dlaed4` (with `dlaed5`,
+     `dlaed6`) linked in ahead of MKL's, the failing variants again: if
+     they become accurate, MKL's `dlaed4` is the culprit (a report to
+     Intel, with a reproducer of the secular problem).
+  2. *The reference:* the same variants with `--impl reference` (the
+     Fortran EigenExa calls `dlaed4` the same way; ScaLAPACK's
+     `pdsyevd` too): whether every user of EigenExa with MKL has lived
+     with this.
+  3. *The tests:* the accuracy tests with known spectra also without
+     `MKL_CBWR` and with the heap shifted (a few repeats, as here), so
+     that the suite sees what users get.
+  4. *If the D&C stays (S13's decision):* our own `dlaed4` (a C++ port
+     of Netlib's `dlaed4`, `dlaed5`, `dlaed6`, about 600 lines of
+     Fortran; the same bits everywhere, no dependence on the library's
+     code path), or at least the documented requirement of
+     `MKL_CBWR=COMPATIBLE` for the D&C. B&II stays the default either
+     way (Q36); this strengthens it.
+  5. *S13b itself:* the sweep as it runs now (no `MKL_CBWR`, what users
+     get; failed checks marked, the times still valid).
 
 ## 8. Resolved questions
 
