@@ -4796,6 +4796,35 @@ for every input. The old S11 (large groups in Z) is no longer needed
     stages, the test matrix and two spectra (`--spectrum cluster_1e-10`,
     `rank_5`: the D&C's deflation against B&II's 212-bit path), pinned.
     About 20 minutes.
+    *Step S13b (Kon runs it).* `prototype/bench/crossover.py`: `run`
+    calls `benchmark_solver` for every n, matrix and method (both methods
+    of a pair one after the other), with `--log-timings --check
+    --check-samples 16`, the fastest of 3 repeats below n = 5000, and
+    appends to a log (a stopped sweep resumes after its last run);
+    `analyse` prints per matrix the totals and the times of T of both
+    methods, their ratios, orthogonality, the eigenvalue error, peak RSS
+    and B&II's paths, and the crossover (the smallest n from which B&II
+    is faster at every larger n of the sweep).
+    - *A change to the plan, for Kon:* cluster_1e-10 and rank_5 do not
+      reach B&II's dear paths (all its eigenvalues separated; rank_5
+      splits T into about n blocks), so they show only the D&C's
+      deflation. The sweep adds cluster_1e-14 (a tenth of the vectors on
+      the 212-bit path), double (every vector a pair of the block path)
+      and degenerate (B&II's worst case: every vector on the 212-bit
+      path while the D&C deflates almost everything; S12, Kon's run at
+      n = 10000: 145 s against 0.93 s). In the sandbox (2 processes of
+      one thread, n = 1000, totals D&C / B&II): test 0.87 / 0.86,
+      cluster 1e-10 0.91 / 0.89, rank 5 0.45 / 0.44, cluster 1e-14
+      0.91 / 1.02, double 0.76 / 0.79, degenerate 0.48 / 4.42 (T 0.035
+      / 3.97 s). About 35 minutes on the workstation by S12's times; the
+      plan's three matrices alone (`--matrices test cluster_1e-10
+      rank_5`) about 12.
+    - Why degenerate still matters for the choice of the default: B&II's
+      extra cost there is the 212-bit path, O(n^2) work (about 9 us per
+      row and vector, Q32), while the solve is O(n^3); its share shrinks
+      with n. At n = 575000 on 1600 cores the worst case would add about
+      575000^2 x 9 us / 1600 = 31 minutes to a solve of about 5 hours.
+      The sweep shows where the two meet on the workstation.
   - **S13c** (`dev_cpu_il`, one job per run, each under 30 minutes;
     times by the model with about 300 GB/s per Intel node):
     1. n = 50000 on 1 node, both stages (about 10 minutes each), with
