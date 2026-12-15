@@ -56,6 +56,7 @@ namespace EigenExa
 {
 
 class ProcessGrid;
+struct GridPlace;
 
 /// Back-transformation of the eigenvectors for one matrix size; owns its workspace.
 class BackTransformation
@@ -152,6 +153,9 @@ private:
      */
     Index blockLeadingDimension() const;
 
+    /// The same for a layout's leading dimension @p ld (for workspaceBytes()).
+    static Index blockLeadingDimension(Index ld);
+
     /**
      * @brief Part 3, first step: gathers the block of reflectors of global
      *        columns first .. first + blockSize - 1 into every process of
@@ -191,6 +195,14 @@ public:
      *                      (timings(); Options::logTimings).
      */
     BackTransformation(const ProcessGrid &grid, Index n, Index blockSize, Index halfBandwidth, bool timed);
+
+    /**
+     * @brief The bytes this process's back-transformation of n x n matrices
+     *        on @p grid allocates, without A and Z
+     *        (PentaSolver::memoryEstimate, S13a2); the gathered block for
+     *        its largest local rows. Not the MPI's and the BLAS's memory.
+     */
+    static std::size_t workspaceBytes(const GridPlace &grid, Index n, Index blockSize, Index halfBandwidth);
 
     /**
      * @brief Z := Q Z. Collective over the grid.

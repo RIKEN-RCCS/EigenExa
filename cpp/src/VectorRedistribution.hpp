@@ -39,6 +39,7 @@ namespace EigenExa
 {
 
 class ProcessGrid;
+struct GridPlace;
 
 /// Row-to-column redistribution of pairs of vectors, for lengths up to a maximum; owns its buffers.
 class VectorRedistribution
@@ -75,6 +76,9 @@ public:
      *        elements on @p grid (which must outlive this object).
      */
     VectorRedistribution(const ProcessGrid &grid, Index maxLength);
+
+    /// The bytes it allocates for vectors of up to @p maxLength (a bound: m_send counted always).
+    static std::size_t workspaceBytes(const GridPlace &grid, Index maxLength);
 
     VectorRedistribution(const VectorRedistribution &) = delete;
     VectorRedistribution &operator=(const VectorRedistribution &) = delete;

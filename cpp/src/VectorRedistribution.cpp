@@ -41,6 +41,13 @@ VectorRedistribution::VectorRedistribution(const ProcessGrid &grid, Index maxLen
     m_receive.resize(static_cast<std::size_t>(2 * Math::ceilDiv(maxLength, grid.cols())));
 }
 
+std::size_t VectorRedistribution::workspaceBytes(const GridPlace &grid, Index maxLength)
+{
+    const Index period = std::lcm(Index{grid.rows}, Index{grid.cols});
+    const Index doubles = 2 * Math::ceilDiv(maxLength, period) + 2 * Math::ceilDiv(maxLength, grid.cols);
+    return sizeof(double) * static_cast<std::size_t>(doubles) + 3 * sizeof(Index) * static_cast<std::size_t>(grid.rows);
+}
+
 Index VectorRedistribution::sharedCount(std::size_t row, Index length) const
 {
     const Index first = m_firstShared[row];

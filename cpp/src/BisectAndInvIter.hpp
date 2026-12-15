@@ -313,6 +313,7 @@ namespace EigenExa
 {
 
 class ProcessGrid;
+struct GridPlace;
 
 /// Bisection and inverse iteration (B&II) for one matrix size: route P.
 class BisectAndInvIter
@@ -912,6 +913,21 @@ public:
      *               (timings(); Options::logTimings).
      */
     BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed);
+
+    /**
+     * @brief An estimate of the bytes this process's stage for n x n
+     *        matrices on @p grid allocates (PentaSolver::memoryEstimate,
+     *        S13a2): a bound of its parts that do not depend on the input
+     *        (see the file comment's "Memory per process") under two
+     *        assumptions: the largest item is a group of the block path
+     *        (kBlockPathCap vectors within kBlockBudget; a larger sub-group
+     *        of the net adds its vectors, Q30), and every thread computes
+     *        the dearest item at once. The isolations count for every
+     *        position. Not the MPI's, the BLAS's and LAPACK's own memory,
+     *        and not the check of the nets in debug builds (checkNets()).
+     * @param threads The OpenMP threads per process.
+     */
+    static std::size_t workspaceBytes(const GridPlace &grid, Index n, int threads);
 
     BisectAndInvIter(const BisectAndInvIter &) = delete;
     BisectAndInvIter &operator=(const BisectAndInvIter &) = delete;

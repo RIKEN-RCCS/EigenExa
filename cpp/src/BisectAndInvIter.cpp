@@ -33,6 +33,50 @@ BisectAndInvIter::BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed)
     // nop.
 }
 
+std::size_t BisectAndInvIter::workspaceBytes(const GridPlace &grid, Index n, int threads)
+{
+    constexpr std::size_t kDouble = sizeof(double);
+    constexpr std::size_t kDD = sizeof(DoubleDouble);
+    constexpr std::size_t kQD = sizeof(QuadDouble);
+    const auto size = static_cast<std::size_t>(n);
+    const auto processes = static_cast<std::size_t>(grid.size());
+    const auto threadCount = static_cast<std::size_t>(threads);
+    const auto localRows = static_cast<std::size_t>(rowsIn(0, n, grid.myRow, grid.rows));
+    const auto rowsPerProcess = static_cast<std::size_t>(Math::ceilDiv(n, Index{grid.rows}));
+
+    // The arrays of every position (on every process): m_d, m_e, m_f, m_lower, m_upper, m_w; m_column, m_runs,
+    // m_blocks; the items of plan() and their rounds (assign(), itemsOf); the isolations (as if every position
+    // took the 212-bit path); order() and arrange(): their permutations and the moves.
+    const std::size_t positions = size * (6 * kDouble + sizeof(Index) + sizeof(Run) + sizeof(Block) + sizeof(Item) +
+                                          sizeof(int) + 2 * sizeof(Index) + sizeof(Isolation) + 6 * sizeof(Index) +
+                                          sizeof(Move) + 1);
+    // Per thread, the dearest path's vectors and factors: a separated eigenvalue (double-double factors, x and y),
+    // the 212-bit path (quad-double factors, x and y, the double-double residual), a sub-group of the net
+    // (quad-double factors, kNetBlock quad-double vectors and y), and a group of the block path (V, its factors in
+    // double-double, x and y in double-double, r; H and LAPACK's work are small).
+    const auto blockColumns = static_cast<std::size_t>(std::clamp<double>(
+        std::floor(kBlockBudget / static_cast<double>(kDouble * std::max<std::size_t>(size, 1))), 1.0,
+        static_cast<double>(std::min(kBlockPathCap, std::max<Index>(n, 1)))));
+    const std::size_t separatedBytes = size * (7 * kDD + 2 * kDD);
+    const std::size_t bits212Bytes = size * (7 * kQD + 2 * kQD + kDD);
+    const std::size_t netBytes = size * (7 * kQD + static_cast<std::size_t>(kNetBlock) * kQD + kQD);
+    const std::size_t blockBytes = size * (blockColumns * kDouble + 7 * kDD + 2 * kDD + kDouble) +
+                                   blockColumns * blockColumns * kDouble * 2;
+    const std::size_t perThread = std::max({separatedBytes, bits212Bytes, netBytes, blockBytes});
+    // The rounds' buffers (step 4): this process's vectors (their block rows) and the packed send buffer, each at
+    // most kRoundShare kExchangeBatch vectors plus the largest item; the receive buffer, this grid column's share
+    // of a round's vectors (p kExchangeBatch plus the largest item), its local rows.
+    const std::size_t largestItem = std::min(static_cast<std::size_t>(kBlockPathCap), size);
+    const std::size_t ownVectors = static_cast<std::size_t>(kRoundShare * kExchangeBatch) + largestItem;
+    const std::size_t roundVectors = processes * static_cast<std::size_t>(kExchangeBatch) + largestItem;
+    const std::size_t columnShare = (roundVectors + static_cast<std::size_t>(grid.cols) - 1) /
+                                    static_cast<std::size_t>(grid.cols);
+    const std::size_t roundBytes = kDouble * (2 * ownVectors * size + columnShare * rowsPerProcess);
+    // The moves of step 6: two buffers of kExchangeBatch local columns and two held columns.
+    const std::size_t moveBytes = kDouble * (2 * static_cast<std::size_t>(kExchangeBatch) + 2) * localRows;
+    return positions + threadCount * perThread + roundBytes + moveBytes;
+}
+
 BisectAndInvIter::Interval BisectAndInvIter::startInterval(const PentadiagonalBand &band)
 {
     const Index n = band.n;

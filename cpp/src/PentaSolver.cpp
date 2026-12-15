@@ -18,6 +18,7 @@
 
 #include <omp.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -59,6 +60,72 @@ LocalLayout PentaSolver::layout(Index n) const
 {
     return LocalLayout(n, m_grid->rows(), m_grid->cols(), m_grid->myRow(), m_grid->myCol(),
                        m_options.backTransformBlockSize);
+}
+
+std::size_t PentaSolver::MemoryEstimate::solver() const
+{
+    return band + std::max({reduction, pentaEigenproblem, backTransformation});
+}
+
+std::size_t PentaSolver::MemoryEstimate::peak() const
+{
+    return matrices + eigenvalues + solver();
+}
+
+PentaSolver::MemoryEstimate PentaSolver::memoryEstimateAt(Index n, const GridPlace &place, int threads,
+                                                          const Options &options)
+{
+    MemoryEstimate estimate;
+    if (n == 0)
+    {
+        return estimate;
+    }
+    constexpr std::size_t kDouble = sizeof(double);
+    const LocalLayout local(n, place.rows, place.cols, place.myRow, place.myCol, options.backTransformBlockSize);
+    estimate.matrices = 2 * kDouble * static_cast<std::size_t>(local.localSize());
+    estimate.eigenvalues = kDouble * static_cast<std::size_t>(n);
+    // As solve(): d (n), e and the shifted e (2 lde each).
+    estimate.band = kDouble * static_cast<std::size_t>(n + 4 * Math::roundUp(n, 4));
+    estimate.reduction = PentadiagonalReduction::workspaceBytes(place, n, options.reductionBlockSize);
+    if (options.pentaEigensolver == PentaEigensolver::BisectAndInvIter)
+    {
+        estimate.pentaEigenproblem = BisectAndInvIter::workspaceBytes(place, n, threads);
+        estimate.inputDependent = true;
+    }
+    else
+    {
+        estimate.pentaEigenproblem = DivideAndConquer::workspaceBytes(place, n, threads);
+    }
+    estimate.backTransformation =
+        BackTransformation::workspaceBytes(place, n, options.backTransformBlockSize, kHalfBandwidth);
+    return estimate;
+}
+
+PentaSolver::MemoryEstimate PentaSolver::memoryEstimate(Index n, int processes, int threads, const Options &options)
+{
+    if (n < 0 || processes < 1 || threads < 1)
+    {
+        Log::fail("PentaSolver::memoryEstimate: n = " + std::to_string(n) + ", processes = " +
+                      std::to_string(processes) + ", threads = " + std::to_string(threads) +
+                      " (n >= 0 and at least one process and thread needed)",
+                  MPI_COMM_SELF, 1);
+    }
+    const int rows = ProcessGrid::rowsFor(processes);
+    const int cols = processes / rows;
+    MemoryEstimate largest;
+    for (int col = 0; col < cols; ++col)
+    {
+        for (int row = 0; row < rows; ++row)
+        {
+            const MemoryEstimate estimate =
+                memoryEstimateAt(n, {.rows = rows, .cols = cols, .myRow = row, .myCol = col}, threads, options);
+            if (estimate.peak() > largest.peak())
+            {
+                largest = estimate;
+            }
+        }
+    }
+    return largest;
 }
 
 void PentaSolver::checkThreads() const

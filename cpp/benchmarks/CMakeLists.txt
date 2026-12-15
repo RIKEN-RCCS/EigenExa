@@ -115,5 +115,25 @@ foreach(eigensolver IN ITEMS dc bii)
         PASS_REGULAR_EXPRESSION "RESULT .* bandwidth_gbs=[0-9.]+ scaling=[0-9.]+ .* red_gflops=[0-9.]+ red_trailing_gflops=[0-9.]+ red_multiply_gbs=[0-9.]+ .* bt_gflops=[0-9.]+ .*${_keys}")
 endforeach()
 
+# --dryrun: the memory estimate of a large job from one process, nothing
+# allocated (optimisation.md, S13a2); without a limit, and with one the
+# estimate exceeds (fits=0; the exit code is then 1).
+foreach(eigensolver IN ITEMS dc bii)
+    add_test(NAME penta_dryrun.${eigensolver}
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
+                     --dryrun --penta-eigensolver ${eigensolver} --n 575000 --processes 960 --threads 2)
+    set_tests_properties(penta_dryrun.${eigensolver} PROPERTIES
+        PROCESSORS 1 TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "RESULT dryrun impl=penta penta_eigensolver=${eigensolver} n=575000 p=960 grid=30x32 threads=2 .*matrices_mib=5288.3 .*peak_mib=[0-9.]+ input_dependent=[01]")
+    add_test(NAME penta_dryrun.${eigensolver}.limit
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
+                     --dryrun --penta-eigensolver ${eigensolver} --n 575000 --processes 960 --threads 2
+                     --memory-per-process 5)
+    set_tests_properties(penta_dryrun.${eigensolver}.limit PROPERTIES
+        PROCESSORS 1 TIMEOUT 60 PASS_REGULAR_EXPRESSION "limit_mib=5120.0 fits=0")
+endforeach()
+
 # MKL_CBWR for every test of this directory (EIGENEXA_TEST_MKL_CBWR); last.
 eigenexa_set_test_environment()

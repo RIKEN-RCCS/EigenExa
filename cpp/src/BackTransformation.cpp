@@ -32,6 +32,24 @@ BackTransformation::BackTransformation(const ProcessGrid &grid, Index n, Index b
     // nop.
 }
 
+std::size_t BackTransformation::workspaceBytes(const GridPlace &grid, Index n, Index blockSize, Index halfBandwidth)
+{
+    const LocalLayout layout(n, grid.rows, grid.cols, grid.myRow, grid.myCol, blockSize);
+    const Index block = std::clamp<Index>(blockSize, 1, kMaxBlockSize);
+    const Index rows = std::max<Index>(layout.localRows(), 1);
+    const Index cols = std::max<Index>(layout.localCols(), 1);
+    const Index share = Math::ceilDiv(block, Index{grid.cols}) * rows;
+    const Index ldv = blockLeadingDimension(layout.ld());
+    // The buffers of the blocks only where there are blocks (apply(): singleReflectorCount() < n).
+    const bool blocks = std::min(((n - halfBandwidth) % block) + halfBandwidth, n) < n;
+    const Index doubles = rows + cols  // m_reflector, m_products
+                          + (blocks ? share + grid.cols * share           // m_packed, m_gathered
+                                          + ldv * block + block * block   // m_block, m_s
+                                          + triangleSize(block) + layout.localCols() * block  // m_blockProducts
+                                    : 0);
+    return sizeof(double) * static_cast<std::size_t>(doubles);
+}
+
 Index BackTransformation::singleReflectorCount() const
 {
     // As the reference: for n < halfBandwidth the remainder is negative
@@ -140,8 +158,13 @@ void BackTransformation::applySingleReflector(Index column, double scale, const 
 
 Index BackTransformation::blockLeadingDimension() const
 {
+    return blockLeadingDimension(m_layout.ld());
+}
+
+Index BackTransformation::blockLeadingDimension(Index ld)
+{
     // The reference: CSTAB_get_optdim(nma, 9, 16 * 4, 16 * 6, nm), nma = lda.
-    return CachePadding::leadingDimension(m_layout.ld(), 9, 64, 96);
+    return CachePadding::leadingDimension(ld, 9, 64, 96);
 }
 
 void BackTransformation::gatherBlock(Index first, const double *a, Index lda, double *v, Index ldv)

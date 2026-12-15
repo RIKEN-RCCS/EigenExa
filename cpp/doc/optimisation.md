@@ -1,17 +1,20 @@
 # EigenExa optimisation: plan and decisions
 
 This document records the analysis, the architectural decisions and the
-roadmap for making the C++ port of EigenExa (`../EigenExa/cpp`) faster.
-It continues `../EigenExa/cpp/doc/C++PORT.md` (cited below as *PORT*),
+roadmap for making the C++ port of EigenExa (`EigenExa/cpp`) faster.
+It continues `C++PORT.md` beside it in `cpp/doc` (cited below as *PORT*),
 whose "Phase 8" lists the candidates collected during the port. The task
-is in `task.md`. Every decision is discussed with Kon before it is
+is in `optimisation-task.md`; paths below such as `prototype/` are
+relative to `cpp/` (since 2026-12-15 the document, the task and the
+prototype live in the repository, no longer in a repository of their
+own). Every decision is discussed with Kon before it is
 implemented. Status markers:
 
 - **Agreed**: discussed and accepted.
 - **Proposed**: suggested, waiting for review.
 - **Open**: needs discussion before the relevant step starts.
 
-Rules of work (from `task.md`, "Code of Conduct"): small, observable and
+Rules of work (from `optimisation-task.md`, "Code of Conduct"): small, observable and
 testable steps; Kon reviews every change and is the only one who commits;
 after 3 failed attempts to fix a step, or about 30 minutes of wall-clock
 time, Claude stops and reports; long runs go to Kon's machines.
@@ -4650,7 +4653,8 @@ for every input. The old S11 (large groups in Z) is no longer needed
     1. B&II the default (Q36): `Options::pentaEigensolver =
        BisectAndInvIter`; the D&C stays an option; the tests that rely
        on the default keep testing both stages explicitly.
-       *Step S13a1 (for Kon's review).* `PentaSolver.hpp`: the default
+       *Step S13a1 (done: Kon's review OK, the tests pass on macOS and
+       Varuna, 2026-12-15).* `PentaSolver.hpp`: the default
        and its documentation. Tests: `test_penta_solver` names the D&C
        in its cases (B&II follows each, as before) and in its
        `--log-timings` and `--lp64-limit` modes (the latter is the
@@ -4670,6 +4674,70 @@ for every input. The old S11 (large groups in Z) is no longer needed
        exchange buffers), their peak, and, with `--memory-per-process
        GIB`, whether it fits. The stages give their workspace sizes as
        static functions (as `QLayout`).
+       *Step S13a2 (for Kon's review).* A new public function (please
+       check the API): `static PentaSolver::MemoryEstimate
+       PentaSolver::memoryEstimate(n, processes, threads, options)`,
+       the estimate of the process with the largest peak, in bytes, by
+       part: `matrices` (A, Z), `eigenvalues`, `band` (d, e and the
+       shifted e, held through all stages), `reduction`,
+       `pentaEigenproblem`, `backTransformation`; `solver()` = band +
+       the largest stage, `peak()` = all; `inputDependent` with B&II.
+       Static, allocates and communicates nothing, so one process can
+       check a job of 960 (the grid is the constructor's, `rowsFor`).
+       Each stage has `static std::size_t workspaceBytes(const GridPlace
+       &, n, ...)`, next to its constructor so that the two change
+       together; `GridPlace` (new, `ProcessGrid.hpp`) is a grid
+       position without communicators (`ProcessGrid::place()`).
+       - Counted: every buffer the stage allocates (its members and the
+         largest of its transient vectors): the reduction's panel and
+         vectors with `VectorRedistribution`'s buffers and C2's panel
+         rows; the back-transformation's (its block buffers only where
+         there are blocks, n >= mb + 2); the D&C's `m_work` whole (see
+         Q41), `m_iwork`, the deflation's arrays, the leaves' `dsyevd`
+         work, the threads' Loewner factors, `TreeReduction`'s buffers,
+         `sort()` and `redistribute()`'s lists; B&II's arrays of all
+         positions (the isolations as if every position took the 212-bit
+         path), per thread its dearest path (the block path with up to
+         `kBlockPathCap` vectors within `kBlockBudget`, else the net's
+         `kNetBlock` quad-double vectors), the rounds' three buffers
+         (`kRoundShare kExchangeBatch` vectors plus the largest item,
+         taken as `kBlockPathCap`) and the moves' buffers. Not counted:
+         MPI, BLAS, LAPACK, ScaLAPACK (pdgemm's buffers), the debug
+         builds' `checkNets`.
+       - `benchmark_solver --dryrun [--processes P] [--threads T]
+         [--memory-per-process GIB]`: the table and a `RESULT dryrun`
+         line (`*_mib` keys, `input_dependent`, with a limit `limit_mib`
+         and `fits`); exit code 1 if it does not fit. Only with `--impl
+         penta`; the arrays of `--check` and `--spectrum` not counted.
+         Tests `penta_dryrun.{dc,bii}` (n = 575000, 960 x 2, from one
+         process) and `.limit` (5 GiB: `fits=0`).
+       - Test `test_memory_estimate` (`memory_estimate.np{1,2,4}`, and
+         `.np{1,4}.threads2`): replaces the global operator new and
+         delete (`HeapCounter`: bytes alive, their peak), solves the
+         test matrix at n = 1 .. 1000 and the cluster 1e-10 and pairs
+         1e-12 spectra at n = 600 with both stages, and checks the heap's
+         peak during `solve()` (maximum over the processes) <= the
+         estimate's `solver()` + 1 MiB. In the sandbox, measured /
+         estimated: the D&C 0.98 to 1.00 from n = 37 on (0.8 at n = 1);
+         B&II 0.3 to 0.7 (it is a bound: every thread on its dearest
+         path, the rounds full).
+       - *What it says for S13d* (MiB per process; the AMD node has
+         380000 MiB):
+
+         | n = 575000 | A + Z | T, B&II | T, D&C | peak B&II | per node | peak D&C | per node |
+         |---|---|---|---|---|---|---|---|
+         | 900 x 2 (45/node) | 5635 | 3914 | 11380 | 9575 | 421 GiB | 17041 | 749 GiB |
+         | 400 x 4 (20/node) | 12671 | 5109 | 25461 | 17806 | 348 GiB | 38158 | 745 GiB |
+         | 1600 x 1 (80/node) | 3193 | 3317 | 6449 | 6536 | 511 GiB | 9669 | 755 GiB |
+
+         (Node: 371 GiB.) The D&C does not fit on 20 nodes in any
+         shape, also with only its touched pages (Q41). B&II fits as
+         400 x 4 (with 23 GiB to spare for MPI and the rest), not as
+         900 x 2: its estimate there is 3.9 GiB per process, of which
+         the rounds' buffers are about 2.5 GiB, a part that grows with n but
+         not with p (Q40). At n = 50000 on one Intel node (S13c 1):
+         64 x 1 B&II 905, D&C 1817 MiB per process; 16 x 4 2886 and
+         7225: both fit.
     3. An audit of the 32-bit limits at n = 575000 and 1000000 on 400
        to 1920 processes: every MPI count (an `int`), the ScaLAPACK
        descriptors and BLAS integers (ILP64 build required: n^2 >
@@ -4709,6 +4777,32 @@ for every input. The old S11 (large groups in Z) is no longer needed
     baseline; C4, C8, C10 for the communication, as the runs show).
 
 ## 7. Open questions
+
+- **Q40** B&II's round buffers at scale (found by S13a2's estimate).
+  Each process computes up to `kRoundShare kExchangeBatch` = 128
+  vectors of a round (plus one item) and holds them twice (computed and
+  packed for the alltoallv), each with all n rows of its block: 2 x 256
+  x n doubles at worst, 1.2 to 2.4 GB at n = 575000, whatever p. Z's
+  local block is n^2 / p doubles, so the buffers are about 512 p / n
+  blocks: 0.2 of a block at n = 10000 on 4 processes, 0.8 of a
+  block on 900 processes at n = 575000, and they decide whether 900 x 2
+  fits on 20 nodes. Proposal (S13a2b, small): limit a process's vectors
+  per round by bytes, e.g. to max(threads, kRoundBudget / (8 n)) with
+  kRoundBudget about 256 MiB (at n = 575000: 58 vectors instead of 128,
+  so the rounds double from about 10 to about 20: one alltoallv each,
+  negligible against the vectors' minutes), and pack in place where an
+  item's rows go to one process. The estimate follows. Alternatively
+  keep the constants and run 400 x 4. Kon?
+- **Q41** The D&C's `m_work`: allocated with the reference's size,
+  about 4 local blocks (6.4.3 and its comment in `DivideAndConquer.hpp`:
+  about 2.3 used, the rest never touched, so never resident). The
+  estimate counts it whole, as the heap test measures allocations; on a
+  system without overcommit it is also what the job needs. (a) Keep it
+  so (a bound, the safe side), or (b) report the touched part as well
+  (needs a careful bound of the merges', the sort's and the
+  redistribution's offsets), or (c) allocate only that (a D&C change,
+  then (a) is exact again). The D&C does not fit S13d either way; my
+  preference is (a) now and (c) only if the D&C stays (S13's decision).
 
 ## 8. Resolved questions
 

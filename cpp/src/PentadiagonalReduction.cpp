@@ -27,7 +27,7 @@ PentadiagonalReduction::PentadiagonalReduction(const ProcessGrid &grid, Index n,
     m_n(n),
     m_blockSize(std::min(blockSize, n)),
     m_ldPanel(m_layout.ld()),
-    m_ldv(CachePadding::leadingDimension(Math::ceilDiv(n, grid.rows()) + 2, 6, 64, 96)),
+    m_ldv(vectorLeadingDimension(n, grid.rows())),
     m_panel(static_cast<std::size_t>(m_ldPanel * m_blockSize)),
     m_ux(static_cast<std::size_t>(m_ldv * m_blockSize)),
     m_uy(static_cast<std::size_t>(m_ldv * m_blockSize)),
@@ -40,6 +40,27 @@ PentadiagonalReduction::PentadiagonalReduction(const ProcessGrid &grid, Index n,
     m_timed(timed)
 {
     // nop.
+}
+
+Index PentadiagonalReduction::vectorLeadingDimension(Index n, int gridRows)
+{
+    return CachePadding::leadingDimension(Math::ceilDiv(n, gridRows) + 2, 6, 64, 96);
+}
+
+std::size_t PentadiagonalReduction::workspaceBytes(const GridPlace &grid, Index n, Index blockSize)
+{
+    const LocalLayout layout(n, grid.rows, grid.cols, grid.myRow, grid.myCol, blockSize);
+    const Index width = std::min(blockSize, n);
+    const Index ldv = vectorLeadingDimension(n, grid.rows);
+    const Index panels = Math::ceilDiv(layout.localCols(), kMultiplyPanel);
+    const Index doubles = layout.ld() * width          // m_panel
+                          + 4 * ldv * width            // m_ux, m_uy, m_vx, m_vy
+                          + ldv                        // m_diagonal
+                          + 2 * ldv                    // m_packed
+                          + 4 * (width + 2)            // m_updateProducts
+                          + 2 * ldv * std::max<Index>(panels, 1);  // m_panelRows
+    return sizeof(double) * static_cast<std::size_t>(doubles) + sizeof(Index) * static_cast<std::size_t>(panels) +
+           VectorRedistribution::workspaceBytes(grid, n);
 }
 
 Index PentadiagonalReduction::panelCount() const

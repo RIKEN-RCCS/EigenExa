@@ -149,6 +149,16 @@ Frobenius norm of A), with a Makefile (section 4).
   `pdgemm` calls; with B&II also its parts in `bisectAndInvIter`:
   bisection, grouping, vectors, exchange, order); measured only with
   `logTimings`, otherwise all 0.
+- `PentaSolver::memoryEstimate(n, processes, threads, options)` (static):
+  the memory a solve would take per process, in bytes, for the process
+  with the largest peak, without allocating or communicating anything, so
+  that a job can be checked before it is submitted (section 5). By part:
+  `matrices` (`A` and `Z`), `eigenvalues`, `band` (the pentadiagonal
+  matrix), and the workspaces of `reduction`, `pentaEigenproblem` and
+  `backTransformation`; `solver()` is the band plus the largest stage,
+  `peak()` everything. Not counted: the memory of MPI, BLAS, LAPACK and
+  ScaLAPACK. With B&II `inputDependent` is true: its estimate assumes that
+  no group of close eigenvalues needs more than 128 vectors at once.
 
 `EigenExa::Version::buildInfo()` (`EigenExa/Version.hpp`) describes the
 build, e.g. `EigenExa::PentaSolver 1.0.0 (ILP64)`; worth logging.
@@ -280,8 +290,12 @@ LP64 library), `linux-generic` or `macos`, then `make run` (4 processes x
   give the stages of each solve.
 - **Memory** per process: about 4 to 4.3 local blocks of `n^2 / p` doubles,
   `A` and `Z` included (e.g. 16.7 GiB per process for `n = 33000` on 2
-  processes, 65 GiB for `n = 46500` on one). Pages of the workspace that the
-  solver never touches cost no physical memory.
+  processes, 65 GiB for `n = 46500` on one), with the divide-and-conquer;
+  B&II up to two blocks less. Pages of the workspace that the solver
+  never touches cost no physical memory. `PentaSolver::memoryEstimate`
+  (section 3.2) or `benchmark_solver --dryrun` (section 8) give the
+  estimate for a job, e.g. `benchmark_solver --dryrun --n 575000
+  --processes 900 --threads 2 --memory-per-process 8` from one process.
 - **Accuracy**: relative residual `||A Z - Z diag(w)||_F / ||A||_F` about
   1e-14 and orthogonality `||Z^T Z - I||_F / n` about 1e-16, up to
   `n = 46500`.
@@ -456,7 +470,11 @@ statistics, among them the reduction's dependent pairs, C12, and the
 D&C's deflation per level of merges, N4), `--spectrum FAMILY`
 (instead of the test matrix, a matrix with known eigenvalues from the
 tests' families, e.g. `cluster_1e-14`, `double`, `degenerate`,
-`all_scales`; adds the eigenvalue error against them).
+`all_scales`; adds the eigenvalue error against them),
+`--dryrun` (no solve: the memory estimate per process by part,
+`PentaSolver::memoryEstimate`; with `--processes P` and `--threads T` for
+another job than the run's own, and `--memory-per-process GIB` to check that
+it fits: exit code 1 if not).
 `--check` computes the residual and the orthogonality with PDGEMM: about
 twice the solve for `n = 10000`, far more for large `n` (more than 2.5 hours
 for `n = 33000` on 2 processes). For large runs add `--check-samples 8`: both

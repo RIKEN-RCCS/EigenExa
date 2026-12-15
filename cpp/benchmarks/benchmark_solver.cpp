@@ -8,6 +8,8 @@
  *                    [--magnitude M] [--order C|R] [--mf M] [--mb M] [--repeat R] [--check]
  *                    [--eigenvalues FILE] [--tol-residual T] [--tol-orthogonality T]
  *                    [--check-samples K] [--digest] [--log-timings] [--bandwidth] [--spectrum FAMILY]
+ *   benchmark_solver --dryrun [--processes P] [--threads T] [--memory-per-process GIB]
+ *                    [--penta-eigensolver dc|bii] [--n N] [--mf M] [--mb M]
  *
  *   --impl           solver: PentaSolver (penta, default) or the reference's eigen_sx
  *                    (reference: only in builds with the reference, n < 2^31)
@@ -57,6 +59,21 @@
  *                    name with '_' for ' ', e.g. cluster_1e-10, rank_5,
  *                    all_scales; the reflectors from --seed); adds the largest
  *                    eigenvalue error, relative to the largest |eigenvalue|
+ *   --dryrun         solve nothing and allocate nothing: print PentaSolver's
+ *                    memory estimate (PentaSolver::memoryEstimate,
+ *                    optimisation.md S13a2) for the process with the largest
+ *                    peak, by part, and end; from one process, to check a job
+ *                    before it is submitted. Only with --impl penta; the
+ *                    arrays of --check and --spectrum are not counted.
+ *   --processes      with --dryrun: the processes of the job (default: those
+ *                    of this run)
+ *   --threads        with --dryrun: the OpenMP threads per process (default:
+ *                    those of this run)
+ *   --memory-per-process
+ *                    with --dryrun: the memory available per process, in GiB
+ *                    (e.g. a node's memory over its processes); adds
+ *                    limit_mib and fits to the summary, and the exit code is 1
+ *                    if the estimated peak exceeds it
  *
  * The last line of the output is a machine-readable summary, e.g.
  *   RESULT impl=penta n=1000 p=4 grid=2x2 threads=1 time=0.84 ... residual=... ...
@@ -95,6 +112,13 @@
  * processes together, in GB/s (24 bytes per element, as STREAM).
  * peak_rss_mib: peak resident memory of the largest process, measured right
  * after the solves (before the accuracy check).
+ *
+ * With --dryrun the summary is, e.g.,
+ *   RESULT dryrun impl=penta penta_eigensolver=bii n=575000 p=960 grid=30x32 threads=2 matrices_mib=...
+ * in MiB per process: matrices (A and Z), eigenvalues (w), band (T),
+ * reduction, penta_eigenproblem, backtransform (the stages' workspaces),
+ * solver (band plus the largest stage) and peak (all of them);
+ * input_dependent=1 with bii (PentaSolver::MemoryEstimate::inputDependent).
  */
 #include "Digest.hpp"
 #include "EigenExa/Config.hpp"
@@ -161,6 +185,10 @@ private:
         bool logTimings = false;
         bool bandwidth = false;
         std::string spectrum;  // empty: the test matrix; otherwise a key of spectrumKey()
+        bool dryrun = false;
+        int processes = 0;              // with --dryrun; 0: those of this run
+        int threads = 0;                // with --dryrun; 0: those of this run
+        double memoryPerProcessGiB = 0.0;  // with --dryrun; 0: no limit
     };
 
     /// The key of a family of known spectra on the command line: its name with '_' for ' '.
@@ -267,6 +295,22 @@ private:
             {
                 o.spectrum = argv[++i];
             }
+            else if (arg == "--dryrun")
+            {
+                o.dryrun = true;
+            }
+            else if (arg == "--processes" && hasValue)
+            {
+                o.processes = std::atoi(argv[++i]);
+            }
+            else if (arg == "--threads" && hasValue)
+            {
+                o.threads = std::atoi(argv[++i]);
+            }
+            else if (arg == "--memory-per-process" && hasValue)
+            {
+                o.memoryPerProcessGiB = std::strtod(argv[++i], nullptr);
+            }
             else
             {
                 Log::fail(kProgram + ": unknown or incomplete option: " + arg, MPI_COMM_WORLD, 2);
@@ -311,7 +355,83 @@ private:
         {
             Log::fail(kProgram + ": --impl reference: --n must be below 2^31 (32-bit Fortran)", MPI_COMM_WORLD, 2);
         }
+        if (o.dryrun && o.impl != "penta")
+        {
+            Log::fail(kProgram + ": --dryrun needs --impl penta", MPI_COMM_WORLD, 2);
+        }
+        if (!o.dryrun && (o.processes != 0 || o.threads != 0 || o.memoryPerProcessGiB != 0.0))
+        {
+            Log::fail(kProgram + ": --processes, --threads and --memory-per-process need --dryrun", MPI_COMM_WORLD, 2);
+        }
+        if (o.processes < 0 || o.threads < 0 || o.memoryPerProcessGiB < 0.0)
+        {
+            Log::fail(kProgram + ": --processes, --threads and --memory-per-process must be positive", MPI_COMM_WORLD,
+                      2);
+        }
         return o;
+    }
+
+    /// PentaSolver's options from the command line's.
+    static PentaSolver::Options pentaOptions(const Options &o)
+    {
+        PentaSolver::Options options;
+        options.reductionBlockSize = o.mForward;
+        options.backTransformBlockSize = o.mBackward;
+        options.gridOrder = EigenExa::ProcessGrid::orderFromLetter(o.order);
+        options.pentaEigensolver = o.pentaEigensolver == "bii" ? PentaSolver::PentaEigensolver::BisectAndInvIter
+                                                              : PentaSolver::PentaEigensolver::DivideAndConquer;
+        options.logTimings = o.logTimings;
+        return options;
+    }
+
+    /// --dryrun: prints the memory estimate on rank 0; returns whether it fits --memory-per-process.
+    static bool dryrun(const Options &o, int size, int rank)
+    {
+        const int processes = o.processes > 0 ? o.processes : size;
+        const int threads = o.threads > 0 ? o.threads : omp_get_max_threads();
+        const PentaSolver::MemoryEstimate estimate =
+            PentaSolver::memoryEstimate(o.n, processes, threads, pentaOptions(o));
+        const int rows = EigenExa::ProcessGrid::rowsFor(processes);
+        constexpr double kMiB = 1024.0 * 1024.0;
+        const auto mib = [](std::size_t bytes) { return static_cast<double>(bytes) / kMiB; };
+        const double limitMiB = o.memoryPerProcessGiB * 1024.0;
+        const bool fits = limitMiB == 0.0 || mib(estimate.peak()) <= limitMiB;
+        if (rank == 0)
+        {
+            std::printf("PentaSolver (%s): memory estimate for n = %lld, p = %d (grid %d x %d), %d thread(s), "
+                        "mf = %d, mb = %d; MiB per process, the process with the largest peak\n",
+                        o.pentaEigensolver.c_str(), static_cast<long long>(o.n), processes, rows, processes / rows,
+                        threads, o.mForward, o.mBackward);
+            std::printf("  A and Z (the caller's)      %12.1f\n", mib(estimate.matrices));
+            std::printf("  w (the caller's)            %12.1f\n", mib(estimate.eigenvalues));
+            std::printf("  T (all stages)              %12.1f\n", mib(estimate.band));
+            std::printf("  reduction                   %12.1f\n", mib(estimate.reduction));
+            std::printf("  eigenproblem of T           %12.1f%s\n", mib(estimate.pentaEigenproblem),
+                        estimate.inputDependent ? " (depends on the input: PentaSolver::MemoryEstimate)" : "");
+            std::printf("  back-transformation         %12.1f\n", mib(estimate.backTransformation));
+            std::printf("  solver (T + largest stage)  %12.1f\n", mib(estimate.solver()));
+            std::printf("  peak                        %12.1f\n", mib(estimate.peak()));
+            if (limitMiB > 0.0)
+            {
+                std::printf("  available                   %12.1f: %s\n", limitMiB, fits ? "fits" : "DOES NOT FIT");
+            }
+            std::printf("RESULT dryrun impl=penta penta_eigensolver=%s n=%lld p=%d grid=%dx%d threads=%d mf=%d mb=%d "
+                        "matrices_mib=%.1f eigenvalues_mib=%.1f band_mib=%.1f reduction_mib=%.1f "
+                        "penta_eigenproblem_mib=%.1f backtransform_mib=%.1f solver_mib=%.1f peak_mib=%.1f "
+                        "input_dependent=%d",
+                        o.pentaEigensolver.c_str(), static_cast<long long>(o.n), processes, rows, processes / rows,
+                        threads, o.mForward, o.mBackward, mib(estimate.matrices), mib(estimate.eigenvalues),
+                        mib(estimate.band), mib(estimate.reduction), mib(estimate.pentaEigenproblem),
+                        mib(estimate.backTransformation), mib(estimate.solver()), mib(estimate.peak()),
+                        estimate.inputDependent ? 1 : 0);
+            if (limitMiB > 0.0)
+            {
+                std::printf(" limit_mib=%.1f fits=%d", limitMiB, fits ? 1 : 0);
+            }
+            std::printf("\n");
+            std::fflush(stdout);
+        }
+        return fits;
     }
 
     /**
@@ -336,14 +456,7 @@ private:
         {
             if (o.impl == "penta")
             {
-                PentaSolver::Options options;
-                options.reductionBlockSize = o.mForward;
-                options.backTransformBlockSize = o.mBackward;
-                options.gridOrder = EigenExa::ProcessGrid::orderFromLetter(o.order);
-                options.pentaEigensolver = o.pentaEigensolver == "bii" ? PentaSolver::PentaEigensolver::BisectAndInvIter
-                                                                      : PentaSolver::PentaEigensolver::DivideAndConquer;
-                options.logTimings = o.logTimings;
-                m_penta = std::make_unique<PentaSolver>(MPI_COMM_WORLD, options);
+                m_penta = std::make_unique<PentaSolver>(MPI_COMM_WORLD, pentaOptions(o));
                 const LocalLayout layout = m_penta->layout(o.n);
                 m_gridRows = layout.gridRows();
                 m_gridCols = layout.gridCols();
@@ -486,6 +599,12 @@ public:
         MPI_Comm_size(MPI_COMM_WORLD, &size);
 
         const Options o = parse(argc, argv);
+        if (o.dryrun)
+        {
+            const bool fits = dryrun(o, size, rank);
+            MPI_Finalize();
+            return fits ? 0 : 1;
+        }
         bool passed = true;
         double bestTime = std::numeric_limits<double>::infinity();
         double sumTime = 0.0;

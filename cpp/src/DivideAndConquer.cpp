@@ -44,8 +44,7 @@ DivideAndConquer::DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz, 
     descinit_(m_descQ, &size, &size, &block, &block, &zero, &zero, &context, &ldq, &info);
 
     // Without the reference's third term ldz ceil(n / cols) (see m_work).
-    const Index workSize = std::max(1 + 6 * n + 2 * m_localRows * (m_localCols + std::max(m_localCols, m_blockSize)),
-                                    qSize());
+    const Index workSize = workDoubles(n, m_blockSize, m_localRows, m_localCols, qSize());
     m_workSize = workSize;
     m_work.reset(new double[static_cast<std::size_t>(workSize)]);  // uninitialised (see m_work)
     m_iwork.resize(static_cast<std::size_t>(2 + 7 * n + 8 * grid.cols()));
@@ -1200,6 +1199,34 @@ void DivideAndConquer::redistribute(double *z)
             }
         }
     }
+}
+
+Index DivideAndConquer::workDoubles(Index n, Index blockSize, Index localRows, Index localCols, Index qDoubles)
+{
+    return std::max(1 + 6 * n + 2 * localRows * (localCols + std::max(localCols, blockSize)), qDoubles);
+}
+
+std::size_t DivideAndConquer::workspaceBytes(const GridPlace &grid, Index n, int threads)
+{
+    const Index nb = blockSizeFor(n);
+    const Index localRows = BlockCyclic(nb, grid.rows).localCount(n, grid.myRow);
+    const Index localCols = BlockCyclic(nb, grid.cols).localCount(n, grid.myCol);
+    const Index doubles = workDoubles(n, nb, localRows, localCols, QLayout::size(n, grid.rows, grid.cols))  // m_work
+                          + localRows                   // m_exchangeColumn
+                          + 3 * n                       // m_secularWork
+                          + 1 + 6 * nb + 2 * nb * nb    // m_leafWork (dsyevd on a leaf)
+                          + 2 * Index{threads} * n      // loewnerFactors: the threads' factors and deltas
+                          + 3 * n;                      // TreeReduction::sum's buffers
+    const Index indices = 2 + 7 * n + 8 * grid.cols    // m_iwork
+                          + 3 * n                       // m_deflation: placed, grouped, order
+                          + 2 * Deflation::kTypes * grid.cols  // m_deflation: counts, positions
+                          + 2 * n                       // sort(): newPlace, mine
+                          + 2 * (localRows + localCols);  // redistribute(): the lists of rows and columns
+    const Index ints = 2 * n        // m_deflation: owners, types
+                       + n          // m_sortPermutation
+                       + 3 + 5 * nb;  // m_leafIwork
+    return sizeof(double) * static_cast<std::size_t>(doubles) + sizeof(Index) * static_cast<std::size_t>(indices) +
+           sizeof(Lapack::Int) * static_cast<std::size_t>(ints);
 }
 
 Index DivideAndConquer::qLeadingDimension(const ProcessGrid &grid, Index n)

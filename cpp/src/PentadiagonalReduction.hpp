@@ -52,6 +52,7 @@ namespace EigenExa
 {
 
 class ProcessGrid;
+struct GridPlace;
 
 /// Pentadiagonal reduction for one matrix size; owns its workspace.
 class PentadiagonalReduction
@@ -342,6 +343,9 @@ private:
     /// C12: u0 counts as dependent on u1 if the second pass leaves it below this fraction of its squared norm.
     static constexpr double kDependence = 0.5;
 
+    /// Leading dimension of the vectors u and v (the reference's CSTAB_get_optdim(n / rows + 2, 6, 64, 96)).
+    static Index vectorLeadingDimension(Index n, int gridRows);
+
     /**
      * Local columns per panel of the matrix-vector kernel (C2): the unit of
      * work dealt to the threads and of the partial sums of U u, so that the
@@ -466,6 +470,15 @@ public:
      *                   (timings(); Options::logTimings).
      */
     PentadiagonalReduction(const ProcessGrid &grid, Index n, Index blockSize, bool timed);
+
+    /**
+     * @brief The bytes this process's reduction of n x n matrices on @p grid
+     *        allocates (its buffers and the largest of reduce()'s), without
+     *        A (PentaSolver::memoryEstimate, S13a2). A bound where a size
+     *        depends on the progress (the panels' U u vectors: those of the
+     *        first multiply); not the MPI's and the BLAS's own memory.
+     */
+    static std::size_t workspaceBytes(const GridPlace &grid, Index n, Index blockSize);
 
     PentadiagonalReduction(const PentadiagonalReduction &) = delete;
     PentadiagonalReduction &operator=(const PentadiagonalReduction &) = delete;

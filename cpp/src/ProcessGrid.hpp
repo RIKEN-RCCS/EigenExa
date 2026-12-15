@@ -25,6 +25,21 @@
 namespace EigenExa
 {
 
+/**
+ * A process's place in a process grid, without communicators: what the
+ * stages' sizes depend on (their workspaceBytes(), PentaSolver's memory
+ * estimate, S13a2), also for a grid that does not exist.
+ */
+struct GridPlace
+{
+    int rows = 1;
+    int cols = 1;
+    int myRow = 0;
+    int myCol = 0;
+
+    int size() const { return rows * cols; }  ///< Number of processes.
+};
+
 /// Process grid over a duplicate of the caller's communicator, with a BLACS context.
 class ProcessGrid
 {
@@ -85,6 +100,7 @@ public:
     int cols() const { return m_cols; }             ///< Number of grid columns.
     int myRow() const { return m_myRow; }           ///< My grid row, 0-based.
     int myCol() const { return m_myCol; }           ///< My grid column, 0-based.
+    GridPlace place() const { return {.rows = m_rows, .cols = m_cols, .myRow = m_myRow, .myCol = m_myCol}; }
     GridOrder order() const { return m_order; }     ///< Rank order of the grid.
     Lapack::Int blacsContext() const { return m_blacsContext; }  ///< BLACS context of the grid.
 

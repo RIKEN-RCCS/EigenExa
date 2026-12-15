@@ -37,12 +37,14 @@
 
 #include <mpi.h>
 
+#include <cstddef>
 #include <memory>
 
 namespace EigenExa
 {
 
 class ProcessGrid;
+struct GridPlace;
 
 /// Distributed dense symmetric eigensolver (all eigenvalues and eigenvectors).
 class PentaSolver
@@ -175,6 +177,42 @@ public:
         BisectAndInvIterTimings bisectAndInvIter;           ///< The parts of pentaEigenproblem with B&II.
     };
 
+    /**
+     * @brief An estimate of the memory of one process in a solve(), in bytes
+     *        (memoryEstimate(); optimisation.md, S13a2).
+     *
+     * The arrays the solver allocates, by stage; the stages run one after
+     * another and free their memory, so the solver's peak is the band plus
+     * the largest stage. Not counted: the memory of the MPI library, of
+     * BLAS, LAPACK and ScaLAPACK (their buffers, e.g. pdgemm's in the
+     * divide-and-conquer), and the program's code, stacks and heap
+     * overhead. A page the solver allocates but never touches counts too:
+     * the estimate bounds the resident memory rather than predicts it.
+     */
+    struct MemoryEstimate
+    {
+        std::size_t matrices = 0;     ///< A and Z, the caller's: 2 layout(n).localSize() doubles.
+        std::size_t eigenvalues = 0;  ///< w, the caller's: n doubles.
+        std::size_t band = 0;         ///< T (d, e and the shifted e), held during all stages.
+        std::size_t reduction = 0;    ///< The reduction's workspace (without A).
+        /// The eigenproblem of T (without Z, which holds the D&C's Q); with B&II see inputDependent.
+        std::size_t pentaEigenproblem = 0;
+        std::size_t backTransformation = 0;  ///< The back-transformation's workspace (without A and Z).
+        /**
+         * True with B&II: its estimate assumes that no group of close
+         * eigenvalues needs more than its block path's 128 vectors at once
+         * (a larger sub-group of its safety net adds n doubles per vector on
+         * one process; optimisation.md, Q30), and every thread on its
+         * dearest path at once. The D&C's sizes do not depend on the input.
+         */
+        bool inputDependent = false;
+
+        /// The solver's own memory at its peak: the band plus the largest stage.
+        std::size_t solver() const;
+        /// With the caller's arrays: matrices + eigenvalues + solver().
+        std::size_t peak() const;
+    };
+
 private:
     /// Half-bandwidth of the pentadiagonal matrix (MBAND).
     static constexpr Index kHalfBandwidth = 2;
@@ -185,6 +223,9 @@ private:
 
     /// Log::info of m_timings for a solve of size @p n (rank 0 only).
     void logStageTimes(Index n) const;
+
+    /// memoryEstimate() for the process at @p place.
+    static MemoryEstimate memoryEstimateAt(Index n, const GridPlace &place, int threads, const Options &options);
 
     /// Log::fail unless all processes run the same number of OpenMP threads. Collective.
     void checkThreads() const;
@@ -256,6 +297,21 @@ public:
      * @param ldz Leading dimension of @p z, at least layout(n).ld().
      */
     void solve(Index n, double *a, Index lda, double *w, double *z, Index ldz);
+
+    /**
+     * @brief The memory a solve() of size @p n would take per process, on
+     *        @p processes processes with @p threads OpenMP threads each
+     *        and these @p options: the estimate of the process with the
+     *        largest peak (MemoryEstimate; optimisation.md, S13a2).
+     *
+     * Allocates and communicates nothing, so a job can be checked before
+     * it runs, from one process (benchmark_solver --dryrun). The grid is the
+     * one the constructor would build (rows the largest divisor of
+     * @p processes with rows^2 <= processes); leading dimensions as
+     * layout(n).ld(). Fails (Log::fail on MPI_COMM_SELF) for n < 0,
+     * processes < 1 or threads < 1.
+     */
+    static MemoryEstimate memoryEstimate(Index n, int processes, int threads, const Options &options);
 };
 
 }  // namespace EigenExa

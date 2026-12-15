@@ -51,6 +51,7 @@ namespace EigenExa
 {
 
 class ProcessGrid;
+struct GridPlace;
 
 /// Divide-and-conquer for one matrix size; owns its workspace.
 class DivideAndConquer
@@ -143,6 +144,9 @@ protected:
      */
     std::unique_ptr<double[]> m_work;
     Index m_workSize = 0;
+
+    /// m_work's doubles (m_workSize) for Q's local rows and columns and Q's storage of @p qDoubles (qSize()).
+    static Index workDoubles(Index n, Index blockSize, Index localRows, Index localCols, Index qDoubles);
     std::vector<Index> m_iwork;
 
     /**
@@ -561,6 +565,18 @@ public:
      *              (timings(); Options::logTimings).
      */
     DivideAndConquer(const ProcessGrid &grid, Index n, Index ldz, bool timed);
+
+    /**
+     * @brief The bytes this process's divide-and-conquer of n x n matrices
+     *        on @p grid allocates, besides Q (which lives in Z's memory,
+     *        QLayout) (PentaSolver::memoryEstimate, S13a2). m_work counts
+     *        whole, though only part of it is ever touched (about 2.3 of its
+     *        4 local blocks, see m_work); the transient vectors of the
+     *        merges with their largest sizes. Not the MPI's, the BLAS's and
+     *        ScaLAPACK's own memory (pdgemm's buffers).
+     * @param threads The OpenMP threads per process.
+     */
+    static std::size_t workspaceBytes(const GridPlace &grid, Index n, int threads);
 
     DivideAndConquer(const DivideAndConquer &) = delete;
     DivideAndConquer &operator=(const DivideAndConquer &) = delete;
