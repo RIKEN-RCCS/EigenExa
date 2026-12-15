@@ -15,10 +15,13 @@
  *  - the peak resident memory below kPeakLimitMiB on every process: the
  *    solver touches the local parts of A and Z, not their padding (D31);
  *    one array touched throughout would be about 16 times more.
- * Runs on 1, 2 and 4 processes (one process: the divide-and-conquer's copy
- * path of DivideAndConquer::redistribute; more: its alltoallv path).
+ * Runs on 1, 2 and 4 processes, with each method for T (one process: the
+ * divide-and-conquer's copy path of DivideAndConquer::redistribute; more:
+ * its alltoallv path).
  *
  * "--n N": matrix size N instead of kDefaultN (ld follows from N).
+ * "--penta-eigensolver dc|bii": the method for T (Options::pentaEigensolver;
+ * default: the library's default, B&II).
  *
  * Exit code 77 (CTest: skipped) on every rank if the arrays cannot be mapped
  * (e.g. Linux with vm.overcommit_memory = 2); otherwise 0 if all checks pass.
@@ -83,10 +86,29 @@ private:
         return std::max(layout.ld(), Math::ceilDiv(kElements, columns));
     }
 
-    /// Solves with ld, checks accuracy and resident memory; false if the arrays could not be mapped.
-    static bool solve(Index n, int rank)
+    /// The method for T from the command line ("--penta-eigensolver dc|bii"), or the library's default.
+    static PentaSolver::PentaEigensolver pentaEigensolver(int argc, char **argv)
     {
-        PentaSolver solver(MPI_COMM_WORLD);
+        PentaSolver::PentaEigensolver method = PentaSolver::Options{}.pentaEigensolver;
+        for (int k = 1; k + 1 < argc; ++k)
+        {
+            if (std::string(argv[k]) == "--penta-eigensolver")
+            {
+                const std::string value = argv[k + 1];
+                Checks::check(value == "dc" || value == "bii", "--penta-eigensolver must be dc or bii");
+                method = value == "dc" ? PentaSolver::PentaEigensolver::DivideAndConquer
+                                       : PentaSolver::PentaEigensolver::BisectAndInvIter;
+            }
+        }
+        return method;
+    }
+
+    /// Solves with ld, checks accuracy and resident memory; false if the arrays could not be mapped.
+    static bool solve(Index n, PentaSolver::PentaEigensolver method, int rank)
+    {
+        PentaSolver::Options options;
+        options.pentaEigensolver = method;
+        PentaSolver solver(MPI_COMM_WORLD, options);
         const LocalLayout layout = solver.layout(n);
         const Index ld = largeLd(layout);
         const Index count = ld * layout.colCapacity();
@@ -128,10 +150,12 @@ private:
         if (rank == 0)
         {
             const double gib = static_cast<double>(count) * sizeof(double) / (1024.0 * 1024.0 * 1024.0);
-            std::printf("n = %lld on a %d x %d grid, ld = %lld: two arrays of %.1f GiB per process (last column at "
-                        "%lld doubles); peak resident memory %.0f MiB (maximum over the processes); residual %.1e, "
-                        "orthogonality %.1e\n",
-                        static_cast<long long>(n), layout.gridRows(), layout.gridCols(), static_cast<long long>(ld),
+            std::printf("n = %lld on a %d x %d grid, %s, ld = %lld: two arrays of %.1f GiB per process (last column "
+                        "at %lld doubles); peak resident memory %.0f MiB (maximum over the processes); residual "
+                        "%.1e, orthogonality %.1e\n",
+                        static_cast<long long>(n), layout.gridRows(), layout.gridCols(),
+                        method == PentaSolver::PentaEigensolver::DivideAndConquer ? "D&C" : "B&II",
+                        static_cast<long long>(ld),
                         gib, static_cast<long long>(ld * (layout.colCapacity() - 1)), peak, residual, orthogonality);
         }
         return true;
@@ -147,7 +171,7 @@ public:
         int rank = 0;
         MPI_Comm_rank(MPI_COMM_WORLD, &rank);
         const Index n = matrixSize(argc, argv);
-        const bool mapped = solve(n, rank);
+        const bool mapped = solve(n, pentaEigensolver(argc, argv), rank);
         const int result = mapped ? Checks::summarise("PentaSolver with large leading dimensions")
                                   : kSkipped;
         MPI_Finalize();

@@ -13,9 +13,10 @@
  *                    (reference: only in builds with the reference, n < 2^31)
  *   --penta-eigensolver
  *                    PentaSolver's method for the pentadiagonal T
- *                    (Options::pentaEigensolver): dc, the divide-and-conquer
- *                    (default), or bii, B&II (optimisation.md,
- *                    route P)
+ *                    (Options::pentaEigensolver): dc, the divide-and-conquer,
+ *                    or bii, B&II (optimisation.md, route P); default: the
+ *                    library's default (bii, Q36), with --impl reference dc
+ *                    (the reference has only its D&C)
  *   --n, --seed      test matrix (support/TestMatrix.hpp); default 1000, 1
  *   --magnitude      the matrix is the test matrix times M (default 1), e.g. to
  *                    exercise the scaling stage
@@ -156,7 +157,7 @@ private:
         double tolResidual = 1e-12;
         double tolOrthogonality = 1e-12;
         bool digest = false;
-        std::string pentaEigensolver = "dc";  // dc or bii
+        std::string pentaEigensolver;  // dc or bii; empty until parsed: the default of the implementation
         bool logTimings = false;
         bool bandwidth = false;
         std::string spectrum;  // empty: the test matrix; otherwise a key of spectrumKey()
@@ -274,6 +275,12 @@ private:
         if (o.impl != "penta" && o.impl != "reference")
         {
             Log::fail(kProgram + ": --impl must be penta or reference", MPI_COMM_WORLD, 2);
+        }
+        if (o.pentaEigensolver.empty())
+        {
+            const bool libraryDc = PentaSolver::Options{}.pentaEigensolver ==
+                                   PentaSolver::PentaEigensolver::DivideAndConquer;
+            o.pentaEigensolver = o.impl == "reference" || libraryDc ? "dc" : "bii";
         }
         if (o.pentaEigensolver != "dc" && o.pentaEigensolver != "bii")
         {

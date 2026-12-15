@@ -52,8 +52,9 @@ public:
      * The method for the eigenproblem of the pentadiagonal matrix T
      * (optimisation.md, route P, L1): the reference's divide-and-conquer
      * (D&C), or bisection and inverse iteration (B&II), which needs memory
-     * independent of the input and gives the same bits on every grid. The
-     * D&C is the default until B&II has run at scale. (The abbreviated
+     * independent of the input and gives the same bits on every grid. B&II
+     * is the default; the D&C is the user's choice, without an automatic
+     * switch between them (optimisation.md, Q36). (The abbreviated
      * BisectAndInvIter mirrors DivideAndConquer: doc/C++PORT.md, D11.)
      */
     enum class PentaEigensolver
@@ -62,13 +63,13 @@ public:
         BisectAndInvIter
     };
 
-    /// Tuning parameters; the defaults are those of the reference.
+    /// Tuning parameters; the defaults are those of the reference, but for the method for T (B&II, Q36).
     struct Options
     {
         Index reductionBlockSize = 48;                 ///< Block size of the reduction (m_forward); even (D22).
         Index backTransformBlockSize = 128;            ///< Block size of the back-transformation (m_backward).
         GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (D12).
-        PentaEigensolver pentaEigensolver = PentaEigensolver::DivideAndConquer;  ///< The method for T.
+        PentaEigensolver pentaEigensolver = PentaEigensolver::BisectAndInvIter;  ///< The method for T.
         /// Measure the times of the stages and their parts (lastTimings(); otherwise they are all 0, Q34)
         /// and, after each solve(), Log::info the times and the statistics: the reduction's dependent pairs
         /// (C12), with the divide-and-conquer its deflation per level of merges (N4), with B&II its blocks,

@@ -257,11 +257,15 @@ private:
             {GridOrder::ColumnMajor, 48, 128, 0, 1e-150, false},
             {GridOrder::RowMajor, 48, 128, 0, 1e100, false},
         };
+        // The default method for T is B&II (optimisation.md, Q36); the cases below name theirs.
+        Checks::check(PentaSolver::Options{}.pentaEigensolver == PentaSolver::PentaEigensolver::BisectAndInvIter,
+                      "the default method for T is not B&II");
         int solves = 0;
         int comparedEigenvalues = 0;
         for (const Case &c : cases)
         {
             PentaSolver::Options options;
+            options.pentaEigensolver = PentaSolver::PentaEigensolver::DivideAndConquer;  // B&II: below
             options.gridOrder = c.order;
             options.reductionBlockSize = c.reductionBlockSize;
             options.backTransformBlockSize = c.backTransformBlockSize;
@@ -309,9 +313,11 @@ private:
     {
         if (mode == "--lp64-limit")
         {
-            // Q's local array: 46400^2 > 2^31 elements on one process.
+            // Q's local array: 46400^2 > 2^31 elements on one process (the D&C's limit; B&II has no Q).
             const Index n = 46400;
-            PentaSolver solver(MPI_COMM_WORLD);
+            PentaSolver::Options options;
+            options.pentaEigensolver = PentaSolver::PentaEigensolver::DivideAndConquer;
+            PentaSolver solver(MPI_COMM_WORLD, options);
             const LocalLayout layout = solver.layout(n);
             LargeArray a(layout.localSize()), z(layout.localSize());
             std::vector<double> w(static_cast<std::size_t>(n));
@@ -393,10 +399,8 @@ public:
             {
                 PentaSolver::Options options;
                 options.logTimings = true;
-                if (logBisectAndInvIter)
-                {
-                    options.pentaEigensolver = PentaSolver::PentaEigensolver::BisectAndInvIter;
-                }
+                options.pentaEigensolver = logBisectAndInvIter ? PentaSolver::PentaEigensolver::BisectAndInvIter
+                                                               : PentaSolver::PentaEigensolver::DivideAndConquer;
                 PentaSolver solver(MPI_COMM_WORLD, options);
                 const Index n = 100;
                 const LocalLayout layout = solver.layout(n);

@@ -337,12 +337,16 @@ eigenexa_add_mpi_test(penta_solver test_penta_solver)
 # (virtual memory only); skipped (exit code 77) where they cannot be mapped.
 add_executable(test_large_leading_dimension test_large_leading_dimension.cpp)
 target_link_libraries(test_large_leading_dimension PRIVATE eigenexa_test_support)
-foreach(np IN ITEMS 1 2 4)
-    add_test(NAME large_leading_dimension.np${np}
-             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
-                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_large_leading_dimension> ${MPIEXEC_POSTFLAGS})
-    set_tests_properties(large_leading_dimension.np${np} PROPERTIES
-        PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300 SKIP_RETURN_CODE 77)
+# With each method for T (B&II the default, optimisation.md Q36).
+foreach(eigensolver IN ITEMS dc bii)
+    foreach(np IN ITEMS 1 2 4)
+        add_test(NAME large_leading_dimension.${eigensolver}.np${np}
+                 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                         ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_large_leading_dimension> ${MPIEXEC_POSTFLAGS}
+                         --penta-eigensolver ${eigensolver})
+        set_tests_properties(large_leading_dimension.${eigensolver}.np${np} PROPERTIES
+            PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300 SKIP_RETURN_CODE 77)
+    endforeach()
 endforeach()
 
 #[[
