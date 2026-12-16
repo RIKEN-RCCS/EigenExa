@@ -4905,19 +4905,45 @@ for every input. The old S11 (large groups in Z) is no longer needed
       runs with `MKL_CBWR=COMPATIBLE` (`EIGENEXA_TEST_MKL_CBWR`, for the
       bit-for-bit comparisons with the reference), the one setting that
       hides it. B&II calls no `dlaed4` and is accurate in every variant.
-  - **S13c** (`dev_cpu_il`, one job per run, each under 30 minutes;
-    times by the model with about 300 GB/s per Intel node):
-    1. n = 50000 on 1 node, both stages (about 10 minutes each), with
-       `--bandwidth`: the node's bandwidth for the model;
-    2. n = 100000 on 4 nodes (256 cores), both stages (about 15
-       minutes each);
-    3. n = 150000 on 8 nodes (512 cores), B&II (about 25 minutes; the
-       D&C would take about 35);
-    4. at n = 50000 on 1 node: the two spectra of S13b (both stages),
-       and the block sizes (N3: `--mf` 32, 48, 64; `--mb` 64, 128,
-       256) with B&II;
-    5. every run with `--log-timings --check --check-samples 16`, after
-       a `--dryrun`.
+  - **S13c** (`dev_cpu_il`: Intel Xeon Platinum 8358, 64 cores and
+    249000 MiB per node, hyperthreading on, at most 8 nodes, 30
+    minutes; planned with Kon, 2026-12-16). Goals: the time model on
+    real nodes (the node's bandwidth, the scaling from 1 to 8 nodes, the
+    communication's share per stage), `--dryrun` against the measured
+    peak, the block sizes and the threads per process, and from all of
+    it S13d's forecast. Times below by Varuna's rates per core (an
+    Ice Lake node's about 300 GB/s is Varuna's per core) with perfect
+    scaling; memory is no limit here (`--dryrun`, B&II: 40 to 76 GiB of
+    the node's 243), time is.
+
+    | run | nodes | p x t | n | method, options | tests | model |
+    |---|---|---|---|---|---|---|
+    | C1a | 1 | 16 x 4 | 50000 | bii | bandwidth, the baseline; pinning (`I_MPI_DEBUG=4`) | 8 min |
+    | C1b | 1 | 16 x 4 | 50000 | dc | the same | 10 min |
+    | C1c | 1 | 64 x 1 | 50000 | bii | processes against threads | 8 min |
+    | C2a | 4 | 64 x 4 | 100000 | bii | 4 nodes | 15 min |
+    | C2b | 4 | 64 x 4 | 100000 | dc | the same | 19 min |
+    | C2c | 4 | 64 x 4 | 100000 | bii, `--order R` | the placement (N2, as far as a square grid allows) | 15 min |
+    | C3a | 8 | 256 x 2 | 120000 | bii | 8 nodes (no square grid of 4 threads fills them) | 15 min |
+    | C3b | 8 | 64 x 8 | 120000 | bii | the same, 8 threads | 15 min |
+    | C4a | 1 | 16 x 4 | 50000 | bii, `double` | the block path across processes | 8 min |
+    | C4b | 1 | 16 x 4 | 50000 | bii, `degenerate` | the 212-bit path across processes (its balance) | 13 min |
+    | C5a to C5d | 1 | 16 x 4 | 50000 | bii, `--mf` 32, 64; `--mb` 64, 256 | N3 | 8 min each |
+
+    n = 120000 on 8 nodes, not 150000 (Kon): 150000 needs about 25
+    minutes by the model. Each run is one job: `--dryrun` with
+    `--memory-per-process` (the node's `--mem` over its processes; the
+    job stops if it does not fit), then the solve with `--log-timings
+    --check --check-samples 16 --bandwidth`, without `MKL_CBWR`. The
+    build: `EIGENEXA_ARCH=icelake-server` (explicit, so the login node's
+    processor does not matter), MKL, ILP64. The job and submit scripts
+    are Kon's (private, outside the repository); the tables come from
+    `prototype/bench/cluster_summary.py`: per run the stages, the
+    reduction's v := A u rate against the run's own triad bandwidth, the
+    communication's share of the reduction, the back-transformation's
+    rate, both normalised to cores x seconds / n^3 (constant under
+    perfect scaling), peak RSS against `--dryrun`, residual,
+    orthogonality, and B&II's parts and paths.
   - **S13d** (`cpu`, AMD; one submission each, after S13c):
     1. a step up: n = 200000 on 6 nodes (576 cores), both stages, plus
        B&II at 300000; N1 (MKL against AOCL) here;
