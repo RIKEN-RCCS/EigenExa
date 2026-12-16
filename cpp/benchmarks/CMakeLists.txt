@@ -148,3 +148,22 @@ endif()
 
 # MKL_CBWR for every test of this directory (EIGENEXA_TEST_MKL_CBWR); last.
 eigenexa_set_test_environment()
+
+# Accuracy as users get it: without MKL_CBWR (unset even if the shell sets it;
+# hence after eigenexa_set_test_environment), with the repeats and the timings
+# that gave the processes different heaps, the case that found Q42 (S13b: the
+# D&C's processes disagreed on |z|, orthogonality 1e-12 to 1e-9 on Varuna).
+# Meaningful with MKL; elsewhere they pass as the other accuracy tests.
+foreach(spectrum IN ITEMS cluster_1e-10 cluster_1e-14 pairs_1e-12 degenerate)
+    foreach(eigensolver IN ITEMS dc bii)
+        set(_name penta_accuracy_without_cbwr.${spectrum}.${eigensolver})
+        add_test(NAME ${_name}
+                 COMMAND ${CMAKE_COMMAND} -E env --unset=MKL_CBWR
+                         ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
+                         $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
+                         --n 1000 --spectrum ${spectrum} --penta-eigensolver ${eigensolver} --check
+                         --repeat 3 --log-timings)
+        set_tests_properties(${_name} PROPERTIES
+            PROCESSORS 4 ENVIRONMENT "OMP_NUM_THREADS=2" TIMEOUT 300)
+    endforeach()
+endforeach()

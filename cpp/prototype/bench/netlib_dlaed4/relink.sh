@@ -6,10 +6,13 @@
 # libraries, as benchmarks/benchmark_solver_netlib. dlamch stays the library's. Not part of the build.
 #
 # Usage: relink.sh BUILD_DIR FORTRAN_COMPILER [FLAGS...]
-#   ILP64 build (MKL ilp64): relink.sh ../../../build-ilp64 ifx -O2 -fp-model=precise -i8
-#                        or: relink.sh ../../../build-ilp64 gfortran -O2 -fdefault-integer-8
-#   LP64 build:              relink.sh ../../../build ifx -O2 -fp-model=precise
-# (-fp-model=precise: ifx's default model is fast; the reference LAPACK assumes IEEE arithmetic.)
+#   ILP64 build (MKL ilp64): relink.sh ../../../build-ilp64 ifx -O2 -fp-model=precise -recursive -i8
+#                        or: relink.sh ../../../build-ilp64 gfortran -O2 -frecursive -fdefault-integer-8
+#   LP64 build:              relink.sh ../../../build ifx -O2 -fp-model=precise -recursive
+# -fp-model=precise: ifx's default model is fast; the reference LAPACK assumes IEEE arithmetic.
+# -recursive (-frecursive): the D&C calls dlaed4 from several OpenMP threads at once; without it ifx may keep
+# the routines' local variables in static memory, shared by the threads (the reference LAPACK's own builds use
+# -frecursive for the same reason).
 set -euo pipefail
 BUILD=$(cd "${1:?build directory}" && pwd)
 FC=${2:?Fortran compiler}

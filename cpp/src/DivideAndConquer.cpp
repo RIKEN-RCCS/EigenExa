@@ -281,11 +281,12 @@ void DivideAndConquer::formZ(Index stage, Index first, Index size, Index firstHa
     TreeReduction::sum(z, size, m_grid.comm());
 }
 
-double DivideAndConquer::normaliseZ(Index size, double *z)
+double DivideAndConquer::normaliseZ(Index size, double *z) const
 {
     const Lapack::Int n = static_cast<Lapack::Int>(size);
     const Lapack::Int one = 1;
-    const double norm = dnrm2_(&n, z, &one);
+    double norm = dnrm2_(&n, z, &one);
+    MPI::bcast(&norm, 1, 0, m_grid.comm());
     if (norm == 0.0)
     {
         return 0.0;

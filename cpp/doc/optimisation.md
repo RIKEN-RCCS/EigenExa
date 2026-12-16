@@ -4849,7 +4849,9 @@ for every input. The old S11 (large groups in Z) is no longer needed
       `MKL_CBWR`). The eigenvalues are wrong too, so the fault is where
       they are computed: most likely MKL's `dlaed4` (the secular equation;
       here 100 poles 2e-12 apart, terms of about 1e12 that cancel), not
-      yet proven (Q42). Why the tests never showed it: every CTest test
+      yet proven (Q42). *Wrong guess, see Q42: Netlib's `dlaed4` fails
+      the same way; the cause is MKL's `dnrm2`, whose bits differ
+      between the processes, and the fix is our own norm.* Why the tests never showed it: every CTest test
       runs with `MKL_CBWR=COMPATIBLE` (`EIGENEXA_TEST_MKL_CBWR`, for the
       bit-for-bit comparisons with the reference), the one setting that
       hides it. B&II calls no `dlaed4` and is accurate in every variant.
@@ -4883,26 +4885,58 @@ for every input. The old S11 (large groups in Z) is no longer needed
 
 ## 7. Open questions
 
-- **Q42** The D&C and MKL (S13b's finding). Proposed, for Kon:
-  1. *Pin it down:* the benchmark with Netlib's `dlaed4` (with `dlaed5`,
-     `dlaed6`) linked in ahead of MKL's, the failing variants again: if
-     they become accurate, MKL's `dlaed4` is the culprit (a report to
-     Intel, with a reproducer of the secular problem).
-  2. *The reference:* the same variants with `--impl reference` (the
-     Fortran EigenExa calls `dlaed4` the same way; ScaLAPACK's
-     `pdsyevd` too): whether every user of EigenExa with MKL has lived
-     with this.
-  3. *The tests:* the accuracy tests with known spectra also without
-     `MKL_CBWR` and with the heap shifted (a few repeats, as here), so
-     that the suite sees what users get.
-  4. *If the D&C stays (S13's decision):* our own `dlaed4` (a C++ port
-     of Netlib's `dlaed4`, `dlaed5`, `dlaed6`, about 600 lines of
-     Fortran; the same bits everywhere, no dependence on the library's
-     code path), or at least the documented requirement of
-     `MKL_CBWR=COMPATIBLE` for the D&C. B&II stays the default either
-     way (Q36); this strengthens it.
-  5. *S13b itself:* the sweep as it runs now (no `MKL_CBWR`, what users
-     get; failed checks marked, the times still valid).
+- **Q42** The D&C and MKL (S13b's finding).
+  1. *Netlib's `dlaed4`* (`prototype/bench/netlib_dlaed4/relink.sh`,
+     `benchmark_solver_netlib`; Varuna, the variants of S13b): fails as
+     well (one solve 2.7e-15; `--repeat 2` residual 1.9e-10; `--repeat 3
+     --log-timings` 9.2e-10; AVX2 3.9e-10; one thread 2.8e-09; with
+     `MKL_CBWR=COMPATIBLE` 2.8e-15). Not `dlaed4`.
+  2. *The reference* (`--impl reference`, the same MKL, LP64): accurate
+     in every variant (2.8e-15, orthogonality 1.2e-16).
+  3. *The cause* (sandbox): the D&C needs the same numbers on every
+     process. Every process normalises z itself (`normaliseZ`, from the
+     summed z, which is identical everywhere) with the library's
+     `dnrm2`, then decides the deflation, rho and the secular equations
+     of its roots from it; the processes of a grid column also normalise
+     the same eigenvector of the update each (`rankOneVectors`). MKL's
+     `dnrm2` sums in an order that depends on the alignment of its
+     vector, and the alignment differs between the processes once their
+     heaps differ (rank 0 prints; the repeats, `--log-timings`):
+     different bits on different processes. In the sandbox, one ulp
+     added to |z| on rank 0 only (`std::nextafter`, a temporary patch)
+     gives residual 6.8e-08, orthogonality 2.4e-08, eigenvalue error
+     3.7e-08 (cluster_1e-10, n = 1000, 2 x 2, 2 threads): the D&C turns
+     an ulp of disagreement into 1e-8. `MKL_CBWR=COMPATIBLE` makes
+     `dnrm2` the same everywhere, hence its cure; the reference is
+     spared, probably because its arrays sit at the same alignment on
+     every process.
+  4. *Step Q42a (for Kon's review).* First try: our own norm
+     (`norm2`, a plain loop) in place of both `dnrm2` calls. It broke the
+     lockstep test on macOS (`divide_and_conquer.np*`: `normaliseZ`'s rho
+     and z no longer the bits of the reference's `dnrm2`, and everything
+     after them). Second, now: `normaliseZ` keeps `dnrm2` and broadcasts
+     rank 0's |z| (a member now, collective; one broadcast of one double
+     per update, two per merge: about 2 n / 64 per solve, below a second
+     at n = 575000). Under `MKL_CBWR` rank 0's bits are the reference's,
+     so the lockstep test holds. Sandbox, the temporary patch again (one
+     ulp on one rank, before the broadcast): rank 0 4.0e-15 / 1.7e-16
+     (the perturbed value, now on every process), ranks 1 and 3 the bits
+     of the unperturbed run. `rankOneVectors`' `dnrm2` stays: there the
+     processes of a grid column normalise the same column each, an ulp
+     apart at worst, but nothing is decided from it (orthogonality about
+     1e-16). Open: the same column's `dlaed4` on those processes (MKL's,
+     by the alignment of its buffers) — Varuna's variants tell whether
+     that matters too (they should all be accurate, with the same
+     `digest_w` but for the one thread).
+     New tests `penta_accuracy_without_cbwr.{cluster_1e-10,
+     cluster_1e-14,pairs_1e-12,degenerate}.{dc,bii}`: n = 1000 on 4
+     processes of 2 threads, `--check --repeat 3 --log-timings`, with
+     `MKL_CBWR` unset (`cmake -E env --unset`, registered after
+     `eigenexa_set_test_environment`); with MKL they would have failed
+     before Q42a.
+  5. *Kon (2026-12-15):* no check of the processes' agreement in the
+     library (the fix suffices); the accuracy tests also without
+     `MKL_CBWR` (above); B&II is not affected.
 
 ## 8. Resolved questions
 

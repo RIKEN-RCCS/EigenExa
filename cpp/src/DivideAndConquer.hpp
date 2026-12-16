@@ -314,9 +314,18 @@ protected:
     /**
      * @brief z := z / |z| (dnrm2, dscal as my_pdlaed0); returns rho = |z|^2,
      *        or 0 with z unchanged if |z| = 0 (the reference then skips the
-     *        update).
+     *        update). Collective: |z| is rank 0's, broadcast (Q42a).
+     *
+     * Every process holds the same z (formZ's sum is broadcast) and
+     * decides the deflation and its secular equations from |z|, so |z|
+     * must be the same bits everywhere: one ulp of difference on one
+     * process costs the orthogonality 1e-8 (cluster_1e-10, n = 1000,
+     * 2 x 2). dnrm2 does not promise that: MKL sums in an order that
+     * depends on the alignment of z, which differs between the processes'
+     * heaps (MKL_CBWR=COMPATIBLE hides it). Rank 0's dnrm2 keeps the
+     * bits of the reference's own (the lockstep test, with MKL_CBWR).
      */
-    static double normaliseZ(Index size, double *z);
+    double normaliseZ(Index size, double *z) const;
 
     /**
      * @brief Deflation of one rank-one update (my_pdlaed2), on the merged
