@@ -56,7 +56,13 @@ public:
      * (D&C), or bisection and inverse iteration (B&II), which needs memory
      * independent of the input and gives the same bits on every grid. B&II
      * is the default; the D&C is the user's choice, without an automatic
-     * switch between them (optimisation.md, Q36). (The abbreviated
+     * switch between them (optimisation.md, Q36). B&II suits all inputs:
+     * it is the faster above n of about 6000 for most spectra and about
+     * 15000 for tight clusters, with about half the D&C's memory. The D&C
+     * pays off only for spectra known to be highly degenerate (many equal
+     * eigenvalues), where it deflates nearly everything; there B&II is
+     * slower by a share that falls with n (2.6 times at n = 20000, a few
+     * per cent at n = 500000; optimisation.md, S13b). (The abbreviated
      * BisectAndInvIter mirrors DivideAndConquer: doc/C++PORT.md, D11.)
      */
     enum class PentaEigensolver

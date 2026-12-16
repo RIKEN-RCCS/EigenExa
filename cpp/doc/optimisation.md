@@ -4796,7 +4796,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     stages, the test matrix and two spectra (`--spectrum cluster_1e-10`,
     `rank_5`: the D&C's deflation against B&II's 212-bit path), pinned.
     About 20 minutes.
-    *Step S13b (Kon runs it).* `prototype/bench/crossover.py`: `run`
+    *Step S13b (done, 2026-12-16).* `prototype/bench/crossover.py`: `run`
     calls `benchmark_solver` for every n, matrix and method (both methods
     of a pair one after the other), with `--log-timings --check
     --check-samples 16`, the fastest of 3 repeats below n = 5000, and
@@ -4819,6 +4819,56 @@ for every input. The old S11 (large groups in Z) is no longer needed
       / 3.97 s). About 35 minutes on the workstation by S12's times; the
       plan's three matrices alone (`--matrices test cluster_1e-10
       rank_5`) about 12.
+    - *Results* (Varuna, 2 x 2 x 2 threads, pinned, Q42a in, 2026-12-16;
+      totals D&C / B&II at n = 10000, the crossover of the totals; every
+      check passed):
+
+      | matrix | D&C | B&II | ratio | B&II faster from | T: D&C / B&II |
+      |---|---|---|---|---|---|
+      | test | 42.0 | 37.5 | 0.89 | 7000 | 14.9 / 10.4 |
+      | cluster_1e-10 | 43.4 | 37.9 | 0.87 | 6000 | 16.3 / 10.8 |
+      | rank_5 | 27.5 | 27.2 | 0.99 | 1000 | 0.43 / 0.12 |
+      | cluster_1e-14 | 40.2 | 45.6 | 1.13 | (not up to 10000) | 13.2 / 18.5 |
+      | double | 37.6 | 36.8 | 0.98 | 10000 | 10.5 / 9.8 |
+      | degenerate | 27.9 | 115.6 | 4.14 | (not up to 10000) | 0.93 / 88.5 |
+
+      Peak RSS per process at 10000: D&C 886 to 923 MiB, B&II 538 to
+      546 MiB (all matrices). Orthogonality: D&C 3.8e-17 to 9.8e-17,
+      B&II 3.7e-17; eigenvalue errors of both 1e-16 to 2.3e-14 (the D&C's
+      largest on cluster_1e-14).
+    - *Model* (from 8000 to 10000): reduction and back-transformation,
+      the same for both, grow as n^3.03; B&II's T as n^2 (1.94 to 2.02:
+      its vectors cost O(n) each); the D&C's T as n^2.8 where it does
+      not deflate (test, clusters, double: its pdgemm) and as n^1.9
+      where it deflates almost everything (degenerate). So:
+      cluster_1e-14 crosses at about 15000 (T 41 / 42 s; predicted at
+      20000: totals 307 / 291 s, ratio 0.95); double at 10000, ratio
+      0.89 at 20000. degenerate has no crossover: B&II's T stays about
+      95 times the D&C's, but its share of the total falls as 1/n, ratio
+      2.6 at 20000, 1.6 at 50000, 1.3 at 100000, 1.06 at 575000 (one
+      node's rates; on the cluster the 212-bit path parallelises
+      perfectly while the reduction communicates, so likely less).
+    - *The model checked at 15000 and 20000* (Varuna, the same setup;
+      totals D&C / B&II, predicted in brackets):
+
+      | matrix | 15000 | 20000 |
+      |---|---|---|
+      | cluster_1e-14 | 131.7 / 133.2 (132 / 133) | 310.3 / 290.4 (307 / 291) |
+      | degenerate | 93.6 / 290.2 (93 / 290) | 220.9 / 571.0 (220 / 570) |
+
+      Within 1 %. cluster_1e-14 crosses between 15000 and 20000 (ratio
+      1.01, then 0.94); degenerate: ratio 3.10, then 2.58, B&II's T 94
+      times the D&C's at both. Peak RSS at 20000: D&C 3245 to 3260 MiB,
+      B&II 1756 MiB per process. Every check passed.
+    - *Conclusion (S13b, Kon):* B&II stays the default. It is faster from
+      n = 6000 to 7000 on on every matrix whose spectrum is not
+      degenerate, from about 15000 on with tight clusters (a tenth of
+      its vectors on the 212-bit path), takes about half the D&C's
+      memory, and had no accuracy problem in any variant (Q42). The D&C
+      is an advanced option for spectra known to be highly degenerate:
+      there B&II's extra time falls only as 1/n of the total (by the
+      model 2.6 times at 20000, 1.3 at 100000, 1.06 at 575000 on one
+      node's rates).
     - Why degenerate still matters for the choice of the default: B&II's
       extra cost there is the 212-bit path, O(n^2) work (about 9 us per
       row and vector, Q32), while the solve is O(n^3); its share shrinks
@@ -4885,6 +4935,9 @@ for every input. The old S11 (large groups in Z) is no longer needed
 
 ## 7. Open questions
 
+
+## 8. Resolved questions
+
 - **Q42** The D&C and MKL (S13b's finding).
   1. *Netlib's `dlaed4`* (`prototype/bench/netlib_dlaed4/relink.sh`,
      `benchmark_solver_netlib`; Varuna, the variants of S13b): fails as
@@ -4910,7 +4963,8 @@ for every input. The old S11 (large groups in Z) is no longer needed
      `dnrm2` the same everywhere, hence its cure; the reference is
      spared, probably because its arrays sit at the same alignment on
      every process.
-  4. *Step Q42a (for Kon's review).* First try: our own norm
+  4. *Step Q42a (done: Kon's review OK, the tests pass on macOS and
+     Varuna, 2026-12-16).* First try: our own norm
      (`norm2`, a plain loop) in place of both `dnrm2` calls. It broke the
      lockstep test on macOS (`divide_and_conquer.np*`: `normaliseZ`'s rho
      and z no longer the bits of the reference's `dnrm2`, and everything
@@ -4937,9 +4991,17 @@ for every input. The old S11 (large groups in Z) is no longer needed
   5. *Kon (2026-12-15):* no check of the processes' agreement in the
      library (the fix suffices); the accuracy tests also without
      `MKL_CBWR` (above); B&II is not affected.
-
-## 8. Resolved questions
-
+  6. *Varuna with Q42a* (`q42_variants.sh`, MKL's `dlaed4`): every
+     variant accurate. Residual / orthogonality / eigenvalue error: one
+     solve 2.7e-15 / 1.2e-16 / 8.9e-16; `--repeat 2` 2.8e-15 / 1.3e-16;
+     `--repeat 3 --log-timings` 2.7e-15 / 1.2e-16; with AVX2 2.8e-15 /
+     1.2e-16; one thread 2.7e-15 / 1.2e-16; `MKL_CBWR=COMPATIBLE`
+     2.8e-15 / 1.3e-16. So the disagreement on |z| was the whole cause;
+     `rankOneVectors`' per-process `dnrm2` and `dlaed4` do not matter
+     measurably here. The `digest_w` differ between the variants (MKL's
+     paths round differently: the eigenvalues agree to rounding, not to
+     the bit), which is fine as long as the processes of one run agree.
+     Resolved; S13b restarts with a fresh log (the D&C changed).
 - **Q41** The D&C's `m_work`: allocated with the reference's size,
   about 4 local blocks (6.4.3 and its comment in `DivideAndConquer.hpp`:
   about 2.3 used, the rest never touched, so never resident). The

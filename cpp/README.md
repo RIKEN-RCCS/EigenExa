@@ -136,8 +136,12 @@ Frobenius norm of A), with a Makefile (section 4).
   matrix; B&II, bisection and inverse iteration, needs memory independent
   of the input and gives the same eigenvalues and eigenvectors of it on
   every grid; the reference's divide-and-conquer needs about two more
-  local blocks of memory and is the faster one only for small n, about
-  6000 on a workstation; there is no automatic choice), `logTimings` (false; measures the times of the stages and
+  local blocks of memory; there is no automatic choice. B&II suits all
+  inputs: on a workstation it is the faster above n of about 6000 for
+  most spectra and about 15000 for tight clusters. The divide-and-conquer
+  pays off only for spectra known to be highly degenerate (many equal
+  eigenvalues), where B&II is slower by a share that falls with n: 2.6
+  times at 20000, a few per cent at 500000), `logTimings` (false; measures the times of the stages and
   their parts and prints them for every solve, with the statistics).
 - `lastTimings()`: wall-clock times of the stages of the last solve on this
   process (scaling, reduction, `pentaEigenproblem`, back-transformation,
