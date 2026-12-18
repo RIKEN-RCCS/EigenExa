@@ -8,6 +8,7 @@
  *                    [--magnitude M] [--order C|R] [--mf M] [--mb M] [--repeat R] [--check]
  *                    [--eigenvalues FILE] [--tol-residual T] [--tol-orthogonality T]
  *                    [--check-samples K] [--digest] [--log-timings] [--bandwidth] [--spectrum FAMILY]
+ *                    [--bii-round-mib M]
  *   benchmark_solver --dryrun [--processes P] [--threads T] [--memory-per-process GIB]
  *                    [--penta-eigensolver dc|bii] [--n N] [--mf M] [--mb M]
  *
@@ -19,6 +20,9 @@
  *                    or bii, B&II (optimisation.md, route P); default: the
  *                    library's default (bii, Q36), with --impl reference dc
  *                    (the reference has only its D&C)
+ *   --bii-round-mib  B&II: Options::bisectAndInvIterRoundBytes in MiB (default
+ *                    256; Q43): smaller makes its exchange take more rounds
+ *                    from smaller n on, to measure their cost
  *   --n, --seed      test matrix (support/TestMatrix.hpp); default 1000, 1
  *   --magnitude      the matrix is the test matrix times M (default 1), e.g. to
  *                    exercise the scaling stage
@@ -185,6 +189,7 @@ private:
         double tolOrthogonality = 1e-12;
         bool digest = false;
         std::string pentaEigensolver;  // dc or bii; empty until parsed: the default of the implementation
+        double biiRoundMib = 0.0;      // --bii-round-mib; 0: the library's default
         bool logTimings = false;
         bool bandwidth = false;
         std::string spectrum;  // empty: the test matrix; otherwise a key of spectrumKey()
@@ -286,6 +291,14 @@ private:
             {
                 o.pentaEigensolver = argv[++i];
             }
+            else if (arg == "--bii-round-mib" && hasValue)
+            {
+                o.biiRoundMib = std::strtod(argv[++i], nullptr);
+                if (!(o.biiRoundMib > 0.0))
+                {
+                    Log::fail(kProgram + ": --bii-round-mib must be positive", MPI_COMM_WORLD, 2);
+                }
+            }
             else if (arg == "--log-timings")
             {
                 o.logTimings = true;
@@ -384,6 +397,10 @@ private:
         options.pentaEigensolver = o.pentaEigensolver == "bii" ? PentaSolver::PentaEigensolver::BisectAndInvIter
                                                               : PentaSolver::PentaEigensolver::DivideAndConquer;
         options.logTimings = o.logTimings;
+        if (o.biiRoundMib > 0.0)
+        {
+            options.bisectAndInvIterRoundBytes = static_cast<std::size_t>(o.biiRoundMib * 1024.0 * 1024.0);
+        }
         return options;
     }
 

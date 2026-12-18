@@ -83,6 +83,11 @@ public:
         /// (C12), with the divide-and-conquer its deflation per level of merges (N4), with B&II its blocks,
         /// paths and rounds.
         bool logTimings = false;
+        /// B&II only: about the bytes of a process's vectors in one round of its exchange, a bound of its two
+        /// buffers of the round (plus one item each). Below the default of 256 MiB only from n of about 262000
+        /// on: then fewer vectors per round, more rounds (one MPI_Alltoallv each); the results do not depend on
+        /// it (optimisation.md, Q43).
+        std::size_t bisectAndInvIterRoundBytes = std::size_t{256} << 20;
     };
 
     /**

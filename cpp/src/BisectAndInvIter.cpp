@@ -25,15 +25,23 @@
 namespace EigenExa
 {
 
-BisectAndInvIter::BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed) :
+BisectAndInvIter::BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed, std::size_t roundBytes) :
     m_grid(grid),
     m_n(n),
-    m_timed(timed)
+    m_timed(timed),
+    m_roundBatch(roundBatch(n, roundBytes))
 {
     // nop.
 }
 
-std::size_t BisectAndInvIter::workspaceBytes(const GridPlace &grid, Index n, int threads)
+Index BisectAndInvIter::roundBatch(Index n, std::size_t roundBytes)
+{
+    const std::size_t perVector = static_cast<std::size_t>(kRoundShare) * sizeof(double) *
+                                  static_cast<std::size_t>(std::max<Index>(n, 1));
+    return std::clamp(static_cast<Index>(roundBytes / perVector), Index{1}, kExchangeBatch);
+}
+
+std::size_t BisectAndInvIter::workspaceBytes(const GridPlace &grid, Index n, int threads, std::size_t roundBytes)
 {
     constexpr std::size_t kDouble = sizeof(double);
     constexpr std::size_t kDD = sizeof(DoubleDouble);
@@ -52,29 +60,32 @@ std::size_t BisectAndInvIter::workspaceBytes(const GridPlace &grid, Index n, int
                                           sizeof(Move) + 1);
     // Per thread, the dearest path's vectors and factors: a separated eigenvalue (double-double factors, x and y),
     // the 212-bit path (quad-double factors, x and y, the double-double residual), a sub-group of the net
-    // (quad-double factors, kNetBlock quad-double vectors and y), and a group of the block path (V, its factors in
-    // double-double, x and y in double-double, r; H and LAPACK's work are small).
+    // (quad-double factors, kNetBlock quad-double vectors and y), and a group of the block path (its factors in
+    // double-double, x and y in double-double, r, H and its eigenvectors, kInPlaceRows rows of V; V itself is the
+    // group's part of the round's buffer, Q43; LAPACK's work is small).
     const auto blockColumns = static_cast<std::size_t>(std::clamp<double>(
         std::floor(kBlockBudget / static_cast<double>(kDouble * std::max<std::size_t>(size, 1))), 1.0,
         static_cast<double>(std::min(kBlockPathCap, std::max<Index>(n, 1)))));
     const std::size_t separatedBytes = size * (7 * kDD + 2 * kDD);
     const std::size_t bits212Bytes = size * (7 * kQD + 2 * kQD + kDD);
     const std::size_t netBytes = size * (7 * kQD + static_cast<std::size_t>(kNetBlock) * kQD + kQD);
-    const std::size_t blockBytes = size * (blockColumns * kDouble + 7 * kDD + 2 * kDD + kDouble) +
-                                   blockColumns * blockColumns * kDouble * 2;
+    const std::size_t blockBytes = size * (7 * kDD + 2 * kDD + kDouble) +
+                                   blockColumns * blockColumns * kDouble * 2 +
+                                   static_cast<std::size_t>(kInPlaceRows) * blockColumns * kDouble;
     const std::size_t perThread = std::max({separatedBytes, bits212Bytes, netBytes, blockBytes});
     // The rounds' buffers (step 4): this process's vectors (their block rows) and the packed send buffer, each at
-    // most kRoundShare kExchangeBatch vectors plus the largest item; the receive buffer, this grid column's share
-    // of a round's vectors (p kExchangeBatch plus the largest item), its local rows.
-    const std::size_t largestItem = std::min(static_cast<std::size_t>(kBlockPathCap), size);
-    const std::size_t ownVectors = static_cast<std::size_t>(kRoundShare * kExchangeBatch) + largestItem;
-    const std::size_t roundVectors = processes * static_cast<std::size_t>(kExchangeBatch) + largestItem;
+    // most kRoundShare roundBatch() vectors plus the largest item (a group of the block path); the receive buffer,
+    // this grid column's share of a round's vectors (p roundBatch() plus the largest item), its local rows.
+    const auto batch = static_cast<std::size_t>(roundBatch(n, roundBytes));
+    const std::size_t largestItem = blockColumns;
+    const std::size_t ownVectors = static_cast<std::size_t>(kRoundShare) * batch + largestItem;
+    const std::size_t roundVectors = processes * batch + largestItem;
     const std::size_t columnShare = (roundVectors + static_cast<std::size_t>(grid.cols) - 1) /
                                     static_cast<std::size_t>(grid.cols);
-    const std::size_t roundBytes = kDouble * (2 * ownVectors * size + columnShare * rowsPerProcess);
+    const std::size_t buffers = kDouble * (2 * ownVectors * size + columnShare * rowsPerProcess);
     // The moves of step 6: two buffers of kExchangeBatch local columns and two held columns.
     const std::size_t moveBytes = kDouble * (2 * static_cast<std::size_t>(kExchangeBatch) + 2) * localRows;
-    return positions + threadCount * perThread + roundBytes + moveBytes;
+    return positions + threadCount * perThread + buffers + moveBytes;
 }
 
 BisectAndInvIter::Interval BisectAndInvIter::startInterval(const PentadiagonalBand &band)
@@ -619,6 +630,7 @@ void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupS
     const MPI_Comm comm = m_grid.comm();
     const Lapack::Int m = Lapack::toInt(n, "BisectAndInvIter: block rows", comm);
     const Lapack::Int columns = Lapack::toInt(c, "BisectAndInvIter: group size", comm);
+    const Lapack::Int ldzInt = Lapack::toInt(ldz, "BisectAndInvIter: ldz", comm);
 
     // One shift below the group, one factorisation in double-double.
     const DoubleDouble mu = DoubleDouble(low) - DoubleDouble(shiftDistance(high - low, norm, kEps));
@@ -626,29 +638,30 @@ void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupS
     const DoubleDouble pivmin(solvePivmin(kEpsDD, norm));
     PentadiagonalKernels::factorise<DoubleDouble>(band, mu, pivmin, factors);
 
-    // V: n x c, column j from the start vector of position run.first + j (L10).
-    std::vector<double> v(static_cast<std::size_t>(n * c));
+    // V: n x c, column j from the start vector of position run.first + j (L10). V lives in z, the group's part of
+    // the round's buffer, so that the block path needs no copy of its vectors (Q43).
+    double *const v = z;
     for (Index j = 0; j < c; ++j)
     {
         for (Index r = 0; r < n; ++r)
         {
-            v[static_cast<std::size_t>(r + j * n)] = startValue(run.first + j, block.first + r);
+            v[r + j * ldz] = startValue(run.first + j, block.first + r);
         }
     }
     std::vector<DoubleDouble> x(static_cast<std::size_t>(n));
     std::vector<double> tau(static_cast<std::size_t>(c));
     Lapack::Int lwork = -1, info = 0;
     double query = 0.0;
-    dgeqrf_(&m, &columns, v.data(), &m, tau.data(), &query, &lwork, &info);
+    dgeqrf_(&m, &columns, v, &ldzInt, tau.data(), &query, &lwork, &info);
     double queryQ = 0.0;
-    dorgqr_(&m, &columns, &columns, v.data(), &m, tau.data(), &queryQ, &lwork, &info);
+    dorgqr_(&m, &columns, &columns, v, &ldzInt, tau.data(), &queryQ, &lwork, &info);
     lwork = static_cast<Lapack::Int>(std::max({query, queryQ, 1.0}));
     std::vector<double> work(static_cast<std::size_t>(lwork));
     for (int step = 0; step < steps; ++step)
     {
         for (Index j = 0; j < c; ++j)
         {
-            double *column = &v[static_cast<std::size_t>(j * n)];
+            double *column = &v[j * ldz];
             for (Index r = 0; r < n; ++r)
             {
                 x[static_cast<std::size_t>(r)] = DoubleDouble(column[r]);
@@ -665,8 +678,8 @@ void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupS
                 column[r] = (x[static_cast<std::size_t>(r)] / length).toDouble();
             }
         }
-        dgeqrf_(&m, &columns, v.data(), &m, tau.data(), work.data(), &lwork, &info);
-        dorgqr_(&m, &columns, &columns, v.data(), &m, tau.data(), work.data(), &lwork, &info);
+        dgeqrf_(&m, &columns, v, &ldzInt, tau.data(), work.data(), &lwork, &info);
+        dorgqr_(&m, &columns, &columns, v, &ldzInt, tau.data(), work.data(), &lwork, &info);
     }
 
     // Rayleigh-Ritz: H = V^T (T - mu I) V, column by column of (T - mu I) V in double-double.
@@ -678,7 +691,7 @@ void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupS
     const double alpha = 1.0, beta = 0.0;
     for (Index j = 0; j < c; ++j)
     {
-        const double *column = &v[static_cast<std::size_t>(j * n)];
+        const double *column = &v[j * ldz];
         for (Index k = 0; k < n; ++k)
         {
             x[static_cast<std::size_t>(k)] = DoubleDouble(column[k]);
@@ -689,7 +702,7 @@ void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupS
             r[static_cast<std::size_t>(k)] =
                 (y[static_cast<std::size_t>(k)] - mu * x[static_cast<std::size_t>(k)]).toDouble();
         }
-        dgemv_(&transpose, &m, &columns, &alpha, v.data(), &m, r.data(), &one, &beta,
+        dgemv_(&transpose, &m, &columns, &alpha, v, &ldzInt, r.data(), &one, &beta,
                &h[static_cast<std::size_t>(j * c)], &one, 1);
     }
     for (Index j = 0; j < c; ++j)
@@ -713,9 +726,20 @@ void BisectAndInvIter::blockVectors(const Run &run, double *z, Index ldz, GroupS
     dsyevd_("V", "U", &columns, h.data(), &columns, theta.data(), workE.data(), &lworkE, iworkE.data(), &liworkE,
             &info, 1, 1);
 
-    // z := V Y; the eigenvalues mu + theta.
-    const Lapack::Int ldzInt = Lapack::toInt(ldz, "BisectAndInvIter: ldz", comm);
-    dgemm_("N", "N", &m, &columns, &columns, &alpha, v.data(), &m, h.data(), &columns, &beta, z, &ldzInt, 1, 1);
+    // z := V Y in place, kInPlaceRows rows at a time (each row of z is its row of V times Y); the eigenvalues
+    // mu + theta.
+    std::vector<double> rowsOfV(static_cast<std::size_t>(std::min(n, kInPlaceRows) * c));
+    for (Index first = 0; first < n; first += kInPlaceRows)
+    {
+        const Index count = std::min(kInPlaceRows, n - first);
+        for (Index j = 0; j < c; ++j)
+        {
+            std::copy_n(&v[first + j * ldz], count, &rowsOfV[static_cast<std::size_t>(j * count)]);
+        }
+        const Lapack::Int countInt = static_cast<Lapack::Int>(count);
+        dgemm_("N", "N", &countInt, &columns, &columns, &alpha, rowsOfV.data(), &countInt, h.data(), &columns, &beta,
+               &z[first], &ldzInt, 1, 1);
+    }
 
     // Gram-Schmidt twice in double-double (Q28): column j against the final columns before it.
     for (Index j = 0; j < c; ++j)
@@ -1412,10 +1436,10 @@ std::vector<int> BisectAndInvIter::assign(const std::vector<Item> &items, std::v
 {
     const int processes = m_grid.size();
     const auto count = static_cast<Index>(items.size());
-    const Index roundVectors = static_cast<Index>(processes) * kExchangeBatch;
-    const Index share = kRoundShare * kExchangeBatch;
+    const Index roundVectors = static_cast<Index>(processes) * m_roundBatch;
+    const Index share = kRoundShare * m_roundBatch;
 
-    // The rounds: about p kExchangeBatch vectors each, in the order of the positions.
+    // The rounds: about p m_roundBatch vectors each, in the order of the positions.
     roundStarts.assign(1, 0);
     Index inRound = 0;
     for (Index k = 0; k < count; ++k)
@@ -1465,7 +1489,7 @@ std::vector<int> BisectAndInvIter::assign(const std::vector<Item> &items, std::v
         {
             if (open.empty())
             {
-                // Not reached: a round has at most p kExchangeBatch vectors plus one item, below p `share`.
+                // Not reached: a round has at most p m_roundBatch vectors plus one item, below p `share`.
                 for (int q = 0; q < processes; ++q)
                 {
                     open.push({0.0, q});

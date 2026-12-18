@@ -142,7 +142,11 @@ Frobenius norm of A), with a Makefile (section 4).
   pays off only for spectra known to be highly degenerate (many equal
   eigenvalues), where B&II is slower by a share that falls with n: 2.6
   times at 20000, a few per cent at 500000), `logTimings` (false; measures the times of the stages and
-  their parts and prints them for every solve, with the statistics).
+  their parts and prints them for every solve, with the statistics),
+  `bisectAndInvIterRoundBytes` (256 MiB; B&II only: about the memory of a
+  process's vectors in one round of its exchange; from n of about 262000
+  on it means fewer vectors per round and more rounds, the results stay
+  the same).
 - `lastTimings()`: wall-clock times of the stages of the last solve on this
   process (scaling, reduction, `pentaEigenproblem`, back-transformation,
   total; the reduction's parts in `reductionParts`: multiply, trailing,
@@ -475,6 +479,7 @@ D&C's deflation per level of merges, N4), `--spectrum FAMILY`
 (instead of the test matrix, a matrix with known eigenvalues from the
 tests' families, e.g. `cluster_1e-14`, `double`, `degenerate`,
 `all_scales`; adds the eigenvalue error against them),
+`--bii-round-mib M` (`Options::bisectAndInvIterRoundBytes` in MiB),
 `--dryrun` (no solve: the memory estimate per process by part,
 `PentaSolver::memoryEstimate`; with `--processes P` and `--threads T` for
 another job than the run's own, and `--memory-per-process GIB` to check that

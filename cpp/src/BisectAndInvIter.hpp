@@ -126,7 +126,8 @@
  *  - c <= kBlockPathCap (128: above, the Gram-Schmidt in double-double
  *    below makes it dearer than the 212-bit path; Q28);
  *  - its block rows times c doubles fit kBlockBudget (512 MiB): the block
- *    path holds the group's vectors on one process;
+ *    path holds the group's vectors on one process, as one item of a
+ *    round (in place in the round's buffer, Q43);
  * every other group takes the 212-bit path.
  *
  * The block path (S9; B3.5, L8). One shift mu = low - delta for the whole
@@ -242,12 +243,12 @@
  *     process (ten doubles each), which then all build the same sub-groups
  *     of the net (L5).
  *  4. Rounds (Q31). The items, in the order of their positions, are cut
- *     into rounds of about p kExchangeBatch vectors (an item that would
+ *     into rounds of about p m_roundBatch vectors (an item that would
  *     exceed it opens the next round). Within a round, the items in the
  *     order of their estimated cost (cost(): vectors x block rows x a
  *     weight of the path), largest first, each go to the process with the
  *     least estimated work in the round (ties: the lower rank) among those
- *     with fewer than kRoundShare kExchangeBatch vectors of it, so that the
+ *     with fewer than kRoundShare m_roundBatch vectors of it, so that the
  *     rounds are balanced and a process's buffers bounded. Each process
  *     computes its items of the round on its threads into a buffer of the
  *     blocks' rows and sends each vector's rows to their processes, in one
@@ -271,10 +272,16 @@
  *     grid row take kExchangeBatch moves each, across cycles. Nothing
  *     moves, and nothing is exchanged, when midpoints and final
  *     eigenvalues agree in order.
- * Memory per process: the round's vectors, the packed send buffer and the
- * receive buffer, each at most kRoundShare kExchangeBatch vectors plus one
- * item, times n doubles; on the block path also its V (kBlockBudget); the isolations of
- * all positions of the 212-bit path (ten doubles each). The largest item is
+ * Memory per process: the round's vectors and the packed send buffer,
+ * each at most kRoundShare m_roundBatch vectors plus one item, times n
+ * doubles, and the receive buffer, this grid column's share of a round:
+ * m_roundBatch is kExchangeBatch, or fewer from n of about 262000 on, so
+ * that the two hold at most about the option's bytes (256 MiB by default)
+ * plus an item each (Q43: before, 64 vectors of n doubles whatever p, 2.4
+ * GB at n = 575000); the block path computes in its item's part of the
+ * round's vectors, the other paths need some n doubles per thread; the
+ * isolations of all positions of the 212-bit path (ten doubles each). The
+ * result does not depend on m_roundBatch (the tests take 1). The largest item is
  * a group of the block path (within kBlockBudget) or a sub-group of the
  * net, which its owner holds whole: unbounded, as it depends on the input
  * (Q30 (b): such sub-groups are improbable, and where memory runs out the
@@ -282,7 +289,8 @@
  * input that would fit). The moves of step 6: two buffers of
  * kExchangeBatch local columns, and at most two held columns. The result does not
  * depend on the numbers of processes and threads (L10): every vector is a
- * function of T and its position, and computed on one thread.
+ * function of T and its position, and computed on one thread (the block
+ * path: a group, on one thread).
  * Debug builds check every sub-group of the net against all vectors of its
  * group (Q24 (c)) in the distributed Z: the group's columns are gathered.
  *
@@ -452,7 +460,7 @@ protected:
      * Rayleigh-Ritz problem, L8.)
      */
     static constexpr Index kBlockPathCap = 128;
-    /// The memory for a group's vectors on the block path, in bytes (L7; Q27).
+    /// The memory for a group's vectors on the block path, in bytes (L7; Q27): its part of the round's buffer.
     static constexpr double kBlockBudget = 512.0 * 1024.0 * 1024.0;
     /// The block iteration runs until rho^steps <= this: the vectors' parts outside the group below eps^2 ...
     static constexpr double kBlockDamping = 1e-18;
@@ -493,7 +501,11 @@ protected:
 
     // ---- The distribution (S10a; L6).
 
-    /// Vectors per process in one round of the exchange (L6): the size of the rounds' buffers (to be tuned).
+    /**
+     * Vectors per process in one round of the exchange (L6): the size of
+     * the rounds' buffers. At most: m_roundBatch takes fewer where
+     * kRoundShare of them would exceed the round's bytes (Q43).
+     */
     static constexpr Index kExchangeBatch = 64;
     /// An isolation travels as this many doubles: lo and hi (four each), the distance, isolated (1 or 0).
     static constexpr Index kIsolationDoubles = 10;
@@ -501,8 +513,10 @@ protected:
     static constexpr Index kIsolationChunk = 32;
     /// A thread's CountMemo is emptied before the next position once it holds more points (about 0.5 MB).
     static constexpr std::size_t kCountMemoLimit = 4096;
-    /// A process takes items of a round while it holds fewer than this times kExchangeBatch of its vectors (Q31).
+    /// A process takes items of a round while it holds fewer than this times m_roundBatch of its vectors (Q31).
     static constexpr Index kRoundShare = 2;
+    /// Rows of V := V Y at a time on the block path (blockVectors(), in place: a buffer of this many rows).
+    static constexpr Index kInPlaceRows = 256;
     // The estimated cost of a vector per row of its block, by path, relative to a separated eigenvalue, to balance
     // the rounds (Q31): from Kon's run at n = 10000 (S11; core-seconds per vector).
     static constexpr double kCostSeparated = 1.0;
@@ -895,6 +909,10 @@ protected:
     /// Whether groups may take the block path (true); the tests set it false to send all to the 212-bit path.
     bool m_blockPath = true;
 
+    /// Vectors per process in a round of the exchange: roundBatch() of n and the round's bytes (Q43; the tests
+    /// set it to 1 to check that the result does not depend on it).
+    Index m_roundBatch = kExchangeBatch;
+
     /// The times of the parts of the last solve() (all 0 unless m_timed); vectors() adds those of its parts.
     Timings m_timings;
 
@@ -911,8 +929,24 @@ public:
      * @param n      Matrix size, n >= 0.
      * @param timed  Whether solve() measures the times of its parts
      *               (timings(); Options::logTimings).
+     * @param roundBytes  The bytes of a process's vectors in one round of
+     *               the exchange, about (roundBatch(); Q43).
      */
-    BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed);
+    BisectAndInvIter(const ProcessGrid &grid, Index n, bool timed, std::size_t roundBytes = kRoundBytes);
+
+    /**
+     * The default of a process's vectors' bytes in one round of the
+     * exchange (PentaSolver::Options::bisectAndInvIterRoundBytes; Q43).
+     */
+    static constexpr std::size_t kRoundBytes = std::size_t{256} << 20;
+
+    /**
+     * @brief Vectors per process in a round of the exchange: kExchangeBatch,
+     *        or fewer where kRoundShare of them, of n doubles each, would
+     *        exceed @p roundBytes (from n of about roundBytes / 1024 on), at
+     *        least 1 (Q43).
+     */
+    static Index roundBatch(Index n, std::size_t roundBytes);
 
     /**
      * @brief An estimate of the bytes this process's stage for n x n
@@ -925,9 +959,11 @@ public:
      *        the dearest item at once. The isolations count for every
      *        position. Not the MPI's, the BLAS's and LAPACK's own memory,
      *        and not the check of the nets in debug builds (checkNets()).
-     * @param threads The OpenMP threads per process.
+     * @param threads    The OpenMP threads per process.
+     * @param roundBytes As the constructor's.
      */
-    static std::size_t workspaceBytes(const GridPlace &grid, Index n, int threads);
+    static std::size_t workspaceBytes(const GridPlace &grid, Index n, int threads,
+                                      std::size_t roundBytes = kRoundBytes);
 
     BisectAndInvIter(const BisectAndInvIter &) = delete;
     BisectAndInvIter &operator=(const BisectAndInvIter &) = delete;

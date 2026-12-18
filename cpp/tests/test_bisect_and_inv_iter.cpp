@@ -935,7 +935,7 @@ public:
         std::vector<Index> roundStarts;
         const std::vector<int> assignment = stage.assign(items, roundStarts);
         const int processes = grid.size();
-        const Index share = kRoundShare * kExchangeBatch;
+        const Index share = kRoundShare * stage.m_roundBatch;
         bool valid = roundStarts.front() == 0 && roundStarts.back() == static_cast<Index>(items.size());
         bool bounded = true, balanced = true;
         std::vector<Index> itemsOfProcess(static_cast<std::size_t>(processes), 0);
@@ -965,10 +965,12 @@ public:
                 balanced = balanced && *most - *least <= largest;
             }
         }
-        const bool everyone = static_cast<Index>(items.size()) < processes ||
+        // Every process some item, where the rounds are large enough (with m_roundBatch = 1 a round of pairs has
+        // fewer items than processes, and every round begins again with the lowest ranks).
+        const bool everyone = static_cast<Index>(items.size()) < processes || stage.m_roundBatch < kExchangeBatch ||
                               std::count(itemsOfProcess.begin(), itemsOfProcess.end(), 0) == 0;
         Checks::check(valid && everyone, where + ": assign() left items or processes without one");
-        Checks::check(bounded, where + ": assign() gave a process more than kRoundShare kExchangeBatch vectors");
+        Checks::check(bounded, where + ": assign() gave a process more than kRoundShare m_roundBatch vectors");
         Checks::check(balanced, where + ": assign() unbalanced beyond the largest item");
     }
 
@@ -979,12 +981,46 @@ public:
         Accuracy accuracy;
         checkAssignment(grid, stage, where);
         checkVectors(grid, stage, band, where, true, accuracy);
+        checkRoundBatch(grid, stage, where);
         checkVectors(grid, stage, band, where + ", all groups in 212 bits", false, accuracy);
         if (band.n == 200 && grid.order() == GridOrder::ColumnMajor)
         {
             measureDivideAndConquer(band, accuracy.residualDC, accuracy.pairDC);
             m_accuracy[band.name] = accuracy;
         }
+    }
+
+    /**
+     * Q43: one vector per process and round (m_roundBatch = 1, the most
+     * rounds) gives the same bits of Z and w as the default, and assign()
+     * keeps its bounds; the paths free.
+     */
+    static void checkRoundBatch(const ProcessGrid &grid, BisectAndInvIterTest &stage, const std::string &where)
+    {
+        const Gathered reference = solveVectors(grid, stage, true);
+        const Index saved = stage.m_roundBatch;
+        stage.m_roundBatch = 1;
+        checkAssignment(grid, stage, where + ", one vector per round");
+        const Gathered one = solveVectors(grid, stage, true);
+        stage.m_roundBatch = saved;
+        Checks::check(one.digestZ == reference.digestZ && one.digestW == reference.digestW,
+                      where + ": Z or w differ with one vector per process and round");
+        // A process takes items while it holds fewer than kRoundShare vectors: at most kRoundShare - 1 and an item.
+        const Index largestItem = std::max({Index{1}, one.statistics.groups.largestBlock,
+                                            one.statistics.groups.largestNet});
+        Checks::check(one.statistics.rounds >= reference.statistics.rounds &&
+                          one.statistics.largestRound <= kRoundShare - 1 + largestItem,
+                      where + ": one vector per round: fewer rounds than with the default, or more vectors in one");
+    }
+
+    /// Q43: roundBatch() of n and the round's bytes.
+    static void checkRoundBatchSizes()
+    {
+        Checks::check(roundBatch(1000, kRoundBytes) == kExchangeBatch && roundBatch(0, kRoundBytes) == kExchangeBatch &&
+                          roundBatch(262144, kRoundBytes) == kExchangeBatch &&
+                          roundBatch(262145, kRoundBytes) == kExchangeBatch - 1 &&
+                          roundBatch(575000, kRoundBytes) == 29 && roundBatch(10, 0) == 1,
+                      "roundBatch(): kExchangeBatch up to n = 262144 at 256 MiB, 29 at 575000, at least 1");
     }
 
     // ---- S4, S5. Grouping -----------------------------------------------------------
@@ -1199,6 +1235,7 @@ public:
                 }
             }
             checkSplitCases();
+            checkRoundBatchSizes();
             checkConstructedCases();
             checkRandomBrackets();
             Checks::check(m_worst.batched > 0, "no count of the bisection made kCountBatch at a time");

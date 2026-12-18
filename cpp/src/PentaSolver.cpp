@@ -62,6 +62,9 @@ LocalLayout PentaSolver::layout(Index n) const
                        m_options.backTransformBlockSize);
 }
 
+static_assert(PentaSolver::Options{}.bisectAndInvIterRoundBytes == BisectAndInvIter::kRoundBytes,
+              "the default of Options::bisectAndInvIterRoundBytes is BisectAndInvIter's");
+
 std::size_t PentaSolver::MemoryEstimate::solver() const
 {
     return band + std::max({reduction, pentaEigenproblem, backTransformation});
@@ -89,7 +92,8 @@ PentaSolver::MemoryEstimate PentaSolver::memoryEstimateAt(Index n, const GridPla
     estimate.reduction = PentadiagonalReduction::workspaceBytes(place, n, options.reductionBlockSize);
     if (options.pentaEigensolver == PentaEigensolver::BisectAndInvIter)
     {
-        estimate.pentaEigenproblem = BisectAndInvIter::workspaceBytes(place, n, threads);
+        estimate.pentaEigenproblem =
+            BisectAndInvIter::workspaceBytes(place, n, threads, options.bisectAndInvIterRoundBytes);
         estimate.inputDependent = true;
     }
     else
@@ -269,7 +273,7 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     if (bisectAndInvIter)
     {
         // B&II, bisection and inverse iteration (optimisation.md, route P): eigenvalues w and eigenvectors z of T.
-        BisectAndInvIter stage(*m_grid, n, m_options.logTimings);
+        BisectAndInvIter stage(*m_grid, n, m_options.logTimings, m_options.bisectAndInvIterRoundBytes);
         stage.solve({.n = n, .d = d.data(), .e = shifted.data(), .f = &shifted[static_cast<std::size_t>(lde)]}, w,
                     z, ldz);
         m_timings.bisectAndInvIter = stage.timings();

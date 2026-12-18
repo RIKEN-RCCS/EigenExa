@@ -4988,6 +4988,9 @@ for every input. The old S11 (large groups in Z) is no longer needed
     - *Back-transformation:* 4.5 TFLOP/s per node (about 62 % of the
       8480+'s FP64 peak at base clock), 18.0 on 4 nodes, 65.4 on 16
       (91 %).
+    - *B&II's paths* (`cluster_summary.py` reading the `.err` files):
+      double all 50000 vectors on the block path; degenerate 49673 on
+      the 212-bit path; the others all separated.
     - *T:* B&II's time scales as n^2 / p (24.4 s at 50000 on 1 node,
       24.5 s at 100000 on 4, 9.6 s at 120000 on 16); the D&C's as
       n^3 / p (149.9, 298.5 s): at 100000 on 4 nodes it is 12 times
@@ -5042,6 +5045,45 @@ for every input. The old S11 (large groups in Z) is no longer needed
   (or instead of) it: fewer, larger processes, 169 x 14 on 22 nodes
   (8 per node, if a NUMA domain has 14 cores; C3b's 28 threads
   spanned two): half the per-process costs per node. Kon?
+  *Update (2026-12-18):* not binding on CFCA after all. The queue for
+  S13d has 512 GiB installed per node (the documentation's "256 GB"
+  is wrong in most places): Linux sees 503 GiB (540.2e9 bytes; the rest
+  firmware and kernel), Slurm grants at most `--mem=470000` MiB (459
+  GiB; the rest for the system). 23 nodes: 10.3 TiB. 361 x 7 has 28.2
+  GiB per process (0.5 GiB kept for MPI), and `--dryrun`'s bound fits
+  up to n of about 700000 (peak 28386 MiB at 700000; 750000 does not);
+  with B&II's realistic need (about 2 GiB) up to about 780000. Time by
+  S13c's rates: about 10 h at 700000, 14 h at 780000 (n^3), within
+  the 24 h. Q43's change would lift the bound towards the realistic
+  limit; not needed for 575000. Open whether to do it (a general
+  library: B&II's buffers grow with n, not with n / p).
+  *Kon (2026-12-18): do it now* (his concern, the performance: the
+  rounds below n of about 262000 are unchanged; at 575000 on 361
+  processes about 55 instead of about 25, as many as C1a already ran
+  at 50000 on 16, whose exchange took 1.5 s in all).
+  *Step S13e (for Kon's review).* (1) `BisectAndInvIter::roundBatch(n,
+  roundBytes)`: the vectors per process and round, kExchangeBatch (64)
+  or fewer where kRoundShare of them of n doubles exceed `roundBytes`,
+  at least 1; `m_roundBatch` replaces kExchangeBatch in `assign()`.
+  `roundBytes` is a new option, `PentaSolver::Options::
+  bisectAndInvIterRoundBytes` (256 MiB, as `BisectAndInvIter::
+  kRoundBytes`, a `static_assert` keeps the two equal; please check the
+  API), and `benchmark_solver --bii-round-mib M`. At 256 MiB: 64 up to
+  n = 262144, 29 at 575000. (2) The block path computes in place, in
+  its item's part of the round's buffer (`blockVectors`: V is z; z := V
+  Y by `kInPlaceRows` = 256 rows at a time through a buffer of 256 x c),
+  instead of a V of up to `kBlockBudget` per thread: no shared budget
+  and no waiting needed (the earlier proposal), and the threads' paths
+  cost some n doubles each. (3) `workspaceBytes` follows: at 575000 on
+  361 x 7 the bound of T 3833 MiB instead of 6888 (now led by the net's
+  512 n bytes per thread, 2.1 GB, and an item of the block path in both
+  buffers); the peak 17.5 GiB per process. Tests: `roundBatch()`'s
+  values; for every band and grid of `test_bisect_and_inv_iter`,
+  `m_roundBatch = 1` gives the same bits of Z and w as the default, and
+  `assign()` keeps its bounds (`checkRoundBatch`); the in-place block
+  path passes the accuracy checks. Sandbox: n = 2000, double, 4
+  processes: 8 rounds at the default, 500 at `--bii-round-mib 0.01`,
+  the same `digest_z`, T 1.73 / 1.72 s.
 
 
 ## 8. Resolved questions
