@@ -3,7 +3,8 @@
 
 Reads the output files of the runs (one run per file, as the job scripts
 write them: an optional header line "S13c NAME: N node(s), ...", the
---dryrun summary, the run's own summary and its INFO lines) and prints
+--dryrun summary, the run's own summary, and its INFO lines, also from the
+.err file beside a .out file) and prints
 
     times    per run: the total and the stages, the reduction's v := A u
              rate against the triad bandwidth of the same run
@@ -43,6 +44,13 @@ def parse(path):
     run = {"file": path, "name": path.rsplit("/", 1)[-1].split("_")[0], "nodes": None}
     with open(path) as log:
         text = log.read()
+    # The INFO lines (B&II's paths) go to stderr: the job's .err file beside the .out, if there is one.
+    if path.endswith(".out"):
+        try:
+            with open(path[:-4] + ".err") as err:
+                text += "\n" + err.read()
+        except OSError:
+            pass
     header = re.search(r"^S13\w (\S+): (\d+) node", text, re.M)
     if header:
         run["name"], run["nodes"] = header.group(1), int(header.group(2))

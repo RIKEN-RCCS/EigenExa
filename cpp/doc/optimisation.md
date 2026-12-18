@@ -4944,6 +4944,67 @@ for every input. The old S11 (large groups in Z) is no longer needed
     rate, both normalised to cores x seconds / n^3 (constant under
     perfect scaling), peak RSS against `--dryrun`, residual,
     orthogonality, and B&II's parts and paths.
+    *Ran on another cluster* (2026-12-17; the first was taken offline):
+    CFCA's test queue, Intel Xeon Platinum 8480+ (Sapphire Rapids), 112
+    cores and 256 GiB per node, up to 40 nodes, 30 minutes; Kon's
+    adaptation (7 threads per process, 16 per node; C1c 100 x 1; C3 on
+    16 nodes; `srun`), `EIGENEXA_ARCH=sapphirerapids`, a newer CMake
+    installed locally and a GCC >= 10 for ICPX's libstdc++ (`<compare>`,
+    `<numbers>`). Times in s; "red", "BT": cores x s / n^3 x 1e12:
+
+    | run | nodes | p x t | n | what | total | reduction | T | BT | v := A u GB/s (of triad) | comm | red | BT |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | C1a | 1 | 16 x 7 | 50000 | bii | 285.8 | 205.4 | 24.4 | 56.0 | 493 (102 %) | 3.7 % | 184 | 50 |
+    | C1b | 1 | 16 x 7 | 50000 | dc | 410.3 | 205.5 | 149.9 | 54.8 | 493 (102 %) | 3.6 % | 184 | 49 |
+    | C1c | 1 | 100 x 1 | 50000 | bii | 331.4 | 237.8 | 25.0 | 68.4 | 422 (97 %) | 42.7 % | 190 | 55 |
+    | C2a | 4 | 64 x 7 | 100000 | bii | 559.9 | 424.0 | 24.5 | 111.0 | 1976 (102 %) | 7.3 % | 190 | 50 |
+    | C2b | 4 | 64 x 7 | 100000 | dc | 834.7 | 423.9 | 298.5 | 112.0 | 1976 (102 %) | 7.2 % | 190 | 50 |
+    | C2c | 4 | 64 x 7 | 100000 | bii, order R | 559.5 | 421.5 | 24.5 | 113.2 | 1979 (102 %) | 6.0 % | 189 | 51 |
+    | C3a | 16 | 256 x 7 | 120000 | bii | 259.9 | 197.0 | 9.6 | 52.9 | 8137 (105 %) | 14.1 % | 204 | 55 |
+    | C3b | 16 | 64 x 28 | 120000 | bii | 472.7 | 392.1 | 11.5 | 68.6 | 3748 (49 %) | 15.2 % | 407 | 71 |
+    | C4a | 1 | 16 x 7 | 50000 | bii, double | 283.4 | 204.8 | 22.0 | 56.6 | 493 | 3.8 % | 184 | 51 |
+    | C4b | 1 | 16 x 7 | 50000 | bii, degenerate | 445.8 | 205.1 | 185.3 | 55.4 | 492 | 4.0 % | 184 | 50 |
+    | C5a/b | 1 | 16 x 7 | 50000 | bii, mf 32 / 64 | 293.0 / 283.1 | 212.5 / 203.2 | | | | | 190 / 182 | |
+    | C5c/d | 1 | 16 x 7 | 50000 | bii, mb 64 / 256 | 299.7 / 285.0 | | | 69.8 / 55.1 | | | | 63 / 49 |
+
+    Every check passed (residual 4.6e-15 to 9.0e-15, orthogonality
+    1.3e-17 to 9.0e-17; without `MKL_CBWR`). Peak RSS against
+    `--dryrun`: B&II 0.55 to 0.93, D&C 0.73, but 1.41 for C1c (100
+    processes per node: about 300 MiB per process the estimate leaves
+    out, MPI's own).
+    - *The reduction* runs at the node's triad bandwidth (about 485 GB/s
+      per node, 4.3 GB/s per core): v := A u, about 82 % of it, cannot
+      go faster with this algorithm. It scales: cores x s / n^3 184 on
+      1 node, 190 on 4, 204 on 16 (the communication's share 3.7, 7.3,
+      14.1 %). Placement (`--order R`) changes nothing.
+    - *Threads:* 100 x 1 spends 43 % of the reduction communicating;
+      64 x 28 halves v := A u's bandwidth (49 % of triad): a process of
+      28 threads spans more than one NUMA domain (8480+: 56 cores per
+      socket; first touch puts its block on one). 7 threads per process
+      is right here; on another node, at most a NUMA domain's cores.
+    - *Block sizes:* mf 64 1 % faster than 48 (within the noise; 32 3 %
+      slower); mb 128 = 256, 64 25 % slower in the back-transformation.
+      The defaults stay.
+    - *Back-transformation:* 4.5 TFLOP/s per node (about 62 % of the
+      8480+'s FP64 peak at base clock), 18.0 on 4 nodes, 65.4 on 16
+      (91 %).
+    - *T:* B&II's time scales as n^2 / p (24.4 s at 50000 on 1 node,
+      24.5 s at 100000 on 4, 9.6 s at 120000 on 16); the D&C's as
+      n^3 / p (149.9, 298.5 s): at 100000 on 4 nodes it is 12 times
+      B&II's, a third of the total. degenerate: B&II's T 185 s (7.6
+      times its normal 24; on Varuna 95 times the D&C's T); the total
+      446 s against the D&C's about 265 s (205 + 56 + a few seconds of
+      deflated T): ratio about 1.7, the model's 1.6 for 50000.
+    - *n = 575000 on this cluster* (see Q43): A and Z take 4.81 TiB, so
+      at least 20 of its nodes for them alone; on 23 nodes (2576 cores),
+      361 x 7 (19 x 19, 16 per node): A + Z 219 GiB of the node's 250,
+      about 1.9 GiB per process left for the band, B&II (its estimate:
+      6.7 GiB, its realistic need about 2 GiB: two round buffers of 128
+      vectors of n doubles, 7 threads' separated path), MPI. Does not
+      fit as it is. Time by these rates (red 204 to 215, BT 55, B&II's
+      T 1.1e-6 cores x s / n^2): reduction 4.3 to 4.5 h, BT 1.2 h, T 2.5
+      min: 5.4 to 5.7 h on 2527 cores, against the per-core parity of
+      10708 x 5000 / 2527 s = 5.9 h (on a different machine than 2024's).
   - **S13d** (`cpu`, AMD; one submission each, after S13c):
     1. a step up: n = 200000 on 6 nodes (576 cores), both stages, plus
        B&II at 300000; N1 (MKL against AOCL) here;
@@ -4960,6 +5021,27 @@ for every input. The old S11 (large groups in Z) is no longer needed
     baseline; C4, C8, C10 for the communication, as the runs show).
 
 ## 7. Open questions
+
+- **Q43** B&II's memory for n = 575000 on CFCA (S13c): Q40 again, now
+  binding. With 256 GiB and 112 cores per node, A and Z leave about
+  1.9 GiB per process on 23 nodes (361 x 7). B&II needs about 2 GiB
+  there (its estimate, a bound, 6.7 GiB): the rounds' two buffers
+  (`kRoundShare kExchangeBatch` = 128 vectors plus an item, n doubles
+  each: 1.2 to 2.4 GB) and, per thread, its path (separated: about
+  146 n bytes, 84 MB; the bound counts the block path's
+  `kBlockBudget`, 512 MiB, per thread). Proposed (S13e, small): (1)
+  the rounds' buffers by bytes (a process's vectors per round at most
+  max(threads, kRoundBudget / (8 n)), kRoundBudget about 256 MiB: 58
+  vectors at 575000; about twice as many rounds, now about 25 at 361
+  processes), (2) the block path's budget per process, shared by its
+  threads (a group waits for budget rather than taking 512 MiB per
+  thread), (3) the estimate follows both. B&II's realistic need at
+  575000 then about 1.3 GiB (two buffers of 268 MB, 7 x 84 MB, 190 MB
+  of positions), its bound about 1.8 GiB: 361 x 7 fits, with 0.1 to
+  0.6 GiB per process for MPI (C1c: about 0.3) — tight. Together with
+  (or instead of) it: fewer, larger processes, 169 x 14 on 22 nodes
+  (8 per node, if a NUMA domain has 14 cores; C3b's 28 threads
+  spanned two): half the per-process costs per node. Kon?
 
 
 ## 8. Resolved questions
