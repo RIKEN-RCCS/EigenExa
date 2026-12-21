@@ -373,6 +373,11 @@ export OMPI_CXX=g++-16          # mpicxx now calls g++ instead of clang
 ./bootstrap
 ./configure --disable-shared-library LAPACK_INC_DIR=$(brew --prefix openblas)/include
 make -C src && make -C src install
+# On Apple silicon (ARM) instead, with contraction off (see below):
+F="-g -fopenmp -fbacktrace -rdynamic -O3 -ffp-contract=off"
+./configure --disable-shared-library LAPACK_INC_DIR=$(brew --prefix openblas)/include \
+    FFLAGS="$F -fallow-argument-mismatch" FCFLAGS="$F -fallow-argument-mismatch" CFLAGS="$F -Wall"
+make -C src && make -C src install
 
 # Port and tests:
 CC=gcc-16 CXX=g++-16 FC=$(mpifort --showme:command) \
@@ -381,6 +386,17 @@ cmake -S cpp -B cpp/build \
 cmake --build cpp/build -j
 ctest --test-dir cpp/build --output-on-failure
 ```
+
+The tests compare the port with the reference bit for bit, and with the
+reference CMake builds the port without contraction to fused multiply-add
+(`EIGENEXA_FP_CONTRACT`, section 9). The reference's own flags must do the
+same: on x86-64 without `-march` there is no FMA to contract to, but ARM
+always has it, and gfortran contracts by default (`-ffp-contract=fast`).
+So on Apple silicon the reference gets `-ffp-contract=off`, as above;
+otherwise the divide-and-conquer's lockstep tests (`divide_and_conquer.*`)
+fail from `formZ` on. Passing `FFLAGS`, `FCFLAGS` and `CFLAGS` replaces
+configure's defaults, so they are given in full; the few files built at
+`-O0` need nothing (GCC does not contract without optimisation).
 
 If you use your own ScaLAPACK, pass it as
 `-DEIGENEXA_SCALAPACK_LIBRARY=/path/to/libscalapack....` (names searched by
@@ -599,7 +615,8 @@ numpy, configuring stops with an error. Point CMake to the right Python with
 |----------|-----------|-----|------|----------|--------|
 | Debian 13 (Kon) | icpx, ifx (oneAPI) | Intel MPI | MKL 2026.1, LP64 | with the reference: all tests; `n = 33000` on 2 processes (step 6.4) | passes |
 | Debian 13 (Kon) | icpx (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | without the reference: all tests; the example against the install (`make linux-mkl`); `n = 33000` on 2 processes and `n = 46500` on 1 (step 6.4) | passes |
-| macOS 14, Xcode 15.0 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | with the reference: the tests without the larger thread runs (`quicktest`); the example against the install (`make macos`) | passes (with `-Wl,-ld_classic`) |
+| macOS 14, Xcode 15.0, Intel (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | with the reference: the tests without the larger thread runs (`quicktest`); the example against the install (`make macos`) | passes (with `-Wl,-ld_classic`) |
+| macOS 27.2, Xcode 27.3, Apple M5 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | with the reference, built with `-ffp-contract=off` (section 7.1): the tests without the larger thread runs (`quicktest`) | passes |
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | OpenBLAS + ScaLAPACK 2.2.1 | with and without the reference: single tests, mostly on one process; the example against the install (`make linux-generic`) | passes |
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | MKL 2026.1, LP64 and ILP64 | phases 0 and 1 only (MKL is no longer installed there) | passed |
 

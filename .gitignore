@@ -6,6 +6,7 @@
 */*.mod
 */lib*.a
 */lib*.so
+.DS_Store
 
 Makefile
 Makefile.in
@@ -28,3 +29,4 @@ src/.deps/
 src/Makefile
 src/Makefile.in
 stamp-h1
+.venv

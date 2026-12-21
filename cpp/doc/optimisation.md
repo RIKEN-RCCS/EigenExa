@@ -5018,12 +5018,51 @@ for every input. The old S11 (large groups in Z) is no longer needed
     From each run: the stage times against the model above, the
     communication's share per stage, peak RSS against `--dryrun` and
     6.4.3, residual and orthogonality, B&II's path statistics.
+    *Changed (2026-12-18):* the AMD cluster is offline; S13d runs on
+    CFCA's 512 GiB queue (Xeon 8480+, 459 GiB per job and node, 24 h;
+    Kon checked the queue, so no step up first): n = 575000, B&II, 23
+    nodes, 361 x 7 (19 x 19, 16 processes per node, 2527 cores),
+    `--log-timings --check --check-samples 16 --bandwidth` after
+    `--dryrun` (17.5 GiB of 28.2 per process, 0.5 GiB per process kept
+    for MPI); 10 h requested, the model says 5.4 to 5.7 h, the per-core
+    parity 5.9 h. Job script Kon's (private), from the S13e code.
+    *Result (2026-12-20, job 367709):* 18653 s = 5.18 h (the model
+    5.4 to 5.7 h). Residual 1.1e-14, orthogonality 1.2e-17 (16 samples).
+    Peak RSS 15288 MiB per process (`--dryrun`: 17903, 0.85; of 28867).
+
+    | stage | s | share | cores x s / n^3 x 1e12 (S13c, 16 nodes) |
+    |---|---|---|---|
+    | reduction | 14262.5 | 76.5 % | 189.6 (204.3) |
+    | B&II | 157.0 | 0.8 % | |
+    | back-transformation | 4232.9 | 22.7 % | 56.3 (54.8) |
+
+    - Reduction: v := A u at 10808 GB/s, 102 % of the run's triad
+      (10570 GB/s, 468 per node); rank 0's parts: multiply 11677,
+      trailing 1735, panel 225, communication 626 s (4.4 %). The
+      summary's maxima over the processes show communication up to
+      6610 s: waiting, most likely of the last node's 9 processes, whose
+      larger share of the node's bandwidth finishes their multiply early.
+    - B&II: 55 rounds, at most 29 vectors per process and round (S13e's
+      prediction); bisection 54, vectors 83 to 86, exchange 20 to 25 s;
+      all 575000 eigenvalues separated.
+    - Back-transformation: 89.8 TFLOP/s; products 1689 to 1773, update
+      2163 to 2313, gather 180 to 854, allreduce 200 to 393 s (rank 0 /
+      maximum).
+    - Against 2024's baseline: 4.71e7 core-seconds against 5.35e7
+      (10708 s on 5000 cores): 0.88, 12 % fewer per core (another
+      machine: a comparison, not a proof).
+    - The original goal (n >= 575000 on <= 1920 cores) fits on this
+      queue: 256 x 7 = 1792 cores on 16 nodes, `--dryrun` 23.1 GiB of
+      28.2 per process; by this run's core-seconds 7.3 h, below the
+      7.75 h of per-core parity at 1920 cores.
   - *Decisions after S13* (Kon): whether the D&C stays (as an option
     and as the tests' reference) or goes; a second safety net (Q26);
     the next levers (N5, N6 for the reduction's bytes, against the
     baseline; C4, C8, C10 for the communication, as the runs show).
 
 ## 7. Open questions
+
+## 8. Resolved questions
 
 - **Q43** B&II's memory for n = 575000 on CFCA (S13c): Q40 again, now
   binding. With 256 GiB and 112 cores per node, A and Z leave about
@@ -5061,7 +5100,8 @@ for every input. The old S11 (large groups in Z) is no longer needed
   rounds below n of about 262000 are unchanged; at 575000 on 361
   processes about 55 instead of about 25, as many as C1a already ran
   at 50000 on 16, whose exchange took 1.5 s in all).
-  *Step S13e (for Kon's review).* (1) `BisectAndInvIter::roundBatch(n,
+  *Step S13e (done: Kon's review OK, the tests pass on macOS and
+  Varuna, 2026-12-18).* (1) `BisectAndInvIter::roundBatch(n,
   roundBytes)`: the vectors per process and round, kExchangeBatch (64)
   or fewer where kRoundShare of them of n doubles exceed `roundBytes`,
   at least 1; `m_roundBatch` replaces kExchangeBatch in `assign()`.
@@ -5084,10 +5124,6 @@ for every input. The old S11 (large groups in Z) is no longer needed
   path passes the accuracy checks. Sandbox: n = 2000, double, 4
   processes: 8 rounds at the default, 500 at `--bii-round-mib 0.01`,
   the same `digest_z`, T 1.73 / 1.72 s.
-
-
-## 8. Resolved questions
-
 - **Q42** The D&C and MKL (S13b's finding).
   1. *Netlib's `dlaed4`* (`prototype/bench/netlib_dlaed4/relink.sh`,
      `benchmark_solver_netlib`; Varuna, the variants of S13b): fails as

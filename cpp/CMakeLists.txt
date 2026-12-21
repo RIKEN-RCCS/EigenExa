@@ -172,8 +172,10 @@ endif()
 # (icpx's default -fp-model=fast does both; GCC and Clang do neither without
 # -ffast-math). Contraction to FMA is allowed within one expression only
 # (-ffp-contract=on, as the C++ standard permits) or not at all (off, for
-# bit-for-bit comparisons with the reference, whose own code is never
-# contracted). On x86-64 the compiler emits FMA only for targets that have it
+# bit-for-bit comparisons with the reference, which must then be built
+# without contraction too: on x86-64 without -march it has no FMA to contract
+# to, on ARM it needs -ffp-contract=off, README section 7.1). On x86-64 the
+# compiler emits FMA only for targets that have it
 # (e.g. -march=native or -xHost in CMAKE_CXX_FLAGS). GCC before 14 treats
 # "on" as "off" for C++. Set for this directory tree only, so the flags do not
 # reach programs that use the library.
