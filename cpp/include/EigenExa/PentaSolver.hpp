@@ -53,14 +53,14 @@ public:
     /**
      * The method for the eigenproblem of the pentadiagonal matrix T
      * (optimisation.md, route P, L1): the reference's divide-and-conquer
-     * (D&C), or bisection and inverse iteration (B&II), which needs memory
-     * independent of the input and gives the same bits on every grid. B&II
+     * (D&C), or bisection and inverse iteration (BI2), which needs memory
+     * independent of the input and gives the same bits on every grid. BI2
      * is the default; the D&C is the user's choice, without an automatic
-     * switch between them (optimisation.md, Q36). B&II suits all inputs:
+     * switch between them (optimisation.md, Q36). BI2 suits all inputs:
      * it is the faster above n of about 6000 for most spectra and about
      * 15000 for tight clusters, with about half the D&C's memory. The D&C
      * pays off only for spectra known to be highly degenerate (many equal
-     * eigenvalues), where it deflates nearly everything; there B&II is
+     * eigenvalues), where it deflates nearly everything; there BI2 is
      * slower by a share that falls with n (2.6 times at n = 20000, a few
      * per cent at n = 500000; optimisation.md, S13b). (The abbreviated
      * BisectAndInvIter mirrors DivideAndConquer: doc/C++PORT.md, D11.)
@@ -71,7 +71,7 @@ public:
         BisectAndInvIter
     };
 
-    /// Tuning parameters; the defaults are those of the reference, but for the method for T (B&II, Q36).
+    /// Tuning parameters; the defaults are those of the reference, but for the method for T (BI2, Q36).
     struct Options
     {
         Index reductionBlockSize = 48;                 ///< Block size of the reduction (m_forward); even (D22).
@@ -80,10 +80,10 @@ public:
         PentaEigensolver pentaEigensolver = PentaEigensolver::BisectAndInvIter;  ///< The method for T.
         /// Measure the times of the stages and their parts (lastTimings(); otherwise they are all 0, Q34)
         /// and, after each solve(), Log::info the times and the statistics: the reduction's dependent pairs
-        /// (C12), with the divide-and-conquer its deflation per level of merges (N4), with B&II its blocks,
+        /// (C12), with the divide-and-conquer its deflation per level of merges (N4), with BI2 its blocks,
         /// paths and rounds.
         bool logTimings = false;
-        /// B&II only: about the bytes of a process's vectors in one round of its exchange, a bound of its two
+        /// BI2 only: about the bytes of a process's vectors in one round of its exchange, a bound of its two
         /// buffers of the round (plus one item each). Below the default of 256 MiB only from n of about 262000
         /// on: then fewer vectors per round, more rounds (one MPI_Alltoallv each); the results do not depend on
         /// it (optimisation.md, Q43).
@@ -133,7 +133,7 @@ public:
      *        solve() on the calling process, in seconds (MPI_Wtime, no
      *        extra synchronisation), and the flops of its pdgemm; measured
      *        only with Options::logTimings, otherwise all zero, and all zero
-     *        with B&II.
+     *        with BI2.
      *
      * Consecutive phases, each with its own communication (which is
      * interleaved with the computing there), so they add up to the
@@ -152,7 +152,7 @@ public:
     };
 
     /**
-     * @brief Wall-clock times of the parts of B&II in one solve() on the
+     * @brief Wall-clock times of the parts of BI2 in one solve() on the
      *        calling process, in seconds (MPI_Wtime, no extra
      *        synchronisation); measured only with Options::logTimings,
      *        otherwise all zero, and all zero with the divide-and-conquer.
@@ -185,7 +185,7 @@ public:
         ReductionTimings reductionParts;                    ///< The parts of reduction.
         BackTransformationTimings backTransformationParts;  ///< The parts of backTransformation.
         DivideAndConquerTimings divideAndConquer;           ///< The parts of pentaEigenproblem with the D&C.
-        BisectAndInvIterTimings bisectAndInvIter;           ///< The parts of pentaEigenproblem with B&II.
+        BisectAndInvIterTimings bisectAndInvIter;           ///< The parts of pentaEigenproblem with BI2.
     };
 
     /**
@@ -206,11 +206,11 @@ public:
         std::size_t eigenvalues = 0;  ///< w, the caller's: n doubles.
         std::size_t band = 0;         ///< T (d, e and the shifted e), held during all stages.
         std::size_t reduction = 0;    ///< The reduction's workspace (without A).
-        /// The eigenproblem of T (without Z, which holds the D&C's Q); with B&II see inputDependent.
+        /// The eigenproblem of T (without Z, which holds the D&C's Q); with BI2 see inputDependent.
         std::size_t pentaEigenproblem = 0;
         std::size_t backTransformation = 0;  ///< The back-transformation's workspace (without A and Z).
         /**
-         * True with B&II: its estimate assumes that no group of close
+         * True with BI2: its estimate assumes that no group of close
          * eigenvalues needs more than its block path's 128 vectors at once
          * (a larger sub-group of its safety net adds n doubles per vector on
          * one process; optimisation.md, Q30), and every thread on its
@@ -290,7 +290,7 @@ public:
      * Fails (Log::fail) if A contains a NaN or an infinite element, if lda
      * or ldz is below layout(n).ld(), if the processes run different numbers
      * of OpenMP threads, if a size exceeds the integers of LP64 libraries,
-     * or if the divide-and-conquer fails; with B&II also on the rare inputs
+     * or if the divide-and-conquer fails; with BI2 also on the rare inputs
      * it does not support (a sub-group of its safety net without a margin or
      * wider than eps ||T||; optimisation.md, Q26).
      *

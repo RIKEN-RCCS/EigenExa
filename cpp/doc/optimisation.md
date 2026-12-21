@@ -184,7 +184,7 @@ convention.
   against threads per node.
 - A3 Agreed list and order; then one roadmap step per optimisation.
 
-**Track B: the eigenproblem of the pentadiagonal T (MRRR first, then route P, B&II)**
+**Track B: the eigenproblem of the pentadiagonal T (MRRR first, then route P, BI2)**
 
 - B1 *(done: section 6.1)* Literature: MRRR's theory (relatively robust representations,
   differential qd transformations, twisted factorisations); block and
@@ -213,10 +213,12 @@ convention.
 **Implementation of route P** (section 6.4.5, steps S0 to S13; table and
 progress in 6.4.5 and 6.4.7)
 
-S0 to S12 *(done)*: the stage `BisectAndInvIter` (B&II) in the library,
+S0 to S12 *(done)*: the stage `BisectAndInvIter` (BI2: bisection and
+inverse iteration, B I I = B I², named like MR³; "B&II" until 2026-12-21,
+see 6.4.2, "Renamed after S11") in the library,
 an option of `PentaSolver` beside the D&C, distributed, with the
 bisection tree, batched counts and the memo of the isolations (S12).
-S13, runs at scale and the automatic choice between the D&C and B&II,
+S13, runs at scale and the automatic choice between the D&C and BI2,
 follows after the list below.
 
 **Next: everything that does not depend on the cluster** (agreed with
@@ -235,7 +237,7 @@ item, each for Kon's review, in this order:
    back-transformation's parts; a memory bandwidth measurement in the
    run's own configuration. Decided in Q34, in five steps:
    - A0.2a: all times only with `Options::logTimings`, the stage times
-     and B&II's parts (which were measured always);
+     and BI2's parts (which were measured always);
    - A0.2b: the reduction's parts;
    - A0.2c: the back-transformation's parts;
    - A0.2d: the D&C's parts and its `pdgemm` flops;
@@ -294,13 +296,13 @@ item, each for Kon's review, in this order:
 13. The roadmap in this document: this list *(done with its writing)*.
 
 **Then, with the cluster**: S13 (runs at scale, the automatic choice
-between the D&C and B&II; plan in 6.4.7, *agreed* (Q36 to Q39): S13a to S13d); A0.3 (the baseline on the three machines,
+between the D&C and BI2; plan in 6.4.7, *agreed* (Q36 to Q39): S13a to S13d); A0.3 (the baseline on the three machines,
 with N1 AOCL on the AMD nodes, N2 processes x threads pinned, N3 block
 sizes); C4, C8, C10 as A0.3 shows; then PORT's phase 9 (cleanup of the
 public interface).
 
 **Still open from earlier**: the licence of the QD library (Kon checks);
-a second safety net for B&II in the manner of LAPACK's `dstein`, after
+a second safety net for BI2 in the manner of LAPACK's `dstein`, after
 S13.
 
 ## 5. Track A: analysis
@@ -601,7 +603,7 @@ candidates that touch such values.
   `tests/test_penta_solver_families.cpp` (a
   program of its own, beside `test_penta_solver`, whose comparison with
   `eigen_sx` goes in item 8 of the list in section 4). The whole solver,
-  with the D&C and with B&II, on every family of `Spectrum::families()`
+  with the D&C and with BI2, on every family of `Spectrum::families()`
   (seed 1), on `MinMatrix` and on the random test matrix (eigenvalues by
   serial `dsyevd`); n = 1, 2, 3, 7, 63, 64, 65, 130, 200, both grid
   orders; the measures of P1 (worst residual, worst pair, both
@@ -612,8 +614,8 @@ candidates that touch such values.
   - Tolerances, 10 times the worst over Claude's runs on 1, 2, 4 and 6 x 2
     (the known flaw below left out), rounded up: worst residual 3e-14
     (measured 2.3e-15, rank 5), worst pair 7e-14 (6.7e-15, rank 1,
-    B&II), residual 5e-14 (4.2e-15), orthogonality 2e-14 (1.1e-15, rank
-    1, B&II); eigenvalues A0.1f's 2 n eps, at least 32 eps (measured 3.3
+    BI2), residual 5e-14 (4.2e-15), orthogonality 2e-14 (1.1e-15, rank
+    1, BI2); eigenvalues A0.1f's 2 n eps, at least 32 eps (measured 3.3
     n eps at n <= 3, under the floor, and 0.24 n eps from n = 63 on). To
     be confirmed by Kon's runs, as in A0.1f.
   - **Finding: the reduction's nearly dependent pairs.** On some
@@ -829,7 +831,7 @@ two errors cancel: the reduced T of the test matrix does deflate (the
 merges' `pdgemm` did 2.94 n^3, 73 % of 4 n^3; by N4 in the sandbox at
 n = 2000, in the upper levels), and `pdgemm` runs at 225 GFLOP/s, 73 % of the
 back-transformation's 308; the stage's time is what the estimate gave
-(13.1 s). The D&C is still the second largest stage (14.8 s); B&II
+(13.1 s). The D&C is still the second largest stage (14.8 s); BI2
 solves T in 10.5 s with 41 % less peak memory.
 
 *v := A u is bound by memory bandwidth.* For each pair of reflectors
@@ -923,21 +925,21 @@ Remarks, where the table is not enough:
   test compared z^T z of the kernel with the test's own sum of squares
   bit for bit, which holds only if both or neither are contracted; now
   within n eps z^T z. Residual and orthogonality at n = 2000 unchanged
-  (5.5e-15 / 1.6e-16 with the D&C, 4.3e-15 / 8.9e-17 with B&II); the
+  (5.5e-15 / 1.6e-16 with the D&C, 4.3e-15 / 8.9e-17 with BI2); the
   digests change (contraction), and stay with GCC 13 (no contraction).
-  Speed: `std::fma` becomes an instruction (the double-double of B&II),
+  Speed: `std::fma` becomes an instruction (the double-double of BI2),
   and S12b's countBatch with W = 8 gains from AVX-512: 5.8 ns per count
   against 11.6 with the baseline (`benchmark_count`, n = 4000, one
   thread). The solve's stage times in the sandbox (2 cores, Netlib BLAS)
   are too noisy to judge; the measure is Kon's run on Varuna with
   `x86-64-v4` against `NONE` (BLAS is MKL either way, so the gain is in
-  our own loops: B&II, the reduction's panel and v := A u, the secular
+  our own loops: BI2, the reduction's panel and v := A u, the secular
   equation). Whether the default should change, and whether the
   Makefiles get `-DEIGENEXA_ARCH=...`, is Kon's decision (open).
   *Measured (Kon, Varuna, 2026-12-11; icpx, MKL, ILP64, n = 10000, 2 x 2
   x 2 threads, one run each):*
 
-  | | `NONE` D&C | `NATIVE` D&C | `NONE` B&II | `NATIVE` B&II |
+  | | `NONE` D&C | `NATIVE` D&C | `NONE` BI2 | `NATIVE` BI2 |
   |---|---|---|---|---|
   | total | 42.19 s | 42.02 s | 37.72 s | 37.42 s |
   | reduction (multiply / trailing / panel) | 20.90 (17.40 / 2.11 / 1.02) | 20.76 (17.32 / 2.12 / 0.97) | 20.89 (17.38 / 2.12 / 1.02) | 20.73 (17.31 / 2.11 / 0.97) |
@@ -948,7 +950,7 @@ Remarks, where the table is not enough:
   No measurable gain on Varuna (0.4 to 0.8 %, within one run's noise).
   The time is in MKL (`dgemm`, `pdgemm`: unaffected by our flags) and in
   v := A u, which is at the memory bound either way; the panel gains 5 %,
-  B&II's vectors 4 %, bisection nothing (icpx calls a `fma` of its own
+  BI2's vectors 4 %, bisection nothing (icpx calls a `fma` of its own
   math library that dispatches at run time, so `std::fma` was fast
   already; GCC's sandbox gain does not carry over). Accuracy unchanged;
   the bits change (contraction). The trailing update's 315 GFLOP/s in
@@ -1020,7 +1022,7 @@ Remarks, where the table is not enough:
   At least as fast here; the judge is Kon's Varuna (icpx, `NATIVE`, MKL):
   `red_multiply` against the baseline's 17.3 s at n = 10000, and the
   lockstep test's `--n` mode for the two kernels side by side.
-  *Varuna: slower* (Kon, n = 10000, 2 x 2 x 2, B&II): `red_multiply`
+  *Varuna: slower* (Kon, n = 10000, 2 x 2 x 2, BI2): `red_multiply`
   19.7 s at 33.9 GB/s against the baseline's 17.3 s at 38.6 GB/s. The
   sandbox missed it: its L3 has 260 MiB, so the n = 4000 triangle
   (64 MB) above was never bound by memory. Cause, found with a
@@ -1060,7 +1062,7 @@ Remarks, where the table is not enough:
     at n = 10000 on 2 x 2) and at most as much extra traffic per
     multiply (a panel's vectors reach only its last column's rows).
   *Done* (Kon: review OK, all tests pass on both platforms). Varuna,
-  n = 10000, 2 x 2 x 2, B&II, icpx `NATIVE`: `red_multiply` 17.1 s at
+  n = 10000, 2 x 2 x 2, BI2, icpx `NATIVE`: `red_multiply` 17.1 s at
   38.9 GB/s (triad 30.9 GB/s), against 17.3 s at 38.6 GB/s before C2
   and 19.7 s with the row blocks; the reduction 20.5 s, the solve
   37.1 s.
@@ -1127,7 +1129,7 @@ Remarks, where the table is not enough:
   same way, nearly always equal to the layout's. On 2 x 2, n = 6000 ..
   7039 covers every class once (ld = 3040 .. 3552, 128 n per ld), so
   the sweep is that range with step 8 (130 runs, 16 per ld; about 25
-  minutes with B&II). The tool, `prototype/bench/padding_sweep.py` (not
+  minutes with BI2). The tool, `prototype/bench/padding_sweep.py` (not
   in the library, stdlib only): `run` calls `benchmark_solver
   --log-timings` once per n and appends the output to a log; `analyse`
   fits each time key of the RESULT lines by c n^b, prints per key the
@@ -1135,14 +1137,14 @@ Remarks, where the table is not enough:
   mean deviation per ld, and lists every run beyond max(3 %, 4 x spread)
   (parts below 0.5 s are skipped). Expected: no ld stands out; if one
   does, the next step is to look at which part carries it.
-  *Result (Kon, Varuna, 2026-12-14; B&II and D&C, 130 runs each).*
+  *Result (Kon, Varuna, 2026-12-14; BI2 and D&C, 130 runs each).*
   - The padding of the solver's arrays: no ld stands out. Per ld the
     median deviation of the solve from the fit is within -0.3 .. +0.6 %
-    (B&II); the only reproducible feature is `red_multiply` +1.5 % at
+    (BI2); the only reproducible feature is `red_multiply` +1.5 % at
     ld = 3296 (ld mod 512 = 224) in both sweeps, below the noise
     threshold and not acted on.
-  - *Disturbed runs*: 14 (B&II) and 10 (D&C) of 130 have the compute
-    parts of one process slowed by 1.4 to 2 times (B&II's bisection,
+  - *Disturbed runs*: 14 (BI2) and 10 (D&C) of 130 have the compute
+    parts of one process slowed by 1.4 to 2 times (BI2's bisection,
     evenly divided, exactly 2 times) while the others wait (`red_comm`,
     `bt_gather`, `bt_allreduce` up to 1 s); rank 0's own times are
     normal in them. A thread that lost half of its core: threads not
@@ -1326,7 +1328,7 @@ of the reduction), then whatever A0.3 shows for C4, C8, C10.
   of T like C12's dependent pairs: counted always (a few additions per
   merge), logged with `logTimings` in one INFO line ("D&C n = ...: kept
   eigenvalues per level of merges ..."); not in the RESULT line (as
-  B&II's statistics). `test_band_eigensolver` checks its consistency
+  BI2's statistics). `test_band_eigensolver` checks its consistency
   (top level one merge of all n; k <= m; work <= that without
   deflation). Not every level covers all n: a part without a partner
   waits for the next level (n = 130: 66, then 130). In the sandbox:
@@ -1361,8 +1363,8 @@ of the reduction), then whatever A0.3 shows for C4, C8, C10.
   avoids v := A u altogether but adds a second back-transformation of
   about 2 n^3; noted, not proposed.
   *Plan (discussed with Kon, 2026-12-21, after S13; to follow phase 9).*
-  Track B is done: B&II is O(n^2) per T, so the objection above is gone.
-  - *What changes.* B&II: little of its algorithm, mostly
+  Track B is done: BI2 is O(n^2) per T, so the objection above is gone.
+  - *What changes.* BI2: little of its algorithm, mostly
     `PentadiagonalKernels.hpp` (the band's storage, the elimination with
     partial pivoting against h pivotal rows with 2h + 1 entries of the
     upper factor and h multipliers per row, the batched counts, solve,
@@ -1379,12 +1381,12 @@ of the reduction), then whatever A0.3 shows for C4, C8, C10.
     count and factorisation costs O(n^3), O(n^4) for all eigenvalues;
     the reduction is what makes them O(n h^2). h = n is the trade-off's
     end point.
-  - *The payoff* by S13d (B&II's time as h^2, v := A u's as 2 / h, the
+  - *The payoff* by S13d (BI2's time as h^2, v := A u's as 2 / h, the
     rest constant): h = 4 about 13300 s (-29 %), h = 6 about 12100 s
     (-35 %), h = 8 about 12250 s; the optimum 4 to 6, the smaller end
     safer on degenerate spectra (the 212-bit path grows faster; the
     growth bound).
-  - *Steps.* N6a: two standalone probes in `prototype/bench`: B&II's
+  - *Steps.* N6a: two standalone probes in `prototype/bench`: BI2's
     kernels templated on h, timed per row on random band matrices; and
     `c2_probe` with h products per pass over A (whether v := A u falls
     as 1 / h: even at h = 8 about 2 flops per byte, far below the
@@ -1420,7 +1422,7 @@ line); the timers are a handful of `MPI_Wtime` pairs around calls that
 take milliseconds or more, so they do not disturb the solve.
 
 *Revised (Q34, Kon).* The parts are measured only with
-`Options::logTimings` (B&II's too, A0.2a), and so are the stage times of
+`Options::logTimings` (BI2's too, A0.2a), and so are the stage times of
 `Timings` (Kon, A0.2a review: the measuring is a service, not part of
 the solve, and is kept apart consistently); otherwise all times are 0
 and the solve calls no timer. The benchmark prints the stage keys
@@ -1432,7 +1434,7 @@ than above, about 20 `MPI_Wtime` per pair (some 6 million at n =
 575000, at about 20 ns each about 0.1 s), only with `logTimings`. The
 bandwidth measurement is in `benchmark_solver` only (`--bandwidth`), not
 in the library. The benchmark prints the parts' keys (`red_*`, `bt_*`,
-`dc_*`, `bii_*`) with `--log-timings` only.
+`dc_*`, `bi2_*`) with `--log-timings` only.
 
 *Step A0.2b (for Kon's review).* The reduction's parts,
 `PentaSolver::ReductionTimings` in `Timings::reductionParts`: `multiply`
@@ -1491,7 +1493,7 @@ as in A0.2b and c (rank 0, 1 x 2, n = 2000: 0.041 + 0.155 + 0.301 +
 5.332 + 0.019 + 0.014 = 5.862 s of the stage's 5.862 s). Output: the
 INFO line, the per-repeat line and the RESULT line (`dc_leaves=
 dc_deflation= dc_secular= dc_pdgemm= dc_pdgemm_gflop= dc_sort=
-dc_redistribute=`), with the D&C only; all zero with B&II. The test
+dc_redistribute=`), with the D&C only; all zero with BI2. The test
 matrix at n = 2000: 27.0 GFLOP = 3.37 n^3, against 4 n^3 without
 deflation (5.2.1); `pdgemm` is 91 % of the stage in the sandbox (Netlib
 BLAS, 5 GFLOP/s). The bits unchanged (digest as in A0.2b).
@@ -1510,7 +1512,7 @@ BLAS, 5 GFLOP/s). The bits unchanged (digest as in A0.2b).
   `dc_pdgemm_gflops` = the counted flops / dc_pdgemm (D&C),
   `bt_gflops` = 2 n^3 / backtransform. The times are the maxima over
   the processes, so the rates are those of the slowest.
-- A test per method for T (`penta_rates.dc`, `.bii`, 2 processes,
+- A test per method for T (`penta_rates.dc`, `.bi2`, 2 processes,
   n = 200): the summary has the bandwidth, the parts and the rates.
 
 In the sandbox (2 processes x 1 thread, Netlib BLAS, n = 2000): triad
@@ -1524,7 +1526,7 @@ this step; Kon's baseline on Varuna (roadmap item 12) comes with
 *Baseline (Kon, Varuna, 2026-12-10).* n = 10000, 4 processes (2 x 2) x
 2 threads, ICPX, MKL, ILP64, test matrix; one run each:
 
-| | D&C | B&II |
+| | D&C | BI2 |
 |---|---|---|
 | total | 42.7 s | 38.2 s |
 | reduction | 21.4 s | 21.3 s |
@@ -1565,7 +1567,7 @@ KMP_AFFINITY=compact,0,1`); and, for comparison, the reference's
 `eigen_sx` (`--impl reference`, Kon's LP64 build with the reference),
 pinned the same way:
 
-| | D&C | B&II | reference `eigen_sx` |
+| | D&C | BI2 | reference `eigen_sx` |
 |---|---|---|---|
 | total | 41.9 s (42.7) | 37.3 s (38.2) | 42.6 s |
 | reduction | 20.7 s (21.4) | 20.7 s (21.3) | |
@@ -1579,7 +1581,7 @@ pinned the same way:
 | residual / orthogonality | 5.2e-15 / 9.5e-17 | 4.6e-15 / 3.7e-17 | 5.6e-15 / 9.6e-17 |
 
 (In brackets: the baseline above.) Readings:
-- Against the reference: B&II 12 % faster with 42 % less memory per
+- Against the reference: BI2 12 % faster with 42 % less memory per
   process; the D&C 1.6 % faster with the same memory. The accuracy is
   the same.
 - Against the baseline: 2 % faster. The gain is in the reduction's
@@ -1590,11 +1592,11 @@ pinned the same way:
   kernel), and the D&C too (at n = 10000 its ldq was harmless; C9b
   helps 1 n in 8).
 - What is left on one node: the reduction is 49 % of the D&C's solve,
-  55 % of B&II's, and 83 % of it is v := A u at the bandwidth bound.
+  55 % of BI2's, and 83 % of it is v := A u at the bandwidth bound.
   More would need fewer passes over A (N5, N6: noted, not proposed).
   The rest of the roadmap is about the cluster.
 
-## 6. Track B: analysis (the eigenproblem of T; its answer is route P, B&II)
+## 6. Track B: analysis (the eigenproblem of T; its answer is route P, BI2)
 
 ### 6.1 Literature (step B1)
 
@@ -3335,10 +3337,15 @@ value, the class and its files (`src/BisectAndInvIter.hpp/.cpp`, the test
 `test_bisect_and_inv_iter`), `BisectAndInvIterTimings` and
 `Timings::bisectAndInvIter`, the log lines ("B&II"), the benchmark's
 `--penta-eigensolver dc|bii` and `bii_*` fields. Earlier entries keep the
-old names. The D&C stays as it is: it is the
+old names. *Renamed after S13* (Kon, 2026-12-21): the short name "B&II"
+became "BI2" (B I I = B I², named like MR³ for MRRR; easier to say aloud),
+in the code, the log lines, the benchmark (`bi2`, `bi2_*`, `--bi2-round-mib`),
+the CTest names and throughout this document, earlier entries included,
+except this one and the S11 rename's; logs from before say B&II and bii
+(the scripts in `prototype/bench` read both). The D&C stays as it is: it is the
 reference for the new stage in the tests, and the default until the
 new stage has run at scale. Whether it is removed later, or kept for
-small n, is decided after step S13. *Changed (Q36)*: B&II becomes the
+small n, is decided after step S13. *Changed (Q36)*: BI2 becomes the
 default in S13a, without an automatic choice; the D&C stays an option. The class of the new stage is
 `InverseIteration`.
 
@@ -4603,7 +4610,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     type) and adds what it counts. `CountMemo` is a `std::map`; a thread's
     memo is emptied before a position once it holds more than
     `kCountMemoLimit` = 4096 points (about 0.5 MB). Counts taken from it
-    are a new statistic (`countsShared`, in the B&II log line as "more
+    are a new statistic (`countsShared`, in the BI2 log line as "more
     shared").
   - `plan()`: the 212-bit positions in contiguous ranges, process q
     taking q m / p .. (q + 1) m / p - 1 of the m positions; the threads
@@ -4627,7 +4634,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
   Runs at scale, batched with what is left of A0.3 (N1 AOCL on the AMD
   nodes, N3 block sizes; N2's placement only as far as a square grid
   leaves a choice).
-  - *Goals.* (1) B&II at the production size, n = 575000 on at most 1920
+  - *Goals.* (1) BI2 at the production size, n = 575000 on at most 1920
     cores: memory per process against 6.4.3, time per stage, accuracy.
     (2) The data for the users' choice between the stages (no automatic
     choice, Q36) and for whether the D&C stays. (3) The tuning numbers
@@ -4637,7 +4644,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     uses one: p = q^2 processes of t threads, e.g. one Intel node (64
     cores) 16 x 4 or 64 x 1; 6 AMD nodes (576 cores) 144 x 4; 20 AMD
     nodes 900 x 2 (1800 of the 1920 cores) or 400 x 4 (1600). Kon picks:
-    400 x 4 (Q40: B&II does not fit as 900 x 2; four threads per process
+    400 x 4 (Q40: BI2 does not fit as 900 x 2; four threads per process
     also give BLAS more threads).
   - *Queues* (Kon, Q39): `dev_cpu_il` (Intel, 8 nodes of 64 cores and
     249600 MiB, 30 minutes) for the small runs; `cpu` (AMD, 96 cores and
@@ -4645,10 +4652,10 @@ for every input. The old S11 (large groups in Z) is no longer needed
     architectures differ; accepted. The memory: use nearly all of it,
     adapt if a job is killed for memory.
   - *Known from Varuna* (test matrix, 2 x 2 x 2, pinned): the stages
-    cross at n of about 6300 (n = 6000: D&C 3.66 s, B&II 3.81 s;
+    cross at n of about 6300 (n = 6000: D&C 3.66 s, BI2 3.81 s;
     n = 7032: 5.64 s and 5.18 s; n = 10000: 14.9 s and 10.3 s); between
-    6000 and 10000 B&II's stage grows as n^1.96, the D&C's as n^2.75.
-    Peak RSS per process at n = 10000: D&C 915 MiB, B&II 537 MiB, one
+    6000 and 10000 BI2's stage grows as n^1.96, the D&C's as n^2.75.
+    Peak RSS per process at n = 10000: D&C 915 MiB, BI2 537 MiB, one
     block being 191 MiB (4.8 and 2.8 blocks, with the fixed part of MPI
     and the runtime).
   - *Kon's baseline* (the Fortran EigenExa, 2024, Intel Ice Lake, MKL,
@@ -4670,7 +4677,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     AMD nodes at an assumed 0.6 TB/s each (to be measured with
     `--bandwidth`) need about 3 hours for it, which is already Kon's
     baseline; the back-transformation's 2 n^3 = 3.8e17 flops add 1.5 to
-    2 hours, B&II minutes (6.4.3). So 4.5 to 6 hours on 1920 cores.
+    2 hours, BI2 minutes (6.4.3). So 4.5 to 6 hours on 1920 cores.
     *Kon's target* (2026-12-15): the baseline per core, i.e. no slower
     than 10708 s x 5000 / 1920 = 27900 s, about 7.7 hours, at
     n = 575000 on 1920 cores; the model is within it. The reduction is
@@ -4679,31 +4686,31 @@ for every input. The old S11 (large groups in Z) is no longer needed
     N6, noted in 5.2.4) would be the lever if it is missed.
   - *A second cluster* (Kon, later, after the work in progress): 23
     Intel nodes of 112 cores and 256 GiB, 2576 cores, 24 hours. At
-    n = 575000 B&II's 2 blocks take 4930 of its 5888 GiB.
+    n = 575000 BI2's 2 blocks take 4930 of its 5888 GiB.
   - **S13a** (workstation, code, for review): the default and the
     preparations, so that nothing in a cluster job fails after hours of
     waiting for something a workstation can tell.
-    1. B&II the default (Q36): `Options::pentaEigensolver =
+    1. BI2 the default (Q36): `Options::pentaEigensolver =
        BisectAndInvIter`; the D&C stays an option; the tests that rely
        on the default keep testing both stages explicitly.
        *Step S13a1 (done: Kon's review OK, the tests pass on macOS and
        Varuna, 2026-12-15).* `PentaSolver.hpp`: the default
        and its documentation. Tests: `test_penta_solver` names the D&C
-       in its cases (B&II follows each, as before) and in its
+       in its cases (BI2 follows each, as before) and in its
        `--log-timings` and `--lp64-limit` modes (the latter is the
-       D&C's limit; with B&II the sandbox's LP64 build went on to solve
-       n = 46400 and ran out of memory: B&II's limits are S13a3's
-       audit), and checks that the default is B&II;
-       `test_large_leading_dimension` takes `--penta-eigensolver dc|bii`
-       and runs with both (`large_leading_dimension.dc.np*`, `.bii.np*`;
+       D&C's limit; with BI2 the sandbox's LP64 build went on to solve
+       n = 46400 and ran out of memory: BI2's limits are S13a3's
+       audit), and checks that the default is BI2;
+       `test_large_leading_dimension` takes `--penta-eigensolver dc|bi2`
+       and runs with both (`large_leading_dimension.dc.np*`, `.bi2.np*`;
        before only the D&C). `benchmark_solver`: without
-       `--penta-eigensolver` the library's default (bii), with `--impl
+       `--penta-eigensolver` the library's default (bi2), with `--impl
        reference` dc; its accuracy tests (`penta_accuracy`,
        `reference_accuracy`) name dc, as they meant it. README.
     2. `benchmark_solver --dryrun` (Kon's name, as in his production
        pipeline): no solve. It prints per process the sizes of A and Z
        (ld x column capacity) and of each stage's workspace (reduction,
-       back-transformation, the D&C with Q, B&II's fixed parts and its
+       back-transformation, the D&C with Q, BI2's fixed parts and its
        exchange buffers), their peak, and, with `--memory-per-process
        GIB`, whether it fits. The stages give their workspace sizes as
        static functions (as `QLayout`).
@@ -4715,7 +4722,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
        part: `matrices` (A, Z), `eigenvalues`, `band` (d, e and the
        shifted e, held through all stages), `reduction`,
        `pentaEigenproblem`, `backTransformation`; `solver()` = band +
-       the largest stage, `peak()` = all; `inputDependent` with B&II.
+       the largest stage, `peak()` = all; `inputDependent` with BI2.
        Static, allocates and communicates nothing, so one process can
        check a job of 960 (the grid is the constructor's, `rowsFor`).
        Each stage has `static std::size_t workspaceBytes(const GridPlace
@@ -4729,7 +4736,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
          there are blocks, n >= mb + 2); the D&C's `m_work` whole (see
          Q41), `m_iwork`, the deflation's arrays, the leaves' `dsyevd`
          work, the threads' Loewner factors, `TreeReduction`'s buffers,
-         `sort()` and `redistribute()`'s lists; B&II's arrays of all
+         `sort()` and `redistribute()`'s lists; BI2's arrays of all
          positions (the isolations as if every position took the 212-bit
          path), per thread its dearest path (the block path with up to
          `kBlockPathCap` vectors within `kBlockBudget`, else the net's
@@ -4743,7 +4750,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
          line (`*_mib` keys, `input_dependent`, with a limit `limit_mib`
          and `fits`); exit code 1 if it does not fit. Only with `--impl
          penta`; the arrays of `--check` and `--spectrum` not counted.
-         Tests `penta_dryrun.{dc,bii}` (n = 575000, 960 x 2, from one
+         Tests `penta_dryrun.{dc,bi2}` (n = 575000, 960 x 2, from one
          process) and `.limit` (5 GiB: `fits=0`).
        - Test `test_memory_estimate` (`memory_estimate.np{1,2,4}`, and
          `.np{1,4}.threads2`): replaces the global operator new and
@@ -4753,24 +4760,24 @@ for every input. The old S11 (large groups in Z) is no longer needed
          peak during `solve()` (maximum over the processes) <= the
          estimate's `solver()` + 1 MiB. In the sandbox, measured /
          estimated: the D&C 0.98 to 1.00 from n = 37 on (0.8 at n = 1);
-         B&II 0.3 to 0.7 (it is a bound: every thread on its dearest
+         BI2 0.3 to 0.7 (it is a bound: every thread on its dearest
          path, the rounds full).
        - *What it says for S13d* (MiB per process; the AMD node has
          380000 MiB):
 
-         | n = 575000 | A + Z | T, B&II | T, D&C | peak B&II | per node | peak D&C | per node |
+         | n = 575000 | A + Z | T, BI2 | T, D&C | peak BI2 | per node | peak D&C | per node |
          |---|---|---|---|---|---|---|---|
          | 900 x 2 (45/node) | 5635 | 3914 | 11380 | 9575 | 421 GiB | 17041 | 749 GiB |
          | 400 x 4 (20/node) | 12671 | 5109 | 25461 | 17806 | 348 GiB | 38158 | 745 GiB |
          | 1600 x 1 (80/node) | 3193 | 3317 | 6449 | 6536 | 511 GiB | 9669 | 755 GiB |
 
          (Node: 371 GiB.) The D&C does not fit on 20 nodes in any
-         shape, also with only its touched pages (Q41). B&II fits as
+         shape, also with only its touched pages (Q41). BI2 fits as
          400 x 4 (with 23 GiB to spare for MPI and the rest), not as
          900 x 2: its estimate there is 3.9 GiB per process, of which
          the rounds' buffers are about 2.5 GiB, a part that grows with n but
          not with p (Q40). At n = 50000 on one Intel node (S13c 1):
-         64 x 1 B&II 905, D&C 1817 MiB per process; 16 x 4 2886 and
+         64 x 1 BI2 905, D&C 1817 MiB per process; 16 x 4 2886 and
          7225: both fit.
     3. An audit of the 32-bit limits at n = 575000 and 1000000 on 400
        to 1920 processes: every MPI count (an `int`), the ScaLAPACK
@@ -4785,7 +4792,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
          rest create and free communicators). The largest messages at
          n = 575000 on 400 processes: the D&C's redistribution (a local
          block, 8.3e8 doubles, above the chunk limit: large count or
-         chunks), B&II's rounds (at most 256 n = 1.5e8). Nothing to do.
+         chunks), BI2's rounds (at most 256 n = 1.5e8). Nothing to do.
        - *Message tags.* `TreeReduction` (the D&C's sums and products)
          tags with the receiver's rank in the grid, as the reference;
          MPI guarantees tags up to 32767 only. New: the D&C's
@@ -4793,10 +4800,10 @@ for every input. The old S11 (large groups in Z) is no longer needed
          sandbox's Open MPI: 2^31 - 1, so not testable here; were an
          MPI's bound below p - 1, the D&C now stops at once with a
          message, before the reduction). The other point-to-point
-         messages (the D&C's column exchanges) use one fixed tag; B&II,
+         messages (the D&C's column exchanges) use one fixed tag; BI2,
          the reduction and the back-transformation use collectives only.
        - *BLAS, LAPACK, ScaLAPACK.* Every integer argument of the
-         reduction, the back-transformation and B&II is at most n, a
+         reduction, the back-transformation and BI2 is at most n, a
          local dimension, the block size or a leading dimension (`lda`,
          `ldz`, and the stages' own `ldv`, all at most about ld), all
          converted with `Lapack::toInt` or bounded by those that are;
@@ -4804,8 +4811,8 @@ for every input. The old S11 (large groups in Z) is no longer needed
          pointers. The one product of two dimensions is PBLAS's
          addressing of the D&C's local Q (`checkIntegerLimits`, step
          6.0). New: `PentaSolver::solve` checks n itself up front
-         (B&II's block path passes the block's rows to `dgeqrf`; before,
-         that was checked only there). B&II has no other LP64 limit: an
+         (BI2's block path passes the block's rows to `dgeqrf`; before,
+         that was checked only there). BI2 has no other LP64 limit: an
          LP64 build serves it at any size the memory allows.
        - *Where LP64 ends* (the D&C's local Q, 2^31 elements; by
          `QLayout`): n = 575000 needs p >= 196 (p = 144: 2.30e9),
@@ -4825,7 +4832,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
   - **S13b** (workstation, Kon): the crossover at small n, for the
     documentation of the choice. n = 1000 .. 10000 (step 1000), both
     stages, the test matrix and two spectra (`--spectrum cluster_1e-10`,
-    `rank_5`: the D&C's deflation against B&II's 212-bit path), pinned.
+    `rank_5`: the D&C's deflation against BI2's 212-bit path), pinned.
     About 20 minutes.
     *Step S13b (done, 2026-12-16).* `prototype/bench/crossover.py`: `run`
     calls `benchmark_solver` for every n, matrix and method (both methods
@@ -4834,27 +4841,27 @@ for every input. The old S11 (large groups in Z) is no longer needed
     appends to a log (a stopped sweep resumes after its last run);
     `analyse` prints per matrix the totals and the times of T of both
     methods, their ratios, orthogonality, the eigenvalue error, peak RSS
-    and B&II's paths, and the crossover (the smallest n from which B&II
+    and BI2's paths, and the crossover (the smallest n from which BI2
     is faster at every larger n of the sweep).
     - *A change to the plan, for Kon:* cluster_1e-10 and rank_5 do not
-      reach B&II's dear paths (all its eigenvalues separated; rank_5
+      reach BI2's dear paths (all its eigenvalues separated; rank_5
       splits T into about n blocks), so they show only the D&C's
       deflation. The sweep adds cluster_1e-14 (a tenth of the vectors on
       the 212-bit path), double (every vector a pair of the block path)
-      and degenerate (B&II's worst case: every vector on the 212-bit
+      and degenerate (BI2's worst case: every vector on the 212-bit
       path while the D&C deflates almost everything; S12, Kon's run at
       n = 10000: 145 s against 0.93 s). In the sandbox (2 processes of
-      one thread, n = 1000, totals D&C / B&II): test 0.87 / 0.86,
+      one thread, n = 1000, totals D&C / BI2): test 0.87 / 0.86,
       cluster 1e-10 0.91 / 0.89, rank 5 0.45 / 0.44, cluster 1e-14
       0.91 / 1.02, double 0.76 / 0.79, degenerate 0.48 / 4.42 (T 0.035
       / 3.97 s). About 35 minutes on the workstation by S12's times; the
       plan's three matrices alone (`--matrices test cluster_1e-10
       rank_5`) about 12.
     - *Results* (Varuna, 2 x 2 x 2 threads, pinned, Q42a in, 2026-12-16;
-      totals D&C / B&II at n = 10000, the crossover of the totals; every
+      totals D&C / BI2 at n = 10000, the crossover of the totals; every
       check passed):
 
-      | matrix | D&C | B&II | ratio | B&II faster from | T: D&C / B&II |
+      | matrix | D&C | BI2 | ratio | BI2 faster from | T: D&C / BI2 |
       |---|---|---|---|---|---|
       | test | 42.0 | 37.5 | 0.89 | 7000 | 14.9 / 10.4 |
       | cluster_1e-10 | 43.4 | 37.9 | 0.87 | 6000 | 16.3 / 10.8 |
@@ -4863,24 +4870,24 @@ for every input. The old S11 (large groups in Z) is no longer needed
       | double | 37.6 | 36.8 | 0.98 | 10000 | 10.5 / 9.8 |
       | degenerate | 27.9 | 115.6 | 4.14 | (not up to 10000) | 0.93 / 88.5 |
 
-      Peak RSS per process at 10000: D&C 886 to 923 MiB, B&II 538 to
+      Peak RSS per process at 10000: D&C 886 to 923 MiB, BI2 538 to
       546 MiB (all matrices). Orthogonality: D&C 3.8e-17 to 9.8e-17,
-      B&II 3.7e-17; eigenvalue errors of both 1e-16 to 2.3e-14 (the D&C's
+      BI2 3.7e-17; eigenvalue errors of both 1e-16 to 2.3e-14 (the D&C's
       largest on cluster_1e-14).
     - *Model* (from 8000 to 10000): reduction and back-transformation,
-      the same for both, grow as n^3.03; B&II's T as n^2 (1.94 to 2.02:
+      the same for both, grow as n^3.03; BI2's T as n^2 (1.94 to 2.02:
       its vectors cost O(n) each); the D&C's T as n^2.8 where it does
       not deflate (test, clusters, double: its pdgemm) and as n^1.9
       where it deflates almost everything (degenerate). So:
       cluster_1e-14 crosses at about 15000 (T 41 / 42 s; predicted at
       20000: totals 307 / 291 s, ratio 0.95); double at 10000, ratio
-      0.89 at 20000. degenerate has no crossover: B&II's T stays about
+      0.89 at 20000. degenerate has no crossover: BI2's T stays about
       95 times the D&C's, but its share of the total falls as 1/n, ratio
       2.6 at 20000, 1.6 at 50000, 1.3 at 100000, 1.06 at 575000 (one
       node's rates; on the cluster the 212-bit path parallelises
       perfectly while the reduction communicates, so likely less).
     - *The model checked at 15000 and 20000* (Varuna, the same setup;
-      totals D&C / B&II, predicted in brackets):
+      totals D&C / BI2, predicted in brackets):
 
       | matrix | 15000 | 20000 |
       |---|---|---|
@@ -4888,19 +4895,19 @@ for every input. The old S11 (large groups in Z) is no longer needed
       | degenerate | 93.6 / 290.2 (93 / 290) | 220.9 / 571.0 (220 / 570) |
 
       Within 1 %. cluster_1e-14 crosses between 15000 and 20000 (ratio
-      1.01, then 0.94); degenerate: ratio 3.10, then 2.58, B&II's T 94
+      1.01, then 0.94); degenerate: ratio 3.10, then 2.58, BI2's T 94
       times the D&C's at both. Peak RSS at 20000: D&C 3245 to 3260 MiB,
-      B&II 1756 MiB per process. Every check passed.
-    - *Conclusion (S13b, Kon):* B&II stays the default. It is faster from
+      BI2 1756 MiB per process. Every check passed.
+    - *Conclusion (S13b, Kon):* BI2 stays the default. It is faster from
       n = 6000 to 7000 on on every matrix whose spectrum is not
       degenerate, from about 15000 on with tight clusters (a tenth of
       its vectors on the 212-bit path), takes about half the D&C's
       memory, and had no accuracy problem in any variant (Q42). The D&C
       is an advanced option for spectra known to be highly degenerate:
-      there B&II's extra time falls only as 1/n of the total (by the
+      there BI2's extra time falls only as 1/n of the total (by the
       model 2.6 times at 20000, 1.3 at 100000, 1.06 at 575000 on one
       node's rates).
-    - Why degenerate still matters for the choice of the default: B&II's
+    - Why degenerate still matters for the choice of the default: BI2's
       extra cost there is the 212-bit path, O(n^2) work (about 9 us per
       row and vector, Q32), while the solve is O(n^3); its share shrinks
       with n. At n = 575000 on 1600 cores the worst case would add about
@@ -4919,7 +4926,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
       | the same, `MKL_ENABLE_INSTRUCTIONS=AVX2` | 7.3e-09 | 8.2e-09 | 5.9e-13 |
       | the same, one thread | 3.6e-14 | 2.4e-13 | 4.3e-15 |
       | the same, `MKL_CBWR=COMPATIBLE` (also `,STRICT`) | 2.8e-15 | 1.3e-16 | 6.7e-16 |
-      | B&II, `--repeat 3 --log-timings` | 2.2e-15 | 5.8e-17 | 8.9e-16 |
+      | BI2, `--repeat 3 --log-timings` | 2.2e-15 | 5.8e-17 | 8.9e-16 |
 
       Nothing in the solver reads memory it did not write (in the
       sandbox: Z, w and the D&C's workspace filled with NaN before each
@@ -4935,7 +4942,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
       between the processes, and the fix is our own norm.* Why the tests never showed it: every CTest test
       runs with `MKL_CBWR=COMPATIBLE` (`EIGENEXA_TEST_MKL_CBWR`, for the
       bit-for-bit comparisons with the reference), the one setting that
-      hides it. B&II calls no `dlaed4` and is accurate in every variant.
+      hides it. BI2 calls no `dlaed4` and is accurate in every variant.
   - **S13c** (`dev_cpu_il`: Intel Xeon Platinum 8358, 64 cores and
     249000 MiB per node, hyperthreading on, at most 8 nodes, 30
     minutes; planned with Kon, 2026-12-16). Goals: the time model on
@@ -4944,22 +4951,22 @@ for every input. The old S11 (large groups in Z) is no longer needed
     peak, the block sizes and the threads per process, and from all of
     it S13d's forecast. Times below by Varuna's rates per core (an
     Ice Lake node's about 300 GB/s is Varuna's per core) with perfect
-    scaling; memory is no limit here (`--dryrun`, B&II: 40 to 76 GiB of
+    scaling; memory is no limit here (`--dryrun`, BI2: 40 to 76 GiB of
     the node's 243), time is.
 
     | run | nodes | p x t | n | method, options | tests | model |
     |---|---|---|---|---|---|---|
-    | C1a | 1 | 16 x 4 | 50000 | bii | bandwidth, the baseline; pinning (`I_MPI_DEBUG=4`) | 8 min |
+    | C1a | 1 | 16 x 4 | 50000 | bi2 | bandwidth, the baseline; pinning (`I_MPI_DEBUG=4`) | 8 min |
     | C1b | 1 | 16 x 4 | 50000 | dc | the same | 10 min |
-    | C1c | 1 | 64 x 1 | 50000 | bii | processes against threads | 8 min |
-    | C2a | 4 | 64 x 4 | 100000 | bii | 4 nodes | 15 min |
+    | C1c | 1 | 64 x 1 | 50000 | bi2 | processes against threads | 8 min |
+    | C2a | 4 | 64 x 4 | 100000 | bi2 | 4 nodes | 15 min |
     | C2b | 4 | 64 x 4 | 100000 | dc | the same | 19 min |
-    | C2c | 4 | 64 x 4 | 100000 | bii, `--order R` | the placement (N2, as far as a square grid allows) | 15 min |
-    | C3a | 8 | 256 x 2 | 120000 | bii | 8 nodes (no square grid of 4 threads fills them) | 15 min |
-    | C3b | 8 | 64 x 8 | 120000 | bii | the same, 8 threads | 15 min |
-    | C4a | 1 | 16 x 4 | 50000 | bii, `double` | the block path across processes | 8 min |
-    | C4b | 1 | 16 x 4 | 50000 | bii, `degenerate` | the 212-bit path across processes (its balance) | 13 min |
-    | C5a to C5d | 1 | 16 x 4 | 50000 | bii, `--mf` 32, 64; `--mb` 64, 256 | N3 | 8 min each |
+    | C2c | 4 | 64 x 4 | 100000 | bi2, `--order R` | the placement (N2, as far as a square grid allows) | 15 min |
+    | C3a | 8 | 256 x 2 | 120000 | bi2 | 8 nodes (no square grid of 4 threads fills them) | 15 min |
+    | C3b | 8 | 64 x 8 | 120000 | bi2 | the same, 8 threads | 15 min |
+    | C4a | 1 | 16 x 4 | 50000 | bi2, `double` | the block path across processes | 8 min |
+    | C4b | 1 | 16 x 4 | 50000 | bi2, `degenerate` | the 212-bit path across processes (its balance) | 13 min |
+    | C5a to C5d | 1 | 16 x 4 | 50000 | bi2, `--mf` 32, 64; `--mb` 64, 256 | N3 | 8 min each |
 
     n = 120000 on 8 nodes, not 150000 (Kon): 150000 needs about 25
     minutes by the model. Each run is one job: `--dryrun` with
@@ -4974,7 +4981,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     communication's share of the reduction, the back-transformation's
     rate, both normalised to cores x seconds / n^3 (constant under
     perfect scaling), peak RSS against `--dryrun`, residual,
-    orthogonality, and B&II's parts and paths.
+    orthogonality, and BI2's parts and paths.
     *Ran on another cluster* (2026-12-17; the first was taken offline):
     CFCA's test queue, Intel Xeon Platinum 8480+ (Sapphire Rapids), 112
     cores and 256 GiB per node, up to 40 nodes, 30 minutes; Kon's
@@ -4985,22 +4992,22 @@ for every input. The old S11 (large groups in Z) is no longer needed
 
     | run | nodes | p x t | n | what | total | reduction | T | BT | v := A u GB/s (of triad) | comm | red | BT |
     |---|---|---|---|---|---|---|---|---|---|---|---|---|
-    | C1a | 1 | 16 x 7 | 50000 | bii | 285.8 | 205.4 | 24.4 | 56.0 | 493 (102 %) | 3.7 % | 184 | 50 |
+    | C1a | 1 | 16 x 7 | 50000 | bi2 | 285.8 | 205.4 | 24.4 | 56.0 | 493 (102 %) | 3.7 % | 184 | 50 |
     | C1b | 1 | 16 x 7 | 50000 | dc | 410.3 | 205.5 | 149.9 | 54.8 | 493 (102 %) | 3.6 % | 184 | 49 |
-    | C1c | 1 | 100 x 1 | 50000 | bii | 331.4 | 237.8 | 25.0 | 68.4 | 422 (97 %) | 42.7 % | 190 | 55 |
-    | C2a | 4 | 64 x 7 | 100000 | bii | 559.9 | 424.0 | 24.5 | 111.0 | 1976 (102 %) | 7.3 % | 190 | 50 |
+    | C1c | 1 | 100 x 1 | 50000 | bi2 | 331.4 | 237.8 | 25.0 | 68.4 | 422 (97 %) | 42.7 % | 190 | 55 |
+    | C2a | 4 | 64 x 7 | 100000 | bi2 | 559.9 | 424.0 | 24.5 | 111.0 | 1976 (102 %) | 7.3 % | 190 | 50 |
     | C2b | 4 | 64 x 7 | 100000 | dc | 834.7 | 423.9 | 298.5 | 112.0 | 1976 (102 %) | 7.2 % | 190 | 50 |
-    | C2c | 4 | 64 x 7 | 100000 | bii, order R | 559.5 | 421.5 | 24.5 | 113.2 | 1979 (102 %) | 6.0 % | 189 | 51 |
-    | C3a | 16 | 256 x 7 | 120000 | bii | 259.9 | 197.0 | 9.6 | 52.9 | 8137 (105 %) | 14.1 % | 204 | 55 |
-    | C3b | 16 | 64 x 28 | 120000 | bii | 472.7 | 392.1 | 11.5 | 68.6 | 3748 (49 %) | 15.2 % | 407 | 71 |
-    | C4a | 1 | 16 x 7 | 50000 | bii, double | 283.4 | 204.8 | 22.0 | 56.6 | 493 | 3.8 % | 184 | 51 |
-    | C4b | 1 | 16 x 7 | 50000 | bii, degenerate | 445.8 | 205.1 | 185.3 | 55.4 | 492 | 4.0 % | 184 | 50 |
-    | C5a/b | 1 | 16 x 7 | 50000 | bii, mf 32 / 64 | 293.0 / 283.1 | 212.5 / 203.2 | | | | | 190 / 182 | |
-    | C5c/d | 1 | 16 x 7 | 50000 | bii, mb 64 / 256 | 299.7 / 285.0 | | | 69.8 / 55.1 | | | | 63 / 49 |
+    | C2c | 4 | 64 x 7 | 100000 | bi2, order R | 559.5 | 421.5 | 24.5 | 113.2 | 1979 (102 %) | 6.0 % | 189 | 51 |
+    | C3a | 16 | 256 x 7 | 120000 | bi2 | 259.9 | 197.0 | 9.6 | 52.9 | 8137 (105 %) | 14.1 % | 204 | 55 |
+    | C3b | 16 | 64 x 28 | 120000 | bi2 | 472.7 | 392.1 | 11.5 | 68.6 | 3748 (49 %) | 15.2 % | 407 | 71 |
+    | C4a | 1 | 16 x 7 | 50000 | bi2, double | 283.4 | 204.8 | 22.0 | 56.6 | 493 | 3.8 % | 184 | 51 |
+    | C4b | 1 | 16 x 7 | 50000 | bi2, degenerate | 445.8 | 205.1 | 185.3 | 55.4 | 492 | 4.0 % | 184 | 50 |
+    | C5a/b | 1 | 16 x 7 | 50000 | bi2, mf 32 / 64 | 293.0 / 283.1 | 212.5 / 203.2 | | | | | 190 / 182 | |
+    | C5c/d | 1 | 16 x 7 | 50000 | bi2, mb 64 / 256 | 299.7 / 285.0 | | | 69.8 / 55.1 | | | | 63 / 49 |
 
     Every check passed (residual 4.6e-15 to 9.0e-15, orthogonality
     1.3e-17 to 9.0e-17; without `MKL_CBWR`). Peak RSS against
-    `--dryrun`: B&II 0.55 to 0.93, D&C 0.73, but 1.41 for C1c (100
+    `--dryrun`: BI2 0.55 to 0.93, D&C 0.73, but 1.41 for C1c (100
     processes per node: about 300 MiB per process the estimate leaves
     out, MPI's own).
     - *The reduction* runs at the node's triad bandwidth (about 485 GB/s
@@ -5019,39 +5026,39 @@ for every input. The old S11 (large groups in Z) is no longer needed
     - *Back-transformation:* 4.5 TFLOP/s per node (about 62 % of the
       8480+'s FP64 peak at base clock), 18.0 on 4 nodes, 65.4 on 16
       (91 %).
-    - *B&II's paths* (`cluster_summary.py` reading the `.err` files):
+    - *BI2's paths* (`cluster_summary.py` reading the `.err` files):
       double all 50000 vectors on the block path; degenerate 49673 on
       the 212-bit path; the others all separated.
-    - *T:* B&II's time scales as n^2 / p (24.4 s at 50000 on 1 node,
+    - *T:* BI2's time scales as n^2 / p (24.4 s at 50000 on 1 node,
       24.5 s at 100000 on 4, 9.6 s at 120000 on 16); the D&C's as
       n^3 / p (149.9, 298.5 s): at 100000 on 4 nodes it is 12 times
-      B&II's, a third of the total. degenerate: B&II's T 185 s (7.6
+      BI2's, a third of the total. degenerate: BI2's T 185 s (7.6
       times its normal 24; on Varuna 95 times the D&C's T); the total
       446 s against the D&C's about 265 s (205 + 56 + a few seconds of
       deflated T): ratio about 1.7, the model's 1.6 for 50000.
     - *n = 575000 on this cluster* (see Q43): A and Z take 4.81 TiB, so
       at least 20 of its nodes for them alone; on 23 nodes (2576 cores),
       361 x 7 (19 x 19, 16 per node): A + Z 219 GiB of the node's 250,
-      about 1.9 GiB per process left for the band, B&II (its estimate:
+      about 1.9 GiB per process left for the band, BI2 (its estimate:
       6.7 GiB, its realistic need about 2 GiB: two round buffers of 128
       vectors of n doubles, 7 threads' separated path), MPI. Does not
-      fit as it is. Time by these rates (red 204 to 215, BT 55, B&II's
+      fit as it is. Time by these rates (red 204 to 215, BT 55, BI2's
       T 1.1e-6 cores x s / n^2): reduction 4.3 to 4.5 h, BT 1.2 h, T 2.5
       min: 5.4 to 5.7 h on 2527 cores, against the per-core parity of
       10708 x 5000 / 2527 s = 5.9 h (on a different machine than 2024's).
   - **S13d** (`cpu`, AMD; one submission each, after S13c):
     1. a step up: n = 200000 on 6 nodes (576 cores), both stages, plus
-       B&II at 300000; N1 (MKL against AOCL) here;
-    2. the goal: n = 575000 with B&II on 20 nodes as 400 x 4 (Q40),
+       BI2 at 300000; N1 (MKL against AOCL) here;
+    2. the goal: n = 575000 with BI2 on 20 nodes as 400 x 4 (Q40),
        `--check` with a few
        samples, after `--dryrun` says it fits; then 250000 and 350000
        on the same nodes, for Kon's table.
     From each run: the stage times against the model above, the
     communication's share per stage, peak RSS against `--dryrun` and
-    6.4.3, residual and orthogonality, B&II's path statistics.
+    6.4.3, residual and orthogonality, BI2's path statistics.
     *Changed (2026-12-18):* the AMD cluster is offline; S13d runs on
     CFCA's 512 GiB queue (Xeon 8480+, 459 GiB per job and node, 24 h;
-    Kon checked the queue, so no step up first): n = 575000, B&II, 23
+    Kon checked the queue, so no step up first): n = 575000, BI2, 23
     nodes, 361 x 7 (19 x 19, 16 processes per node, 2527 cores),
     `--log-timings --check --check-samples 16 --bandwidth` after
     `--dryrun` (17.5 GiB of 28.2 per process, 0.5 GiB per process kept
@@ -5064,7 +5071,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     | stage | s | share | cores x s / n^3 x 1e12 (S13c, 16 nodes) |
     |---|---|---|---|
     | reduction | 14262.5 | 76.5 % | 189.6 (204.3) |
-    | B&II | 157.0 | 0.8 % | |
+    | BI2 | 157.0 | 0.8 % | |
     | back-transformation | 4232.9 | 22.7 % | 56.3 (54.8) |
 
     - Reduction: v := A u at 10808 GB/s, 102 % of the run's triad
@@ -5073,7 +5080,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
       summary's maxima over the processes show communication up to
       6610 s: waiting, most likely of the last node's 9 processes, whose
       larger share of the node's bandwidth finishes their multiply early.
-    - B&II: 55 rounds, at most 29 vectors per process and round (S13e's
+    - BI2: 55 rounds, at most 29 vectors per process and round (S13e's
       prediction); bisection 54, vectors 83 to 86, exchange 20 to 25 s;
       all 575000 eigenvalues separated.
     - Back-transformation: 89.8 TFLOP/s; products 1689 to 1773, update
@@ -5091,19 +5098,23 @@ for every input. The old S11 (large groups in Z) is no longer needed
     the next levers (N5, N6 for the reduction's bytes, against the
     baseline; C4, C8, C10 for the communication, as the runs show).
     *Decided (Kon, 2026-12-21):* the D&C stays (an option; the fallback
-    B&II's message names); A0.3's AMD part out of scope for now; C4,
+    BI2's message names); A0.3's AMD part out of scope for now; C4,
     C8, C10 dropped (S13d: the reduction's communication 4.4 % on rank
     0, the back-transformation's gather and allreduce 2 to 6 %); Q26
     deferred indefinitely, a known limitation; next PORT's phase 9 (the
-    public interface), then N6 (its plan above).
+    public interface), then N6 (its plan above). The short name "B&II"
+    becomes "BI2" (6.4.2, after "Renamed after S11"). The library prints only
+    with `Options::logTimings` (and a fatal error's message before
+    `MPI_Abort`); no finer control: a program that needs one replaces
+    `Log`.
 
 ## 7. Open questions
 
 ## 8. Resolved questions
 
-- **Q43** B&II's memory for n = 575000 on CFCA (S13c): Q40 again, now
+- **Q43** BI2's memory for n = 575000 on CFCA (S13c): Q40 again, now
   binding. With 256 GiB and 112 cores per node, A and Z leave about
-  1.9 GiB per process on 23 nodes (361 x 7). B&II needs about 2 GiB
+  1.9 GiB per process on 23 nodes (361 x 7). BI2 needs about 2 GiB
   there (its estimate, a bound, 6.7 GiB): the rounds' two buffers
   (`kRoundShare kExchangeBatch` = 128 vectors plus an item, n doubles
   each: 1.2 to 2.4 GB) and, per thread, its path (separated: about
@@ -5114,7 +5125,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
   vectors at 575000; about twice as many rounds, now about 25 at 361
   processes), (2) the block path's budget per process, shared by its
   threads (a group waits for budget rather than taking 512 MiB per
-  thread), (3) the estimate follows both. B&II's realistic need at
+  thread), (3) the estimate follows both. BI2's realistic need at
   575000 then about 1.3 GiB (two buffers of 268 MB, 7 x 84 MB, 190 MB
   of positions), its bound about 1.8 GiB: 361 x 7 fits, with 0.1 to
   0.6 GiB per process for MPI (C1c: about 0.3) — tight. Together with
@@ -5128,11 +5139,11 @@ for every input. The old S11 (large groups in Z) is no longer needed
   GiB; the rest for the system). 23 nodes: 10.3 TiB. 361 x 7 has 28.2
   GiB per process (0.5 GiB kept for MPI), and `--dryrun`'s bound fits
   up to n of about 700000 (peak 28386 MiB at 700000; 750000 does not);
-  with B&II's realistic need (about 2 GiB) up to about 780000. Time by
+  with BI2's realistic need (about 2 GiB) up to about 780000. Time by
   S13c's rates: about 10 h at 700000, 14 h at 780000 (n^3), within
   the 24 h. Q43's change would lift the bound towards the realistic
   limit; not needed for 575000. Open whether to do it (a general
-  library: B&II's buffers grow with n, not with n / p).
+  library: BI2's buffers grow with n, not with n / p).
   *Kon (2026-12-18): do it now* (his concern, the performance: the
   rounds below n of about 262000 are unchanged; at 575000 on 361
   processes about 55 instead of about 25, as many as C1a already ran
@@ -5145,7 +5156,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
   `roundBytes` is a new option, `PentaSolver::Options::
   bisectAndInvIterRoundBytes` (256 MiB, as `BisectAndInvIter::
   kRoundBytes`, a `static_assert` keeps the two equal; please check the
-  API), and `benchmark_solver --bii-round-mib M`. At 256 MiB: 64 up to
+  API), and `benchmark_solver --bi2-round-mib M`. At 256 MiB: 64 up to
   n = 262144, 29 at 575000. (2) The block path computes in place, in
   its item's part of the round's buffer (`blockVectors`: V is z; z := V
   Y by `kInPlaceRows` = 256 rows at a time through a buffer of 256 x c),
@@ -5159,7 +5170,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
   `m_roundBatch = 1` gives the same bits of Z and w as the default, and
   `assign()` keeps its bounds (`checkRoundBatch`); the in-place block
   path passes the accuracy checks. Sandbox: n = 2000, double, 4
-  processes: 8 rounds at the default, 500 at `--bii-round-mib 0.01`,
+  processes: 8 rounds at the default, 500 at `--bi2-round-mib 0.01`,
   the same `digest_z`, T 1.73 / 1.72 s.
 - **Q42** The D&C and MKL (S13b's finding).
   1. *Netlib's `dlaed4`* (`prototype/bench/netlib_dlaed4/relink.sh`,
@@ -5206,14 +5217,14 @@ for every input. The old S11 (large groups in Z) is no longer needed
      that matters too (they should all be accurate, with the same
      `digest_w` but for the one thread).
      New tests `penta_accuracy_without_cbwr.{cluster_1e-10,
-     cluster_1e-14,pairs_1e-12,degenerate}.{dc,bii}`: n = 1000 on 4
+     cluster_1e-14,pairs_1e-12,degenerate}.{dc,bi2}`: n = 1000 on 4
      processes of 2 threads, `--check --repeat 3 --log-timings`, with
      `MKL_CBWR` unset (`cmake -E env --unset`, registered after
      `eigenexa_set_test_environment`); with MKL they would have failed
      before Q42a.
   5. *Kon (2026-12-15):* no check of the processes' agreement in the
      library (the fix suffices); the accuracy tests also without
-     `MKL_CBWR` (above); B&II is not affected.
+     `MKL_CBWR` (above); BI2 is not affected.
   6. *Varuna with Q42a* (`q42_variants.sh`, MKL's `dlaed4`): every
      variant accurate. Residual / orthogonality / eigenvalue error: one
      solve 2.7e-15 / 1.2e-16 / 8.9e-16; `--repeat 2` 2.8e-15 / 1.3e-16;
@@ -5238,7 +5249,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
   Kon (2026-12-15): (a); a job should not rely on overcommit. If the
   workspace shrinks, then as (c), a real fix of the D&C's logic; not a
   priority now.
-- **Q40** B&II's round buffers at scale (found by S13a2's estimate).
+- **Q40** BI2's round buffers at scale (found by S13a2's estimate).
   Each process computes up to `kRoundShare kExchangeBatch` = 128
   vectors of a round (plus one item) and holds them twice (computed and
   packed for the alltoallv), each with all n rows of its block: 2 x 256
@@ -5271,11 +5282,11 @@ for every input. The old S11 (large groups in Z) is no longer needed
   uses the test matrix and the tests' spectra.
 - **Q37** S13a before any cluster job. Kon: yes; the option is named
   `--dryrun`, as in his production pipeline.
-- **Q36** The automatic choice between the D&C and B&II (L1). Claude
+- **Q36** The automatic choice between the D&C and BI2 (L1). Claude
   proposed `PentaEigensolver::Automatic` with a threshold n. Kon: no
-  automatic choice and no heuristics. B&II becomes the default; the D&C
+  automatic choice and no heuristics. BI2 becomes the default; the D&C
   stays a choice of the user. EigenExa is meant for large matrices
-  (from about 100000), where B&II should clearly win; at n about 10000
+  (from about 100000), where BI2 should clearly win; at n about 10000
   other libraries (ELPA) are generally faster anyway. Both stages are
   still tested at scale (S13). Also from Kon's review of the plan: no
   sweep of grids in S13c (square grids only, as his production code
@@ -5298,17 +5309,17 @@ for every input. The old S11 (large groups in Z) is no longer needed
   `NONE` for the release.
 
 - **Q34** The timers of A0.2 (5.2.5). Claude's proposal: per stage a
-  struct of part times as B&II's, in `PentaSolver::Timings` and the
+  struct of part times as BI2's, in `PentaSolver::Timings` and the
   benchmark's RESULT line; (1) the reduction's parts without their
   communication, so that they add up to the stage with `red_comm`; (2)
   timers always on (the cost about 0.1 s at n = 575000); (3) the
   bandwidth measurement in the benchmark only; (4) the steps reduction,
   back-transformation, D&C, bandwidth and rates.
   Decided (Kon): (1) yes, the waiting time in `red_comm` is acceptable;
-  (2) no: the parts are measured only with `logTimings`, and B&II's too,
+  (2) no: the parts are measured only with `logTimings`, and BI2's too,
   so that the measuring is fully on demand (later possibly under a
   `#define`, for now the flag); (3) yes; (4) yes, with one more step
-  first, B&II's times only with `logTimings` (A0.2a). In the review of
+  first, BI2's times only with `logTimings` (A0.2a). In the review of
   A0.2a (Kon): the stage times too, not for the cost of the timer calls
   but for the structure: the time measuring is a service operation, not
   part of the solve, and is treated the same way everywhere.

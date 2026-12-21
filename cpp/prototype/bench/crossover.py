@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """S13b: the crossover of the two methods for T at small n.
 
-For the documentation of the choice (optimisation.md, S13b; Q36: B&II is the
+For the documentation of the choice (optimisation.md, S13b; Q36: BI2 is the
 default, the D&C the user's choice, no automatic switch): both methods on
 the same matrices, n = 1000 .. 10000, the test matrix and five spectra
 (benchmark_solver --spectrum):
-    cluster_1e-10, rank_5   the D&C deflates much, B&II takes its cheap path
+    cluster_1e-10, rank_5   the D&C deflates much, BI2 takes its cheap path
                             (separated eigenvalues; rank_5 splits T)
-    cluster_1e-14           a tenth of the vectors on B&II's 212-bit path
-    double                  every vector a pair of B&II's block path
-    degenerate              B&II's worst case: every vector on the 212-bit
+    cluster_1e-14           a tenth of the vectors on BI2's 212-bit path
+    double                  every vector a pair of BI2's block path
+    degenerate              BI2's worst case: every vector on the 212-bit
                             path, while the D&C deflates almost everything
 The plan's shorter sweep (about 20 minutes): --matrices test cluster_1e-10 rank_5.
 
@@ -19,8 +19,8 @@ The plan's shorter sweep (about 20 minutes): --matrices test cluster_1e-10 rank_
              continued after it (a sweep can be stopped and resumed); a
              failed accuracy check does not stop it (analyse marks the run)
     analyse  one table per matrix: the times of both methods (total and
-             the stage of T), their ratio, accuracy, peak memory and B&II's
-             paths; then the crossover: the smallest n from which B&II is
+             the stage of T), their ratio, accuracy, peak memory and BI2's
+             paths; then the crossover: the smallest n from which BI2 is
              faster at every larger n of the sweep
 
 Not part of the library; stdlib only. Example (Varuna, pinned as in N2):
@@ -37,7 +37,7 @@ import subprocess
 import sys
 
 MATRICES = ["test", "cluster_1e-10", "rank_5", "cluster_1e-14", "double", "degenerate"]
-METHODS = ["dc", "bii"]
+METHODS = ["dc", "bi2"]
 
 # Below this n every solve is repeated (the time is the fastest repeat): the solves take well under a second there.
 REPEAT_BELOW = 5000
@@ -97,14 +97,15 @@ def run(args):
 
 
 def parse(path):
-    """The RESULT lines as dicts (numbers converted), with B&II's paths from the INFO lines of the same run
-    (Log writes to stderr, which the log holds after stdout)."""
+    """The RESULT lines as dicts (numbers converted), with BI2's paths from the INFO lines of the same run
+    (Log writes to stderr, which the log holds after stdout). Logs from before the rename (B&II, bii) are read
+    under the new names."""
     results = []
     with open(path) as log:
         runs = log.read().split("\n### ")
     for text in runs:
         paths = {}
-        info = re.search(r"INFO: B&II n = \d+: (.*)", text)
+        info = re.search(r"INFO: (?:BI2|B&II) n = \d+: (.*)", text)
         if info:
             for key, pattern in [("bits212", r"212-bit path (\d+) vectors"),
                                  ("net", r"safety net \d+ sub-groups \((\d+) vectors"),
@@ -116,6 +117,7 @@ def parse(path):
                 result = {}
                 for field in line.split()[1:]:
                     key, _, value = field.partition("=")
+                    key, value = re.sub(r"^bii_", "bi2_", key), "bi2" if value == "bii" else value
                     try:
                         result[key] = int(value)
                     except ValueError:
@@ -139,39 +141,39 @@ def analyse(args):
     for matrix in [m for m in MATRICES if any(k[1] == m for k in by)] + \
             sorted({k[1] for k in by} - set(MATRICES)):
         ns = sorted({k[0] for k in by if k[1] == matrix and (k[0], matrix, "dc") in by
-                     and (k[0], matrix, "bii") in by})
+                     and (k[0], matrix, "bi2") in by})
         if not ns:
             continue
         print(f"\n{matrix}")
-        print(f"{'n':>6} {'D&C':>8} {'B&II':>8} {'ratio':>6} | {'T D&C':>7} {'T B&II':>7} {'ratio':>6} | "
-              f"{'orth D&C':>9} {'orth B&II':>9} {'ev err D&C':>10} {'ev err B&II':>11} | "
-              f"{'MiB D&C':>8} {'MiB B&II':>8} | {'212-bit':>7} {'net':>5} {'block':>5}")
+        print(f"{'n':>6} {'D&C':>8} {'BI2':>8} {'ratio':>6} | {'T D&C':>7} {'T BI2':>7} {'ratio':>6} | "
+              f"{'orth D&C':>9} {'orth BI2':>9} {'ev err D&C':>10} {'ev err BI2':>11} | "
+              f"{'MiB D&C':>8} {'MiB BI2':>8} | {'212-bit':>7} {'net':>5} {'block':>5}")
         for n in ns:
             dc = by[(n, matrix, "dc")]
-            bii = by[(n, matrix, "bii")]
+            bi2 = by[(n, matrix, "bi2")]
             mark = "  check FAILED: " + ", ".join(
-                name for name, r in (("D&C", dc), ("B&II", bii))
+                name for name, r in (("D&C", dc), ("BI2", bi2))
                 if max(r["residual"], r["orthogonality"]) > CHECK_TOLERANCE) if any(
-                max(r["residual"], r["orthogonality"]) > CHECK_TOLERANCE for r in (dc, bii)) else ""
+                max(r["residual"], r["orthogonality"]) > CHECK_TOLERANCE for r in (dc, bi2)) else ""
             error = lambda r: f"{r['eigenvalue_error']:.1e}" if "eigenvalue_error" in r else "-"
-            print(f"{n:>6} {dc['time']:>8.3f} {bii['time']:>8.3f} {bii['time'] / dc['time']:>6.2f} | "
-                  f"{dc['penta_eigenproblem']:>7.3f} {bii['penta_eigenproblem']:>7.3f} "
-                  f"{bii['penta_eigenproblem'] / dc['penta_eigenproblem']:>6.2f} | "
-                  f"{dc['orthogonality']:>9.1e} {bii['orthogonality']:>9.1e} {error(dc):>10} {error(bii):>11} | "
-                  f"{dc['peak_rss_mib']:>8.1f} {bii['peak_rss_mib']:>8.1f} | "
-                  f"{bii.get('bits212', 0):>7} {bii.get('net', 0):>5} {bii.get('block', 0):>5}{mark}")
-        faster = [by[(n, matrix, "bii")]["time"] < by[(n, matrix, "dc")]["time"] for n in ns]
+            print(f"{n:>6} {dc['time']:>8.3f} {bi2['time']:>8.3f} {bi2['time'] / dc['time']:>6.2f} | "
+                  f"{dc['penta_eigenproblem']:>7.3f} {bi2['penta_eigenproblem']:>7.3f} "
+                  f"{bi2['penta_eigenproblem'] / dc['penta_eigenproblem']:>6.2f} | "
+                  f"{dc['orthogonality']:>9.1e} {bi2['orthogonality']:>9.1e} {error(dc):>10} {error(bi2):>11} | "
+                  f"{dc['peak_rss_mib']:>8.1f} {bi2['peak_rss_mib']:>8.1f} | "
+                  f"{bi2.get('bits212', 0):>7} {bi2.get('net', 0):>5} {bi2.get('block', 0):>5}{mark}")
+        faster = [by[(n, matrix, "bi2")]["time"] < by[(n, matrix, "dc")]["time"] for n in ns]
         crossover = None
         for i in range(len(ns) - 1, -1, -1):
             if not faster[i]:
                 break
             crossover = ns[i]
         if crossover is None:
-            print(f"crossover: B&II is not faster at the largest n = {ns[-1]}")
+            print(f"crossover: BI2 is not faster at the largest n = {ns[-1]}")
         elif crossover == ns[0]:
-            print(f"crossover: B&II is faster at every n of the sweep (from {ns[0]})")
+            print(f"crossover: BI2 is faster at every n of the sweep (from {ns[0]})")
         else:
-            print(f"crossover: B&II is faster from n = {crossover} on")
+            print(f"crossover: BI2 is faster from n = {crossover} on")
 
 
 def main():

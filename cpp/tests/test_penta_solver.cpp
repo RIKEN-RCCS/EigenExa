@@ -20,18 +20,18 @@
  *  - layout(n) equals a LocalLayout built from the solver's process grid;
  *  - without Options::logTimings the times (lastTimings()) are not
  *    measured: all zero (Q34);
- *  - every case again with B&II for T
+ *  - every case again with BI2 for T
  *    (Options::pentaEigensolver; optimisation.md, route P): the residual and
  *    the orthogonality error below 1e-12, the eigenvalues ascending and
  *    within kEigenvalueTolerance of the divide-and-conquer's, relative to
  *    the largest |eigenvalue|.
  *
  * --log-timings: one solve with Options::logTimings (CTest checks the INFO line);
- * --log-timings-bii: the same with B&II for T (CTest checks the
- * INFO line of the times, with B&II's parts); both check that the times
+ * --log-timings-bi2: the same with BI2 for T (CTest checks the
+ * INFO line of the times, with BI2's parts); both check that the times
  * were measured: the stages positive and together at most the total, the
  * parts of the reduction, the back-transformation and the method for T
- * (D&C or B&II, the other's zero) positive and together at most their
+ * (D&C or BI2, the other's zero) positive and together at most their
  * stage.
  *
  * Other modes end the job through Log::fail; CTest checks the message:
@@ -143,7 +143,7 @@ private:
      * orthogonally similar to A up to the backward error of the reduction
      * (about n eps ||A||_2; the eigenvalues of T differed by at most 1.5e-14
      * relative for n <= 1000 in step 4.6); between the divide-and-conquer
-     * and B&II on the same T, their errors (a few eps ||T||).
+     * and BI2 on the same T, their errors (a few eps ||T||).
      */
     static constexpr double kEigenvalueTolerance = 1e-12;
 
@@ -198,7 +198,7 @@ private:
 #endif  // EIGENEXA_TEST_WITH_REFERENCE
 
     /**
-     * Case @p c solved again with B&II for T
+     * Case @p c solved again with BI2 for T
      * (Options::pentaEigensolver): the residual and the orthogonality error,
      * the eigenvalues ascending and within kEigenvalueTolerance (relative to
      * the largest |eigenvalue|) of the divide-and-conquer's @p dc, which
@@ -209,16 +209,16 @@ private:
     {
         options.pentaEigensolver = PentaSolver::PentaEigensolver::BisectAndInvIter;
         double residual = 0.0, orthogonality = 0.0;
-        const Solution bii = solveWithPentaSolver(n, seed, options, c.extraLd, c.magnitude, residual, orthogonality);
-        const std::string at = where + ", B&II";
+        const Solution bi2 = solveWithPentaSolver(n, seed, options, c.extraLd, c.magnitude, residual, orthogonality);
+        const std::string at = where + ", BI2";
         Checks::check(residual < 1e-12, at + ": residual " + std::to_string(residual));
         Checks::check(orthogonality < 1e-12, at + ": orthogonality " + std::to_string(orthogonality));
         bool ascending = true;
         double difference = 0.0;
-        for (std::size_t i = 0; i < bii.w.size(); ++i)
+        for (std::size_t i = 0; i < bi2.w.size(); ++i)
         {
-            ascending = ascending && (i == 0 || bii.w[i - 1] <= bii.w[i]);
-            const double d = std::abs(bii.w[i] - dc.w[i]);
+            ascending = ascending && (i == 0 || bi2.w[i - 1] <= bi2.w[i]);
+            const double d = std::abs(bi2.w[i] - dc.w[i]);
             difference = std::max(difference, std::isnan(d) ? HUGE_VAL : d);
         }
         const double scale = std::max(std::abs(dc.w.front()), std::abs(dc.w.back()));
@@ -231,7 +231,7 @@ private:
     /**
      * All cases: the residual and the orthogonality error in every build;
      * with the reference, also the comparison with eigen_sx; every case
-     * again with B&II (checkBisectAndInvIter).
+     * again with BI2 (checkBisectAndInvIter).
      */
     static void solveCases()
     {
@@ -257,15 +257,15 @@ private:
             {GridOrder::ColumnMajor, 48, 128, 0, 1e-150, false},
             {GridOrder::RowMajor, 48, 128, 0, 1e100, false},
         };
-        // The default method for T is B&II (optimisation.md, Q36); the cases below name theirs.
+        // The default method for T is BI2 (optimisation.md, Q36); the cases below name theirs.
         Checks::check(PentaSolver::Options{}.pentaEigensolver == PentaSolver::PentaEigensolver::BisectAndInvIter,
-                      "the default method for T is not B&II");
+                      "the default method for T is not BI2");
         int solves = 0;
         int comparedEigenvalues = 0;
         for (const Case &c : cases)
         {
             PentaSolver::Options options;
-            options.pentaEigensolver = PentaSolver::PentaEigensolver::DivideAndConquer;  // B&II: below
+            options.pentaEigensolver = PentaSolver::PentaEigensolver::DivideAndConquer;  // BI2: below
             options.gridOrder = c.order;
             options.reductionBlockSize = c.reductionBlockSize;
             options.backTransformBlockSize = c.backTransformBlockSize;
@@ -313,7 +313,7 @@ private:
     {
         if (mode == "--lp64-limit")
         {
-            // Q's local array: 46400^2 > 2^31 elements on one process (the D&C's limit; B&II has no Q).
+            // Q's local array: 46400^2 > 2^31 elements on one process (the D&C's limit; BI2 has no Q).
             const Index n = 46400;
             PentaSolver::Options options;
             options.pentaEigensolver = PentaSolver::PentaEigensolver::DivideAndConquer;
@@ -392,7 +392,7 @@ public:
         MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
         MPI_Comm_rank(MPI_COMM_WORLD, &m_rank);
 
-        const bool logBisectAndInvIter = argc > 1 && std::strcmp(argv[1], "--log-timings-bii") == 0;
+        const bool logBisectAndInvIter = argc > 1 && std::strcmp(argv[1], "--log-timings-bi2") == 0;
         if (argc > 1 && (std::strcmp(argv[1], "--log-timings") == 0 || logBisectAndInvIter))
         {
             // One solve with Options::logTimings; CTest checks the INFO line.
@@ -409,7 +409,7 @@ public:
                 std::vector<double> z(a.size());
                 solver.solve(n, a.data(), layout.ld(), w.data(), z.data(), layout.ld());
                 // With logTimings the times are measured: the stages non-negative and together at most the
-                // positive total; with B&II its parts so within its stage, positive (zero with the D&C).
+                // positive total; with BI2 its parts so within its stage, positive (zero with the D&C).
                 const PentaSolver::Timings &t = solver.lastTimings();
                 const PentaSolver::BisectAndInvIterTimings &parts = t.bisectAndInvIter;
                 const double partsSum =
@@ -432,7 +432,7 @@ public:
                                   back.allreduce >= 0.0 && back.update >= 0.0 && backSum > 0.0 &&
                                   backSum <= t.backTransformation,
                               "with logTimings, the times of the back-transformation's parts are measured");
-                // The D&C's parts with the D&C (positive, within the stage; pdgemm flops counted), zero with B&II.
+                // The D&C's parts with the D&C (positive, within the stage; pdgemm flops counted), zero with BI2.
                 const PentaSolver::DivideAndConquerTimings &dc = t.divideAndConquer;
                 const double dcSum = dc.leaves + dc.deflation + dc.secular + dc.pdgemm + dc.sort + dc.redistribute;
                 Checks::check(dc.leaves >= 0.0 && dc.deflation >= 0.0 && dc.secular >= 0.0 && dc.pdgemm >= 0.0 &&
@@ -443,7 +443,7 @@ public:
                 Checks::check(parts.bisection >= 0.0 && parts.grouping >= 0.0 && parts.vectors >= 0.0 &&
                                   parts.exchange >= 0.0 && parts.order >= 0.0 && partsSum <= t.pentaEigenproblem &&
                                   (logBisectAndInvIter ? partsSum > 0.0 : partsSum == 0.0),
-                              "with logTimings, the times of B&II's parts are measured");
+                              "with logTimings, the times of BI2's parts are measured");
             }
             MPI_Finalize();
             return 0;

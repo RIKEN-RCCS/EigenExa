@@ -13,7 +13,7 @@ write them: an optional header line "S13c NAME: N node(s), ...", the
              back-transformation normalised to cores x seconds / n^3
              (constant under perfect scaling)
     memory   peak RSS against --dryrun's estimate, residual and
-             orthogonality, and with B&II its parts and paths
+             orthogonality, and with BI2 its parts and paths
 
 Not part of the library; stdlib only. Usage:
 
@@ -25,10 +25,12 @@ import sys
 
 
 def numbers(line):
-    """The key=value fields of a RESULT line, numbers converted."""
+    """The key=value fields of a RESULT line, numbers converted (BI2's fields of logs from before the rename,
+    bii and bii_*, under their new names)."""
     fields = {}
     for field in line.split()[1:]:
         key, _, value = field.partition("=")
+        key, value = re.sub(r"^bii_", "bi2_", key), "bi2" if value == "bii" else value
         for convert in (int, float):
             try:
                 fields[key] = convert(value)
@@ -44,7 +46,7 @@ def parse(path):
     run = {"file": path, "name": path.rsplit("/", 1)[-1].split("_")[0], "nodes": None}
     with open(path) as log:
         text = log.read()
-    # The INFO lines (B&II's paths) go to stderr: the job's .err file beside the .out, if there is one.
+    # The INFO lines (BI2's paths) go to stderr: the job's .err file beside the .out, if there is one.
     if path.endswith(".out"):
         try:
             with open(path[:-4] + ".err") as err:
@@ -59,7 +61,7 @@ def parse(path):
             run["dryrun"] = numbers(line)
         elif line.startswith("RESULT "):
             run["result"] = numbers(line)
-    info = re.search(r"INFO: B&II n = \d+: (.*)", text)
+    info = re.search(r"INFO: (?:BI2|B&II) n = \d+: (.*)", text)
     if info:
         for key, pattern in [("bits212", r"212-bit path (\d+) vectors"),
                              ("net", r"safety net \d+ sub-groups \((\d+) vectors"),
@@ -108,7 +110,7 @@ def main():
               f"{r.get('red_multiply_gbs', 0):>9.1f} {triad or 0:>7.1f} {share} {comm:>6.1f} "
               f"{r.get('bt_gflops', 0):>8.1f} | {r['reduction'] * scale:>6.2f} {r['backtransform'] * scale:>6.2f}")
 
-    print("\nmemory (MiB per process), accuracy, B&II's parts (s) and paths (vectors)")
+    print("\nmemory (MiB per process), accuracy, BI2's parts (s) and paths (vectors)")
     print(f"{'run':<5} {'what':<18} | {'RSS':>7} {'dryrun':>7} {'ratio':>5} | {'residual':>9} {'orth':>9} | "
           f"{'bisect':>7} {'group':>7} {'vectors':>7} {'exch.':>7} {'order':>7} | {'212-bit':>7} {'net':>5} "
           f"{'block':>6}")
@@ -116,12 +118,12 @@ def main():
         r = run["result"]
         estimate = run.get("dryrun", {}).get("peak_mib")
         ratio = f"{r['peak_rss_mib'] / estimate:5.2f}" if estimate else "    -"
-        parts = " ".join(f"{r.get('bii_' + part, 0):>7.1f}"
+        parts = " ".join(f"{r.get('bi2_' + part, 0):>7.1f}"
                          for part in ("bisection", "grouping", "vectors", "exchange", "order"))
-        if r["penta_eigensolver"] != "bii":
+        if r["penta_eigensolver"] != "bi2":
             parts = " ".join(f"{'-':>7}" for _ in range(5))
         paths = (f"{run.get('bits212', 0):>7} {run.get('net', 0):>5} {run.get('block', 0):>6}"
-                 if r["penta_eigensolver"] == "bii" else f"{'-':>7} {'-':>5} {'-':>6}")
+                 if r["penta_eigensolver"] == "bi2" else f"{'-':>7} {'-':>5} {'-':>6}")
         print(f"{run['name']:<5} {label(r):<18} | {r['peak_rss_mib']:>7.0f} {estimate or 0:>7.0f} {ratio} | "
               f"{r.get('residual', float('nan')):>9.1e} {r.get('orthogonality', float('nan')):>9.1e} | "
               f"{parts} | {paths}")

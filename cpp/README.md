@@ -133,17 +133,18 @@ Frobenius norm of A), with a Makefile (section 4).
   (128), `gridOrder` (`ColumnMajor` or `RowMajor`, how ranks fill the
   grid), `pentaEigensolver` (`BisectAndInvIter`, the default, or
   `DivideAndConquer`: the method for the eigenproblem of the pentadiagonal
-  matrix; B&II, bisection and inverse iteration, needs memory independent
-  of the input and gives the same eigenvalues and eigenvectors of it on
-  every grid; the reference's divide-and-conquer needs about two more
-  local blocks of memory; there is no automatic choice. B&II suits all
-  inputs: on a workstation it is the faster above n of about 6000 for
-  most spectra and about 15000 for tight clusters. The divide-and-conquer
-  pays off only for spectra known to be highly degenerate (many equal
-  eigenvalues), where B&II is slower by a share that falls with n: 2.6
-  times at 20000, a few per cent at 500000), `logTimings` (false; measures the times of the stages and
-  their parts and prints them for every solve, with the statistics),
-  `bisectAndInvIterRoundBytes` (256 MiB; B&II only: about the memory of a
+  matrix; BI2, bisection and inverse iteration (B I I = B I², named like
+  MR³), needs memory independent of the input and gives the same
+  eigenvalues and eigenvectors of it on every grid; the reference's
+  divide-and-conquer needs about two more local blocks of memory; there is
+  no automatic choice. BI2 suits all inputs: on a workstation it is the
+  faster above n of about 6000 for most spectra and about 15000 for tight
+  clusters. The divide-and-conquer pays off only for spectra known to be
+  highly degenerate (many equal eigenvalues), where BI2 is slower by a
+  share that falls with n: 2.6 times at 20000, a few per cent at 500000),
+  `logTimings` (false; measures the times of the stages and their parts
+  and prints them for every solve, with the statistics),
+  `bisectAndInvIterRoundBytes` (256 MiB; BI2 only: about the memory of a
   process's vectors in one round of its exchange; from n of about 262000
   on it means fewer vectors per round and more rounds, the results stay
   the same).
@@ -154,7 +155,7 @@ Frobenius norm of A), with a Makefile (section 4).
   `backTransformationParts`: single, gather, products, allreduce, update;
   with the divide-and-conquer its parts in `divideAndConquer`: leaves,
   deflation, secular, pdgemm, sort, redistribute, and the flops of its
-  `pdgemm` calls; with B&II also its parts in `bisectAndInvIter`:
+  `pdgemm` calls; with BI2 also its parts in `bisectAndInvIter`:
   bisection, grouping, vectors, exchange, order); measured only with
   `logTimings`, otherwise all 0.
 - `PentaSolver::memoryEstimate(n, processes, threads, options)` (static):
@@ -165,7 +166,7 @@ Frobenius norm of A), with a Makefile (section 4).
   matrix), and the workspaces of `reduction`, `pentaEigenproblem` and
   `backTransformation`; `solver()` is the band plus the largest stage,
   `peak()` everything. Not counted: the memory of MPI, BLAS, LAPACK and
-  ScaLAPACK. With B&II `inputDependent` is true: its estimate assumes that
+  ScaLAPACK. With BI2 `inputDependent` is true: its estimate assumes that
   no group of close eigenvalues needs more than 128 vectors at once.
 
 `EigenExa::Version::buildInfo()` (`EigenExa/Version.hpp`) describes the
@@ -299,7 +300,7 @@ LP64 library), `linux-generic` or `macos`, then `make run` (4 processes x
 - **Memory** per process: about 4 to 4.3 local blocks of `n^2 / p` doubles,
   `A` and `Z` included (e.g. 16.7 GiB per process for `n = 33000` on 2
   processes, 65 GiB for `n = 46500` on one), with the divide-and-conquer;
-  B&II up to two blocks less. Pages of the workspace that the solver
+  BI2 up to two blocks less. Pages of the workspace that the solver
   never touches cost no physical memory. `PentaSolver::memoryEstimate`
   (section 3.2) or `benchmark_solver --dryrun` (section 8) give the
   estimate for a job, e.g. `benchmark_solver --dryrun --n 575000
@@ -314,7 +315,7 @@ LP64 library), `linux-generic` or `macos`, then `make run` (4 processes x
   `x86-64-v4` (AVX-512: Kon's workstation and both cluster queues) or
   `x86-64-v3` (AVX2 and FMA). With a target that has FMA,
   `EIGENEXA_FP_CONTRACT` (section 9) lets `a * b + c` be fused, and
-  `std::fma` (the double-double arithmetic of B&II) is one instruction
+  `std::fma` (the double-double arithmetic of BI2) is one instruction
   instead of a library call. All nodes of a run must execute the same
   binary on the same kind of processor.
 
@@ -466,11 +467,11 @@ red_multiply_gbs=... bt_gflops=... dc_pdgemm_gflops=...`). `--bandwidth`
 adds the memory bandwidth of the run's configuration (`bandwidth_gbs=...`:
 a triad over 3 x 32 MiB per thread in every process and thread at once,
 after the solves), to compare with `red_multiply_gbs`. The pentadiagonal T
-is solved by bisection and inverse iteration (B&II, the library's default),
+is solved by bisection and inverse iteration (BI2, the library's default),
 or with `--penta-eigensolver dc` by the divide-and-conquer
 (`PentaSolver::Options::pentaEigensolver`); with `--log-timings` the summary
-adds the times of B&II's parts (`bii_bisection=... bii_grouping=...
-bii_vectors=... bii_exchange=... bii_order=...`) or of the D&C's.
+adds the times of BI2's parts (`bi2_bisection=... bi2_grouping=...
+bi2_vectors=... bi2_exchange=... bi2_order=...`) or of the D&C's.
 
 ```sh
 mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 4000 --check --log-timings
@@ -481,7 +482,7 @@ mpiexec -n 4 cpp/build/benchmarks/benchmark_solver --n 2000 --eigenvalues w.bin
 python3 cpp/tests/python/eigenexa_check.py eigenvalues --file w.bin --n 2000 --seed 1
 ```
 
-Options: `--impl penta|reference`, `--penta-eigensolver dc|bii` (bii; dc
+Options: `--impl penta|reference`, `--penta-eigensolver dc|bi2` (bi2; dc
 with `--impl reference`),
 `--n` (default 1000), `--seed` (1),
 `--magnitude M` (the test matrix times `M`, default 1; e.g. to exercise the
@@ -495,7 +496,7 @@ D&C's deflation per level of merges, N4), `--spectrum FAMILY`
 (instead of the test matrix, a matrix with known eigenvalues from the
 tests' families, e.g. `cluster_1e-14`, `double`, `degenerate`,
 `all_scales`; adds the eigenvalue error against them),
-`--bii-round-mib M` (`Options::bisectAndInvIterRoundBytes` in MiB),
+`--bi2-round-mib M` (`Options::bisectAndInvIterRoundBytes` in MiB),
 `--dryrun` (no solve: the memory estimate per process by part,
 `PentaSolver::memoryEstimate`; with `--processes P` and `--threads T` for
 another job than the run's own, and `--memory-per-process GIB` to check that
@@ -543,7 +544,7 @@ gather,gather_kahan,tree,tree_kahan`, `--omp-region`, `--cbwr`,
 `--allocate`.
 
 `benchmarks/benchmark_count` (built with the tests, one process) times the
-eigenvalue count of B&II's bisection one shift at a time against 2, 4 and
+eigenvalue count of BI2's bisection one shift at a time against 2, 4 and
 8 shifts at a time (`countBatch`), in ns per row and shift, and fails if a
 batched count differs. The batched kernel gains mostly where the compiler
 vectorises it, so build with the flags of real runs (e.g.

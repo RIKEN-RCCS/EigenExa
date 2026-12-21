@@ -1,6 +1,6 @@
 /**
  * @file BisectAndInvIter.cpp
- * @brief Bisection and inverse iteration (B&II) for the pentadiagonal T: route P
+ * @brief Bisection and inverse iteration (BI2) for the pentadiagonal T: route P
  *        (see BisectAndInvIter.hpp).
  */
 #include "BisectAndInvIter.hpp"

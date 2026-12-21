@@ -93,7 +93,7 @@ set_property(CACHE EIGENEXA_FP_CONTRACT PROPERTY STRINGS AUTO ON OFF)
 # baseline: SSE2, no FMA), NATIVE = the build host (-march=native), or any
 # -march value, e.g. x86-64-v3 (AVX2 and FMA) or x86-64-v4 (AVX-512: both
 # cluster queues and the workstation). Only with a target that has FMA does
-# EIGENEXA_FP_CONTRACT=ON fuse, and does std::fma (double-double, B&II) run as
+# EIGENEXA_FP_CONTRACT=ON fuse, and does std::fma (double-double, BI2) run as
 # one instruction instead of a library call.
 set(EIGENEXA_ARCH NONE CACHE STRING
     "Target architecture of the library's C++ code: NONE (compiler default), NATIVE (-march=native), or a -march value such as x86-64-v3 or x86-64-v4")

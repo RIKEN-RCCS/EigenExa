@@ -1339,7 +1339,7 @@ public:
                             a.pairDC);
             }
         }
-        const int result = Checks::summarise("B&II");
+        const int result = Checks::summarise("BI2");
         MPI_Finalize();
         return result;
     }

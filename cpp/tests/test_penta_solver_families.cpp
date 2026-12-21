@@ -3,7 +3,7 @@
  * @brief Accuracy of the whole solver on matrices with known eigenvalues, by
  *        mathematics alone (optimisation.md, 5.1, P3, step A0.1c).
  *
- * The solver: PentaSolver::solve, with the divide-and-conquer and with B&II
+ * The solver: PentaSolver::solve, with the divide-and-conquer and with BI2
  * for T (Options::pentaEigensolver), default options otherwise.
  *
  * The matrices A, with their eigenvalues:
@@ -36,9 +36,9 @@
  *
  *     measure                      worst measured           tolerance
  *     worst residual               2.3e-15 (rank 5)         3e-14
- *     worst pair                   6.7e-15 (rank 1, B&II)   7e-14
+ *     worst pair                   6.7e-15 (rank 1, BI2)   7e-14
  *     residual (Frobenius)         4.2e-15 (rank 5)         5e-14
- *     orthogonality (Frobenius)    1.1e-15 (rank 1, B&II)   2e-14
+ *     orthogonality (Frobenius)    1.1e-15 (rank 1, BI2)   2e-14
  *     eigenvalue error             3.3 n eps (n <= 3),      2 n eps, at least 32 eps
  *                                  0.24 n eps (n >= 63)
  *
@@ -140,7 +140,7 @@ private:
     static std::vector<Solver> solvers()
     {
         return {{"divide-and-conquer", PentaSolver::PentaEigensolver::DivideAndConquer},
-                {"B&II", PentaSolver::PentaEigensolver::BisectAndInvIter}};
+                {"BI2", PentaSolver::PentaEigensolver::BisectAndInvIter}};
     }
 
     /**

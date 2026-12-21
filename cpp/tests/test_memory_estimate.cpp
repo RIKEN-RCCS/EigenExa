@@ -13,7 +13,7 @@
  * stage that grows new arrays shows here first.
  *
  * Cases: the test matrix and matrices with clustered and paired
- * eigenvalues (B&II's groups and paths), several sizes, both methods for T,
+ * eigenvalues (BI2's groups and paths), several sizes, both methods for T,
  * on the grid of the processes with their OpenMP threads.
  *
  * Not measured: what MPI, BLAS, LAPACK and ScaLAPACK allocate with malloc
@@ -157,7 +157,7 @@ private:
             PentaSolver::memoryEstimate(n, processes, omp_get_max_threads(), options);
         const auto bound = static_cast<std::int64_t>(estimate.solver());
         const bool dc = method == PentaSolver::PentaEigensolver::DivideAndConquer;
-        const std::string what = std::string(dc ? "D&C" : "B&II") + ", n = " + std::to_string(n) + ", " +
+        const std::string what = std::string(dc ? "D&C" : "BI2") + ", n = " + std::to_string(n) + ", " +
                                  (spectrum == nullptr ? std::string("test matrix") : spectrum->name());
         Checks::check(measured <= bound + kSlackBytes, what + ": measured heap peak " + std::to_string(measured) +
                                                            " bytes above the estimate " + std::to_string(bound));

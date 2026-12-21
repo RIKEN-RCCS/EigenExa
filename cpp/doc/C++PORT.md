@@ -224,13 +224,17 @@ default) or `PentaEigensolver::BisectAndInvIter`; the stage time
 `Timings::divideAndConquer` is renamed `Timings::pentaEigenproblem` (the
 subproblem it solves, not the generic "eigensolver" of the whole library),
 and `Timings::bisectAndInvIter` (`BisectAndInvIterTimings`) holds the parts
-of B&II (bisection, grouping, vectors, exchange, order; zero with the
+of BI2 (bisection, grouping, vectors, exchange, order; zero with the
 divide-and-conquer). The benchmark's `RESULT` field `dc` became
-`penta_eigenproblem`, with `penta_eigensolver=dc|bii` and, for bii,
-`bii_bisection` .. `bii_order`. The method was first called
+`penta_eigenproblem`, with `penta_eigensolver=dc|bi2` and, for bi2,
+`bi2_bisection` .. `bi2_order`. The method was first called
 `InverseIteration`; renamed after S11 (Kon) to `BisectAndInvIter`, "B&II":
 bisection and inverse iteration, the name of its two halves, beside
 `DivideAndConquer`, "D&C" (D11 has the exception for the abbreviation).
+After S13 (Kon, 2026-12-21) the short name became "BI2", as "B&II" is hard
+to say aloud: B I I = B I², named like MR³ (MRRR); also in the log lines,
+the benchmark's option value and fields (`bi2`, `bi2_*`, before `bii`) and
+the CTest names. The identifiers (`BisectAndInvIter`, ...) stay.
 
 ### D10. Language, build, layout of the code. **Agreed**
 
@@ -257,7 +261,8 @@ bisection and inverse iteration, the name of its two halves, beside
   offset arithmetic.
 - Descriptive names. A glossary (section 4) maps Fortran names to C++ names,
   so the Fortran can still be read side by side. One deliberate exception
-  (Kon, after route P's S11): `BisectAndInvIter`, "B&II", the bisection
+  (Kon, after route P's S11): `BisectAndInvIter`, "BI2" (until 2026-12-21
+  "B&II"; D9), the bisection
   and inverse iteration for the pentadiagonal T, abbreviated to mirror
   `DivideAndConquer`, "D&C": the same length, "And" at the same place, and
   both name their method by its verbs (bisect, and inverse-iterate).

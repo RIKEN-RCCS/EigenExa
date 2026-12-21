@@ -160,7 +160,7 @@ void PentaSolver::logStageTimes(Index n) const
     {
         const BisectAndInvIterTimings &parts = m_timings.bisectAndInvIter;
         std::snprintf(method, sizeof(method),
-                      "B&II %.3f s (bisection %.3f s, grouping %.3f s, vectors %.3f s, exchange %.3f s, "
+                      "BI2 %.3f s (bisection %.3f s, grouping %.3f s, vectors %.3f s, exchange %.3f s, "
                       "order %.3f s)",
                       m_timings.pentaEigenproblem, parts.bisection, parts.grouping, parts.vectors, parts.exchange,
                       parts.order);
@@ -210,7 +210,7 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
                   comm, 1);
     }
     checkThreads();
-    // The integers of the linked libraries (LP64), before any work: n (B&II's
+    // The integers of the linked libraries (LP64), before any work: n (BI2's
     // block path and the D&C pass it to LAPACK), the leading dimensions, and
     // the stage with the largest arrays addressed by them, the
     // divide-and-conquer (steps 6.0, 6.4; S13a3: every other size passed to
@@ -255,7 +255,7 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
     // Subdiagonals as the divide-and-conquer expects them (e2 in eigen_sx):
     // first part e[1 .. n-1], second part e[lde+2 .. lde+n-1], zero-padded.
     // The index arithmetic reproduces the reference exactly, also for n <= 2.
-    // B&II takes the same (PentadiagonalBand: n entries
+    // BI2 takes the same (PentadiagonalBand: n entries
     // each, zero-padded).
     std::vector<double> shifted(static_cast<std::size_t>(2 * lde));
     for (Index i = 0; i < n - 1; ++i)
@@ -272,14 +272,14 @@ void PentaSolver::solve(Index n, double *a, Index lda, double *w, double *z, Ind
 
     if (bisectAndInvIter)
     {
-        // B&II, bisection and inverse iteration (optimisation.md, route P): eigenvalues w and eigenvectors z of T.
+        // BI2, bisection and inverse iteration (optimisation.md, route P): eigenvalues w and eigenvectors z of T.
         BisectAndInvIter stage(*m_grid, n, m_options.logTimings, m_options.bisectAndInvIterRoundBytes);
         stage.solve({.n = n, .d = d.data(), .e = shifted.data(), .f = &shifted[static_cast<std::size_t>(lde)]}, w,
                     z, ldz);
         m_timings.bisectAndInvIter = stage.timings();
         if (m_options.logTimings)
         {
-            Log::info("B&II n = " + std::to_string(n) + ": " + stage.statistics().describe(), comm);
+            Log::info("BI2 n = " + std::to_string(n) + ": " + stage.statistics().describe(), comm);
         }
     }
     else

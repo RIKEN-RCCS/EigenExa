@@ -4,23 +4,23 @@
  *        time (total and per stage), memory, accuracy.
  *
  * Usage (under mpiexec):
- *   benchmark_solver [--impl penta|reference] [--penta-eigensolver dc|bii] [--n N] [--seed S]
+ *   benchmark_solver [--impl penta|reference] [--penta-eigensolver dc|bi2] [--n N] [--seed S]
  *                    [--magnitude M] [--order C|R] [--mf M] [--mb M] [--repeat R] [--check]
  *                    [--eigenvalues FILE] [--tol-residual T] [--tol-orthogonality T]
  *                    [--check-samples K] [--digest] [--log-timings] [--bandwidth] [--spectrum FAMILY]
- *                    [--bii-round-mib M]
+ *                    [--bi2-round-mib M]
  *   benchmark_solver --dryrun [--processes P] [--threads T] [--memory-per-process GIB]
- *                    [--penta-eigensolver dc|bii] [--n N] [--mf M] [--mb M]
+ *                    [--penta-eigensolver dc|bi2] [--n N] [--mf M] [--mb M]
  *
  *   --impl           solver: PentaSolver (penta, default) or the reference's eigen_sx
  *                    (reference: only in builds with the reference, n < 2^31)
  *   --penta-eigensolver
  *                    PentaSolver's method for the pentadiagonal T
  *                    (Options::pentaEigensolver): dc, the divide-and-conquer,
- *                    or bii, B&II (optimisation.md, route P); default: the
- *                    library's default (bii, Q36), with --impl reference dc
+ *                    or bi2, BI2 (optimisation.md, route P); default: the
+ *                    library's default (bi2, Q36), with --impl reference dc
  *                    (the reference has only its D&C)
- *   --bii-round-mib  B&II: Options::bisectAndInvIterRoundBytes in MiB (default
+ *   --bi2-round-mib  BI2: Options::bisectAndInvIterRoundBytes in MiB (default
  *                    256; Q43): smaller makes its exchange take more rounds
  *                    from smaller n on, to measure their cost
  *   --n, --seed      test matrix (support/TestMatrix.hpp); default 1000, 1
@@ -46,15 +46,15 @@
  *                    with the build settings that decide the bits (integers,
  *                    FMA contraction, architecture): digests are comparable
  *                    only between runs with the same three and the same
- *                    numbers of processes and threads (with bii the eigenvalues
+ *                    numbers of processes and threads (with bi2 the eigenvalues
  *                    and the eigenvectors of T are the same on every grid, but
  *                    the reduction's and back-transformation's are not)
  *   --log-timings    PentaSolver's Options::logTimings: the stages and their
  *                    parts are measured (the stage keys below), and after every
  *                    solve an INFO line with the stage times, one with the
  *                    reduction's dependent pairs (C12), with dc one with the
- *                    deflation per level of merges (N4), with bii one with
- *                    B&II's statistics (blocks, paths, rounds)
+ *                    deflation per level of merges (N4), with bi2 one with
+ *                    BI2's statistics (blocks, paths, rounds)
  *   --bandwidth      after the solves (and peak_rss_mib), measure the memory
  *                    bandwidth of the run's own configuration: a STREAM-like
  *                    triad over 3 x 32 MiB per thread in every process and
@@ -102,8 +102,8 @@
  * dc_redistribute: the parts of penta_eigenproblem
  * (PentaSolver::DivideAndConquerTimings, each phase with its
  * communication) and dc_pdgemm_gflop, the GFLOP of its pdgemm calls;
- * with bii also bii_bisection, bii_grouping, bii_vectors, bii_exchange,
- * bii_order: the parts of penta_eigenproblem
+ * with bi2 also bi2_bisection, bi2_grouping, bi2_vectors, bi2_exchange,
+ * bi2_order: the parts of penta_eigenproblem
  * (PentaSolver::BisectAndInvIterTimings). Each part is the maximum over the
  * processes, so the parts of a stage may add up to more than the stage.
  * With penta and --log-timings also the rates from the operation counts
@@ -120,11 +120,11 @@
  * after the solves (before the accuracy check).
  *
  * With --dryrun the summary is, e.g.,
- *   RESULT dryrun impl=penta penta_eigensolver=bii n=575000 p=960 grid=30x32 threads=2 matrices_mib=...
+ *   RESULT dryrun impl=penta penta_eigensolver=bi2 n=575000 p=960 grid=30x32 threads=2 matrices_mib=...
  * in MiB per process: matrices (A and Z), eigenvalues (w), band (T),
  * reduction, penta_eigenproblem, backtransform (the stages' workspaces),
  * solver (band plus the largest stage) and peak (all of them);
- * input_dependent=1 with bii (PentaSolver::MemoryEstimate::inputDependent).
+ * input_dependent=1 with bi2 (PentaSolver::MemoryEstimate::inputDependent).
  */
 #include "Digest.hpp"
 #include "EigenExa/Config.hpp"
@@ -188,8 +188,8 @@ private:
         double tolResidual = 1e-12;
         double tolOrthogonality = 1e-12;
         bool digest = false;
-        std::string pentaEigensolver;  // dc or bii; empty until parsed: the default of the implementation
-        double biiRoundMib = 0.0;      // --bii-round-mib; 0: the library's default
+        std::string pentaEigensolver;  // dc or bi2; empty until parsed: the default of the implementation
+        double bi2RoundMib = 0.0;      // --bi2-round-mib; 0: the library's default
         bool logTimings = false;
         bool bandwidth = false;
         std::string spectrum;  // empty: the test matrix; otherwise a key of spectrumKey()
@@ -291,12 +291,12 @@ private:
             {
                 o.pentaEigensolver = argv[++i];
             }
-            else if (arg == "--bii-round-mib" && hasValue)
+            else if (arg == "--bi2-round-mib" && hasValue)
             {
-                o.biiRoundMib = std::strtod(argv[++i], nullptr);
-                if (!(o.biiRoundMib > 0.0))
+                o.bi2RoundMib = std::strtod(argv[++i], nullptr);
+                if (!(o.bi2RoundMib > 0.0))
                 {
-                    Log::fail(kProgram + ": --bii-round-mib must be positive", MPI_COMM_WORLD, 2);
+                    Log::fail(kProgram + ": --bi2-round-mib must be positive", MPI_COMM_WORLD, 2);
                 }
             }
             else if (arg == "--log-timings")
@@ -340,15 +340,15 @@ private:
         {
             const bool libraryDc = PentaSolver::Options{}.pentaEigensolver ==
                                    PentaSolver::PentaEigensolver::DivideAndConquer;
-            o.pentaEigensolver = o.impl == "reference" || libraryDc ? "dc" : "bii";
+            o.pentaEigensolver = o.impl == "reference" || libraryDc ? "dc" : "bi2";
         }
-        if (o.pentaEigensolver != "dc" && o.pentaEigensolver != "bii")
+        if (o.pentaEigensolver != "dc" && o.pentaEigensolver != "bi2")
         {
-            Log::fail(kProgram + ": --penta-eigensolver must be dc or bii", MPI_COMM_WORLD, 2);
+            Log::fail(kProgram + ": --penta-eigensolver must be dc or bi2", MPI_COMM_WORLD, 2);
         }
         if (o.impl == "reference" && o.pentaEigensolver != "dc")
         {
-            Log::fail(kProgram + ": --penta-eigensolver bii needs --impl penta", MPI_COMM_WORLD, 2);
+            Log::fail(kProgram + ": --penta-eigensolver bi2 needs --impl penta", MPI_COMM_WORLD, 2);
         }
         if (!o.spectrum.empty())
         {
@@ -394,12 +394,12 @@ private:
         options.reductionBlockSize = o.mForward;
         options.backTransformBlockSize = o.mBackward;
         options.gridOrder = EigenExa::ProcessGrid::orderFromLetter(o.order);
-        options.pentaEigensolver = o.pentaEigensolver == "bii" ? PentaSolver::PentaEigensolver::BisectAndInvIter
+        options.pentaEigensolver = o.pentaEigensolver == "bi2" ? PentaSolver::PentaEigensolver::BisectAndInvIter
                                                               : PentaSolver::PentaEigensolver::DivideAndConquer;
         options.logTimings = o.logTimings;
-        if (o.biiRoundMib > 0.0)
+        if (o.bi2RoundMib > 0.0)
         {
-            options.bisectAndInvIterRoundBytes = static_cast<std::size_t>(o.biiRoundMib * 1024.0 * 1024.0);
+            options.bisectAndInvIterRoundBytes = static_cast<std::size_t>(o.bi2RoundMib * 1024.0 * 1024.0);
         }
         return options;
     }
@@ -628,12 +628,12 @@ public:
         bool passed = true;
         double bestTime = std::numeric_limits<double>::infinity();
         double sumTime = 0.0;
-        // scaling, reduction, the eigenproblem of T, back-transformation; B&II's parts; the reduction's parts;
+        // scaling, reduction, the eigenproblem of T, back-transformation; BI2's parts; the reduction's parts;
         // the back-transformation's parts; the D&C's parts and its pdgemm flops.
         constexpr int kStages = 25;
         double bestStages[kStages];
         std::fill(bestStages, bestStages + kStages, -1.0);
-        const bool bisectAndInvIter = o.impl == "penta" && o.pentaEigensolver == "bii";
+        const bool bisectAndInvIter = o.impl == "penta" && o.pentaEigensolver == "bi2";
         double peakRss = 0.0;
         double residual = -1.0, orthogonality = -1.0;
         double eigenvalueError = -1.0;  // with --spectrum
@@ -731,7 +731,7 @@ public:
                     if (o.impl == "penta" && o.logTimings)
                     {
                         std::printf(" (scaling %.3f, reduction %.3f, %s %.3f, back-transformation %.3f)", stages[0],
-                                    stages[1], bisectAndInvIter ? "B&II" : "D&C", stages[2], stages[3]);
+                                    stages[1], bisectAndInvIter ? "BI2" : "D&C", stages[2], stages[3]);
                         std::printf("; reduction: multiply %.3f, trailing %.3f, panel %.3f, communication %.3f",
                                     stages[9], stages[10], stages[11], stages[12]);
                         std::printf("; back-transformation: single %.3f, gather %.3f, products %.3f, allreduce %.3f, "
@@ -746,7 +746,7 @@ public:
                         }
                         if (bisectAndInvIter)
                         {
-                            std::printf("; B&II: bisection %.3f, grouping %.3f, vectors %.3f, exchange "
+                            std::printf("; BI2: bisection %.3f, grouping %.3f, vectors %.3f, exchange "
                                         "%.3f, order %.3f",
                                         stages[4], stages[5], stages[6], stages[7], stages[8]);
                         }
@@ -885,7 +885,7 @@ public:
             }
             if (bisectAndInvIter && o.logTimings)
             {
-                std::printf(" bii_bisection=%.6f bii_grouping=%.6f bii_vectors=%.6f bii_exchange=%.6f bii_order=%.6f",
+                std::printf(" bi2_bisection=%.6f bi2_grouping=%.6f bi2_vectors=%.6f bi2_exchange=%.6f bi2_order=%.6f",
                             bestStages[4], bestStages[5], bestStages[6], bestStages[7], bestStages[8]);
             }
             if (!o.spectrum.empty())

@@ -20,8 +20,8 @@
  * its alltoallv path).
  *
  * "--n N": matrix size N instead of kDefaultN (ld follows from N).
- * "--penta-eigensolver dc|bii": the method for T (Options::pentaEigensolver;
- * default: the library's default, B&II).
+ * "--penta-eigensolver dc|bi2": the method for T (Options::pentaEigensolver;
+ * default: the library's default, BI2).
  *
  * Exit code 77 (CTest: skipped) on every rank if the arrays cannot be mapped
  * (e.g. Linux with vm.overcommit_memory = 2); otherwise 0 if all checks pass.
@@ -86,7 +86,7 @@ private:
         return std::max(layout.ld(), Math::ceilDiv(kElements, columns));
     }
 
-    /// The method for T from the command line ("--penta-eigensolver dc|bii"), or the library's default.
+    /// The method for T from the command line ("--penta-eigensolver dc|bi2"), or the library's default.
     static PentaSolver::PentaEigensolver pentaEigensolver(int argc, char **argv)
     {
         PentaSolver::PentaEigensolver method = PentaSolver::Options{}.pentaEigensolver;
@@ -95,7 +95,7 @@ private:
             if (std::string(argv[k]) == "--penta-eigensolver")
             {
                 const std::string value = argv[k + 1];
-                Checks::check(value == "dc" || value == "bii", "--penta-eigensolver must be dc or bii");
+                Checks::check(value == "dc" || value == "bi2", "--penta-eigensolver must be dc or bi2");
                 method = value == "dc" ? PentaSolver::PentaEigensolver::DivideAndConquer
                                        : PentaSolver::PentaEigensolver::BisectAndInvIter;
             }
@@ -154,7 +154,7 @@ private:
                         "at %lld doubles); peak resident memory %.0f MiB (maximum over the processes); residual "
                         "%.1e, orthogonality %.1e\n",
                         static_cast<long long>(n), layout.gridRows(), layout.gridCols(),
-                        method == PentaSolver::PentaEigensolver::DivideAndConquer ? "D&C" : "B&II",
+                        method == PentaSolver::PentaEigensolver::DivideAndConquer ? "D&C" : "BI2",
                         static_cast<long long>(ld),
                         gib, static_cast<long long>(ld * (layout.colCapacity() - 1)), peak, residual, orthogonality);
         }

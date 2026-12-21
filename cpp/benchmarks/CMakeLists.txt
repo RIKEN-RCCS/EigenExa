@@ -37,7 +37,7 @@ endif()
 
 # Accuracy of the solvers on small problems, for every process count:
 # residual and orthogonality (in the driver), eigenvalues against numpy;
-# with the D&C for T (named: B&II is the library's default, Q36).
+# with the D&C for T (named: BI2 is the library's default, Q36).
 foreach(impl IN LISTS _eigenexa_solver_impls)
     foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
         foreach(n IN ITEMS 64 257)
@@ -61,16 +61,16 @@ foreach(impl IN LISTS _eigenexa_solver_impls)
     endforeach()
 endforeach()
 
-# The same with B&II for T (--penta-eigensolver bii; route P,
+# The same with BI2 for T (--penta-eigensolver bi2; route P,
 # S11), in every build.
 foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
     foreach(n IN ITEMS 64 257)
-        set(_name penta_bii_accuracy.n${n}.np${np})
-        set(_w "${CMAKE_CURRENT_BINARY_DIR}/eigenvalues_penta_bii_n${n}_np${np}.bin")
+        set(_name penta_bi2_accuracy.n${n}.np${np})
+        set(_w "${CMAKE_CURRENT_BINARY_DIR}/eigenvalues_penta_bi2_n${n}_np${np}.bin")
         add_test(NAME ${_name}
                  COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
                          $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
-                         --penta-eigensolver bii --n ${n} --seed 5 --check --eigenvalues ${_w})
+                         --penta-eigensolver bi2 --n ${n} --seed 5 --check --eigenvalues ${_w})
         set_tests_properties(${_name} PROPERTIES
             PROCESSORS ${np} ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300
             FIXTURES_SETUP ${_name})
@@ -98,13 +98,13 @@ foreach(np IN LISTS EIGENEXA_TEST_NPROCS)
 endforeach()
 
 # The timings' keys, the rates and the bandwidth in the summary (step A0.2e;
-# optimisation.md 5.2.5), with the D&C and with B&II.
-foreach(eigensolver IN ITEMS dc bii)
+# optimisation.md 5.2.5), with the D&C and with BI2.
+foreach(eigensolver IN ITEMS dc bi2)
     set(_name penta_rates.${eigensolver})
     if(eigensolver STREQUAL "dc")
         set(_keys "dc_pdgemm_gflops=[0-9.]+")
     else()
-        set(_keys "bii_bisection=[0-9.]+")
+        set(_keys "bi2_bisection=[0-9.]+")
     endif()
     add_test(NAME ${_name}
              COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
@@ -118,7 +118,7 @@ endforeach()
 # --dryrun: the memory estimate of a large job from one process, nothing
 # allocated (optimisation.md, S13a2); without a limit, and with one the
 # estimate exceeds (fits=0; the exit code is then 1).
-foreach(eigensolver IN ITEMS dc bii)
+foreach(eigensolver IN ITEMS dc bi2)
     add_test(NAME penta_dryrun.${eigensolver}
              COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
                      $<TARGET_FILE:benchmark_solver> ${MPIEXEC_POSTFLAGS}
@@ -155,7 +155,7 @@ eigenexa_set_test_environment()
 # D&C's processes disagreed on |z|, orthogonality 1e-12 to 1e-9 on Varuna).
 # Meaningful with MKL; elsewhere they pass as the other accuracy tests.
 foreach(spectrum IN ITEMS cluster_1e-10 cluster_1e-14 pairs_1e-12 degenerate)
-    foreach(eigensolver IN ITEMS dc bii)
+    foreach(eigensolver IN ITEMS dc bi2)
         set(_name penta_accuracy_without_cbwr.${spectrum}.${eigensolver})
         add_test(NAME ${_name}
                  COMMAND ${CMAKE_COMMAND} -E env --unset=MKL_CBWR

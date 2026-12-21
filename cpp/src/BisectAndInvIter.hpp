@@ -1,7 +1,7 @@
 /**
  * @file BisectAndInvIter.hpp
  * @brief Eigenvalues and eigenvectors of the pentadiagonal T by bisection
- *        and inverse iteration, B&II: route P (library-internal;
+ *        and inverse iteration, BI2: route P (library-internal;
  *        optimisation.md, 6.4).
  *
  * The stage beside DivideAndConquer, chosen by an option of PentaSolver
@@ -323,7 +323,7 @@ namespace EigenExa
 class ProcessGrid;
 struct GridPlace;
 
-/// Bisection and inverse iteration (B&II) for one matrix size: route P.
+/// Bisection and inverse iteration (BI2) for one matrix size: route P.
 class BisectAndInvIter
 {
 public:

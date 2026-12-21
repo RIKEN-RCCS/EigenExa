@@ -17,9 +17,9 @@ n per ld with step 8.
 Not part of the library; stdlib only. Examples (Varuna):
 
     python3 padding_sweep.py run --benchmark ./build-ilp64/benchmarks/benchmark_solver \\
-        --np 4 --threads 2 --first 6000 --last 7039 --step 8 --log sweep_bii.log \\
-        -- --penta-eigensolver bii
-    python3 padding_sweep.py analyse sweep_bii.log
+        --np 4 --threads 2 --first 6000 --last 7039 --step 8 --log sweep_bi2.log \\
+        -- --penta-eigensolver bi2
+    python3 padding_sweep.py analyse sweep_bi2.log
 """
 
 import argparse
@@ -33,7 +33,7 @@ import sys
 # The keys analysed, if present (seconds); the rest of the RESULT line is ignored.
 TIME_KEYS = [
     "time", "reduction", "red_multiply", "red_trailing", "red_panel", "red_comm",
-    "penta_eigenproblem", "bii_bisection", "bii_vectors", "dc_pdgemm", "dc_secular", "dc_deflation",
+    "penta_eigenproblem", "bi2_bisection", "bi2_vectors", "dc_pdgemm", "dc_secular", "dc_deflation",
     "backtransform", "bt_products", "bt_update", "bt_gather",
 ]
 
@@ -71,7 +71,7 @@ def run(args):
 
 
 def parse(path):
-    """Per run: n, ld and the time keys of its RESULT line."""
+    """Per run: n, ld and the time keys of its RESULT line (bii_* of logs from before the rename as bi2_*)."""
     runs = []
     ld = None
     with open(path) as log:
@@ -82,7 +82,7 @@ def parse(path):
             if match:
                 ld = int(match.group(1))
             if line.startswith("RESULT "):
-                fields = dict(f.split("=", 1) for f in line.split()[1:] if "=" in f)
+                fields = dict(f.split("=", 1) for f in line.replace(" bii_", " bi2_").split()[1:] if "=" in f)
                 run = {"n": int(fields["n"]), "ld": ld}
                 for key in TIME_KEYS:
                     if key in fields:
