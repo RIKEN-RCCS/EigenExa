@@ -4,7 +4,7 @@
  */
 #include "MPI.hpp"
 
-#include "EigenExa/Config.hpp"
+#include "BuildDetails.hpp"
 
 #include <algorithm>
 #include <cstdint>

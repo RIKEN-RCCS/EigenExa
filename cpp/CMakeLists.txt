@@ -239,8 +239,13 @@ endif()
 # Library
 # ---------------------------------------------------------------------------
 
+# Config.hpp (installed): the version and EIGENEXA_ILP64. BuildDetails.hpp
+# (not installed): the build's details for the library, its tests and its
+# benchmarks (MPI large count, FMA contraction, architecture).
 configure_file(include/EigenExa/Config.hpp.in
                "${PROJECT_BINARY_DIR}/include/EigenExa/Config.hpp" @ONLY)
+configure_file(src/BuildDetails.hpp.in
+               "${PROJECT_BINARY_DIR}/src/BuildDetails.hpp" @ONLY)
 
 add_library(EigenExaPenta
     src/BackTransformation.cpp
@@ -265,6 +270,7 @@ add_library(EigenExa::PentaSolver ALIAS EigenExaPenta)
 target_include_directories(EigenExaPenta PUBLIC
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
     "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>")
+target_include_directories(EigenExaPenta PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(EigenExaPenta PUBLIC
     MPI::MPI_CXX
     OpenMP::OpenMP_CXX

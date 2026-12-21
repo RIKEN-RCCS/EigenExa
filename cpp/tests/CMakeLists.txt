@@ -50,7 +50,8 @@ add_library(eigenexa_test_support STATIC
     support/Verification.cpp)
 target_include_directories(eigenexa_test_support PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/support"
-    "${PROJECT_SOURCE_DIR}/src")
+    "${PROJECT_SOURCE_DIR}/src"
+    "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(eigenexa_test_support PUBLIC EigenExa::PentaSolver)
 # 1 in builds with the Fortran reference: tests that run in every build
 # compare with it where it is available (D30).

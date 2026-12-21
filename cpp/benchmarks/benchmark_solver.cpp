@@ -126,6 +126,7 @@
  * solver (band plus the largest stage) and peak (all of them);
  * input_dependent=1 with bi2 (PentaSolver::MemoryEstimate::inputDependent).
  */
+#include "BuildDetails.hpp"
 #include "Digest.hpp"
 #include "EigenExa/Config.hpp"
 #include "EigenExa/Log.hpp"

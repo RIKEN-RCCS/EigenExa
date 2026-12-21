@@ -696,7 +696,8 @@ Decision:
    `-fp-model=fast`, no `-ffast-math`. icpx gets `-fp-model=precise`;
    GCC and Clang need nothing for this.
 2. **Contraction to FMA is an option**, `EIGENEXA_FP_CONTRACT`
-   (`AUTO` / `ON` / `OFF`; `EIGENEXA_FP_CONTRACT_ENABLED` in `Config.hpp`):
+   (`AUTO` / `ON` / `OFF`; `EIGENEXA_FP_CONTRACT_ENABLED` in `Config.hpp`,
+   since phase 9's P9a in the internal `BuildDetails.hpp`):
    - `OFF` (`-ffp-contract=off`): the default (`AUTO`) of builds with the
      reference. The port's own arithmetic is then compared bit for bit
      with the reference (from step 3.1 on).
@@ -3488,6 +3489,35 @@ Candidates enabled by this, collected as they are found:
 - the installed headers' references to `doc/C++PORT.md` and its decision
   numbers (the document is not installed);
 - the README's status and tested configurations after phase 8.
+
+Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
+- *Rename (done)*: the short name "B&II" became "BI2" (D9).
+- **P9a** *(for Kon's review)*: `Config.hpp` split. The installed
+  `EigenExa/Config.hpp` keeps what a program may need: the version and
+  `EIGENEXA_ILP64` (kept public, Kon: a program calling ScaLAPACK itself
+  needs the same integers at compile time; `Version::ilp64()` tells it at
+  run time). The build details, `EIGENEXA_HAVE_MPI_LARGE_COUNT`,
+  `EIGENEXA_FP_CONTRACT_ENABLED` and `EIGENEXA_ARCH_NAME`, move to
+  `BuildDetails.hpp`, generated from `src/BuildDetails.hpp.in` into the
+  build directory's `src/`, not installed; the library sees it privately,
+  the tests and benchmarks through `eigenexa_test_support`. Its users:
+  `src/MPI.cpp` and `benchmark_solver`. `EIGENEXA_REDUCTION_KERNEL_INTEL`
+  was already gone (optimisation.md C2); `PentadiagonalReduction.hpp`
+  no longer includes `Config.hpp`, a leftover of it.
+- **P9b**: `Log.hpp` from `include/EigenExa/` to `src/`, not installed.
+  No finer control of the output (Kon): the library prints only with
+  `Options::logTimings`, and a fatal error's message before `MPI_Abort`;
+  a program that needs more replaces `Log`.
+- **P9c**: `LocalLayout`'s solver-only members (`localRowCount`,
+  `localColCount`, `diagonalPeriod`, `firstDiagonal`, `firstOwnDiagonal`)
+  to an internal helper in `src/`. The constructor stays public (Kon):
+  the layout `solver.layout(n)` would give, for a grid the caller
+  describes.
+- **P9d**: the installed headers without references to this document,
+  optimisation.md and their decision numbers; each comment keeps its
+  substance.
+- **P9e**: the README's status and performance sections after phase 8
+  (BI2 the default, the memory estimate, S13's results).
 
 Phases 4, 5 and 8 are split into concrete steps when each phase starts, after
 reading the Fortran in detail.

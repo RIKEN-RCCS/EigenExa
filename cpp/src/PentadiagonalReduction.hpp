@@ -37,7 +37,6 @@
  */
 #pragma once
 
-#include "EigenExa/Config.hpp"
 #include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
