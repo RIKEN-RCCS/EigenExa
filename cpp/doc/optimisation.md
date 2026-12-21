@@ -1360,6 +1360,37 @@ of the reduction), then whatever A0.3 shows for C4, C8, C10.
   a band of about 32 with BLAS 3, then band to tridiagonal, as ELPA2),
   avoids v := A u altogether but adds a second back-transformation of
   about 2 n^3; noted, not proposed.
+  *Plan (discussed with Kon, 2026-12-21, after S13; to follow phase 9).*
+  Track B is done: B&II is O(n^2) per T, so the objection above is gone.
+  - *What changes.* B&II: little of its algorithm, mostly
+    `PentadiagonalKernels.hpp` (the band's storage, the elimination with
+    partial pivoting against h pivotal rows with 2h + 1 entries of the
+    upper factor and h multipliers per row, the batched counts, solve,
+    T z, the Rayleigh quotient; per row about h^2 times the work), and
+    the few places that read the band elsewhere (splitting: all h
+    off-diagonals zero across the split; Gershgorin; the accuracy
+    constants, as the elimination's growth bound grows with h). The
+    reduction is the larger part: v := A u for h vectors per pass (now
+    2, the reason for h = 2), the panel in h-column steps, the
+    dependent pairs (C12) as dependent h-tuples, the redistribution of h
+    vectors. The back-transformation takes the half-bandwidth already.
+    The D&C and the lockstep tests stay at h = 2.
+  - *Why not without the reduction* (Kon's question): on a dense A every
+    count and factorisation costs O(n^3), O(n^4) for all eigenvalues;
+    the reduction is what makes them O(n h^2). h = n is the trade-off's
+    end point.
+  - *The payoff* by S13d (B&II's time as h^2, v := A u's as 2 / h, the
+    rest constant): h = 4 about 13300 s (-29 %), h = 6 about 12100 s
+    (-35 %), h = 8 about 12250 s; the optimum 4 to 6, the smaller end
+    safer on degenerate spectra (the 212-bit path grows faster; the
+    growth bound).
+  - *Steps.* N6a: two standalone probes in `prototype/bench`: B&II's
+    kernels templated on h, timed per row on random band matrices; and
+    `c2_probe` with h products per pass over A (whether v := A u falls
+    as 1 / h: even at h = 8 about 2 flops per byte, far below the
+    machine's balance). They give the payoff curve in measurements. N6b,
+    only if it holds: the kernels with a compile-time H and a dispatch,
+    then the reduction, h an option.
 - **N7. Memory through track B.** The D&C needs about 2.3 local blocks
   of workspace besides A and Z (Q2 and U of the merges). A solver for T
   that writes eigenvectors directly needs none of it: about 2 local
@@ -5059,6 +5090,12 @@ for every input. The old S11 (large groups in Z) is no longer needed
     and as the tests' reference) or goes; a second safety net (Q26);
     the next levers (N5, N6 for the reduction's bytes, against the
     baseline; C4, C8, C10 for the communication, as the runs show).
+    *Decided (Kon, 2026-12-21):* the D&C stays (an option; the fallback
+    B&II's message names); A0.3's AMD part out of scope for now; C4,
+    C8, C10 dropped (S13d: the reduction's communication 4.4 % on rank
+    0, the back-transformation's gather and allreduce 2 to 6 %); Q26
+    deferred indefinitely, a known limitation; next PORT's phase 9 (the
+    public interface), then N6 (its plan above).
 
 ## 7. Open questions
 
