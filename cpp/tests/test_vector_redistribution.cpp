@@ -2,11 +2,11 @@
  * @file test_vector_redistribution.cpp
  * @brief Tests of the row-to-column redistribution of vectors
  *        (src/VectorRedistribution.hpp) and of the diagonal bookkeeping
- *        (LocalLayout::firstDiagonal, firstOwnDiagonal, diagonalPeriod);
+ *        (SolverLayout::firstDiagonal, firstOwnDiagonal, diagonalPeriod);
  *        roadmap phase 4, step 4.1.
  *
  * Without MPI:
- *  - LocalLayout::firstDiagonal agrees with a search over [0, lcm) for all
+ *  - SolverLayout::firstDiagonal agrees with a search over [0, lcm) for all
  *    grids up to 12 x 12 and all positions.
  *
  * On the current process grid, both grid orders:
@@ -32,9 +32,9 @@
  * rank if all checks pass.
  */
 #include "Checks.hpp"
-#include "EigenExa/LocalLayout.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
+#include "SolverLayout.hpp"
 #include "VectorRedistribution.hpp"
 
 #if EIGENEXA_TEST_WITH_REFERENCE
@@ -51,7 +51,7 @@
 namespace EigenExa::Testing
 {
 
-/// The tests of VectorRedistribution and of the diagonal bookkeeping of LocalLayout (static members only).
+/// The tests of VectorRedistribution and of the diagonal bookkeeping of SolverLayout (static members only).
 class VectorRedistributionTest
 {
 private:
@@ -62,7 +62,7 @@ private:
     static double f0(Index g) { return 1.0 + 0.125 * static_cast<double>(g); }
     static double f1(Index g) { return -3.0 - 0.0625 * static_cast<double>(g); }
 
-    /// LocalLayout::firstDiagonal for all grids up to 12 x 12.
+    /// SolverLayout::firstDiagonal for all grids up to 12 x 12.
     static void checkFirstDiagonal()
     {
         for (int rows = 1; rows <= 12; ++rows)
@@ -82,7 +82,7 @@ private:
                                 expected = g;
                             }
                         }
-                        Checks::check(LocalLayout::firstDiagonal(rows, cols, row, col) == expected,
+                        Checks::check(SolverLayout::firstDiagonal(rows, cols, row, col) == expected,
                                       "firstDiagonal(" + std::to_string(rows) + ", " + std::to_string(cols) + ", " +
                                           std::to_string(row) + ", " + std::to_string(col) + ")");
                     }
@@ -91,12 +91,12 @@ private:
         }
     }
 
-    /// The diagonal enumeration of LocalLayout on the grid (and of the reference's eigen_diag_loop_info).
+    /// The diagonal enumeration of SolverLayout on the grid (and of the reference's eigen_diag_loop_info).
     static void checkDiagonals(const ProcessGrid &grid, const std::string &where)
     {
         for (Index n = 1; n <= 300; ++n)
         {
-            const LocalLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128);
+            const SolverLayout layout(n, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128);
             std::vector<Index> expected;
             for (Index g = 0; g < n; ++g)
             {
@@ -156,7 +156,7 @@ private:
     static void checkLength(const ProcessGrid &grid, VectorRedistribution &redistribution, Index length,
                             const std::string &where)
     {
-        const LocalLayout layout(length, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128);
+        const SolverLayout layout(length, grid.rows(), grid.cols(), grid.myRow(), grid.myCol(), 128);
         const Index rowsCommon = Math::ceilDiv(length, grid.rows());
         const Index colsCommon = Math::ceilDiv(length, grid.cols());
         const Index localRows = layout.localRowCount(length);

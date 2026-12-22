@@ -9,7 +9,6 @@
 #include "QLayout.hpp"
 
 #include <algorithm>
-#include <numeric>
 
 namespace EigenExa
 {
@@ -20,19 +19,6 @@ Index LocalLayout::workspaceExtent(Index n, Index nProcs, Index blockSize)
     const Index roundedUpPlusOne = Math::roundUp(local, blockSize) + 1;
     const Index blocksPerProcess = Math::ceilDiv(Math::ceilDiv(n, blockSize), nProcs) * blockSize;
     return std::max(roundedUpPlusOne, blocksPerProcess);
-}
-
-Index LocalLayout::firstDiagonal(int gridRows, int gridCols, int row, int col)
-{
-    const Index period = std::lcm(Index{gridRows}, Index{gridCols});
-    for (Index g = row; g < period; g += gridRows)
-    {
-        if (g % gridCols == col)
-        {
-            return g;
-        }
-    }
-    return -1;
 }
 
 LocalLayout::LocalLayout(Index n, int gridRows, int gridCols, int myGridRow, int myGridCol,
@@ -58,30 +44,6 @@ LocalLayout::LocalLayout(Index n, int gridRows, int gridCols, int myGridRow, int
     // (QLayout, optimisation.md C9b) Q can need a little more than that.
     const Index doublesNeeded = std::max(rowsNeeded * colsNeeded, QLayout::size(n, gridRows, gridCols));
     m_colCapacity = Math::ceilDiv(doublesNeeded, m_ld);
-
-    // Own diagonal elements.
-    m_diagonalPeriod = std::lcm(Index{gridRows}, Index{gridCols});
-    m_firstDiagonal = firstDiagonal(gridRows, gridCols, myGridRow, myGridCol);
-}
-
-Index LocalLayout::localRowCount(Index globalRows) const
-{
-    return Math::cyclicCount(globalRows, m_gridRows, m_myGridRow);
-}
-
-Index LocalLayout::localColCount(Index globalCols) const
-{
-    return Math::cyclicCount(globalCols, m_gridCols, m_myGridCol);
-}
-
-Index LocalLayout::firstOwnDiagonal(Index from) const
-{
-    if (m_firstDiagonal < 0)
-    {
-        return -1;
-    }
-    return from <= m_firstDiagonal ? m_firstDiagonal
-                                   : m_firstDiagonal + Math::roundUp(from - m_firstDiagonal, m_diagonalPeriod);
 }
 
 }  // namespace EigenExa

@@ -15,7 +15,14 @@
  *
  * A program needs localSize() (the doubles of each array), ld(),
  * localRows(), localCols() and globalRow() / globalCol() to fill its part
- * of A (README, section 3); the other members serve the solver.
+ * of A (README, section 3); rowOwner() / colOwner() and localRow() /
+ * localCol() map the other way, from global indices to the owner and the
+ * local position.
+ *
+ * A program normally gets its layout from PentaSolver::layout(n). The
+ * constructor gives the same layout for a grid the program describes
+ * itself, for example to plan memory or input and output before the solver
+ * exists.
  *
  * Replaces eigen_get_matdims0 in mode 'O' (src/eigen_libs0.F), the layout
  * eigen_sx requires: ld() = nx, colCapacity() = ny. (The public
@@ -43,8 +50,6 @@ private:
     Index m_localCols = 0;
     Index m_ld = 0;
     Index m_colCapacity = 0;
-    Index m_diagonalPeriod = 1;
-    Index m_firstDiagonal = -1;
 
     /// Block size the reference uses at least for the workspace estimate (eigen_NB).
     static constexpr Index kMinimumBlockSize = 64;
@@ -60,7 +65,9 @@ private:
 
 public:
     /**
-     * @brief Layout of this process's part.
+     * @brief Layout of this process's part; PentaSolver::layout(n) is
+     *        LocalLayout(n, its grid's rows and columns, the process's grid
+     *        row and column, Options::backTransformBlockSize).
      *
      * Preconditions (not checked here; PentaSolver checks its arguments):
      * n >= 1, gridRows, gridCols >= 1, 0 <= myGridRow < gridRows,
@@ -104,47 +111,6 @@ public:
     Index localRow(Index globalRow) const { return globalRow / m_gridRows; }
     /// Local column of global column @p globalCol (meaningful if colOwner(globalCol) == myGridCol()).
     Index localCol(Index globalCol) const { return globalCol / m_gridCols; }
-
-    /**
-     * @brief Number of this process's rows among the global rows
-     *        0 .. @p globalRows - 1 (0 for @p globalRows <= 0); the reference's
-     *        eigen_loop_end(globalRows, 'X').
-     */
-    Index localRowCount(Index globalRows) const;
-
-    /**
-     * @brief Number of this process's columns among the global columns
-     *        0 .. @p globalCols - 1 (0 for @p globalCols <= 0); the reference's
-     *        eigen_loop_end(globalCols, 'Y').
-     */
-    Index localColCount(Index globalCols) const;
-
-    /**
-     * @brief Period of this process's diagonal elements: lcm(gridRows,
-     *        gridCols). Process (r, c) owns the diagonal element (g, g) if
-     *        g mod gridRows = r and g mod gridCols = c; such g repeat with
-     *        this period (the reference's eigen_diag_loop_info, diag_0,
-     *        n_common: the local steps are period / gridCols for columns and
-     *        period / gridRows for rows).
-     */
-    Index diagonalPeriod() const { return m_diagonalPeriod; }
-
-    /**
-     * @brief Smallest g in [0, lcm(@p gridRows, @p gridCols)) with
-     *        g mod gridRows = @p row and g mod gridCols = @p col; -1 if there
-     *        is none (when row and col differ modulo gcd(gridRows, gridCols)).
-     *        All g with both properties are this one plus multiples of the lcm.
-     */
-    static Index firstDiagonal(int gridRows, int gridCols, int row, int col);
-
-    /**
-     * @brief Smallest global index g >= @p from whose diagonal element
-     *        (g, g) this process owns (the next ones follow every
-     *        diagonalPeriod()); -1 if it owns none (when myGridRow and
-     *        myGridCol differ modulo gcd(gridRows, gridCols)). Not bounded
-     *        by n.
-     */
-    Index firstOwnDiagonal(Index from) const;
 };
 
 }  // namespace EigenExa

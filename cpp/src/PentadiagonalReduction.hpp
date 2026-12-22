@@ -37,9 +37,9 @@
  */
 #pragma once
 
-#include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
+#include "SolverLayout.hpp"
 #include "Timer.hpp"
 #include "VectorRedistribution.hpp"
 
@@ -61,7 +61,7 @@ private:
     static constexpr Index kHalfBandwidth = 2;
 
     const ProcessGrid &m_grid;
-    LocalLayout m_layout;
+    SolverLayout m_layout;
     Index m_n = 0;
 
     /// Columns per panel: min(blockSize, n) (the reference's m).

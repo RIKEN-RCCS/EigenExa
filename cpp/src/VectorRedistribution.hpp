@@ -15,7 +15,7 @@
  * Process (r, c) needs the elements g with g mod cols = c. Those with
  * g mod rows = r' come from grid row r' (any process of it in grid column c
  * has them); they exist if r' and c agree modulo gcd(rows, cols) and repeat
- * with the period lcm(rows, cols) (LocalLayout::firstDiagonal). So within a
+ * with the period lcm(rows, cols) (SolverLayout::firstDiagonal). So within a
  * grid column, every process contributes the elements it shares with that
  * column, and all receive all of them: one MPI_Allgatherv over colComm with
  * the exact counts (D21). If a single process contributes (rows divides

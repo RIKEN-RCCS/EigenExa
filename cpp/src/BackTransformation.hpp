@@ -45,9 +45,9 @@
  */
 #pragma once
 
-#include "EigenExa/LocalLayout.hpp"
 #include "EigenExa/PentaSolver.hpp"
 #include "EigenExa/Types.hpp"
+#include "SolverLayout.hpp"
 #include "Timer.hpp"
 
 #include <vector>
@@ -85,7 +85,7 @@ private:
     static constexpr Index kSolveRowMultiple = 16;
 
     const ProcessGrid &m_grid;
-    LocalLayout m_layout;
+    SolverLayout m_layout;
     Index m_n = 0;
     Index m_blockSize = 1;
     Index m_halfBandwidth = 0;

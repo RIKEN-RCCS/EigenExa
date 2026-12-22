@@ -3506,18 +3506,25 @@ Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
   `src/MPI.cpp` and `benchmark_solver`. `EIGENEXA_REDUCTION_KERNEL_INTEL`
   was already gone (optimisation.md C2); `PentadiagonalReduction.hpp`
   no longer includes `Config.hpp`, a leftover of it.
-- **P9b** *(for Kon's review)*: `Log.hpp` from `include/EigenExa/` to
+- **P9b** *(done)*: `Log.hpp` from `include/EigenExa/` to
   `src/`, not installed (no installed header included it). Its users (the
   library's sources, `test_log`, `test_divide_and_conquer`, both
   benchmarks) include `"Log.hpp"`. No finer control of the output (Kon):
   the library prints only with `Options::logTimings`, and a fatal error's
   message before `MPI_Abort`; a program that needs more replaces `Log`
   (said in `Log.hpp`).
-- **P9c**: `LocalLayout`'s solver-only members (`localRowCount`,
-  `localColCount`, `diagonalPeriod`, `firstDiagonal`, `firstOwnDiagonal`)
-  to an internal helper in `src/`. The constructor stays public (Kon):
-  the layout `solver.layout(n)` would give, for a grid the caller
-  describes.
+- **P9c** *(for Kon's review)*: `LocalLayout`'s solver-only members
+  (`localRowCount`, `localColCount`, `diagonalPeriod`, `firstDiagonal`,
+  `firstOwnDiagonal`) to `SolverLayout` (`src/SolverLayout.hpp/.cpp`), a
+  class derived from `LocalLayout` with the same constructor: the
+  reduction's and the back-transformation's `m_layout` are one, the vector
+  redistribution and `test_vector_redistribution` use its static
+  `firstDiagonal`; the call sites are unchanged. Every other user (the
+  solver, the D&C, BI2, the tests and benchmarks) needs only the public
+  members. `LocalLayout` keeps the mapping both ways (`globalRow`/`Col`,
+  `rowOwner`/`colOwner`, `localRow`/`Col`) and its constructor, public
+  (Kon), documented as the layout `solver.layout(n)` gives, for a grid
+  the caller describes (to plan memory or input and output ahead).
 - **P9d**: the installed headers without references to this document,
   optimisation.md and their decision numbers; each comment keeps its
   substance.

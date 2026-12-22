@@ -4,10 +4,10 @@
  */
 #include "VectorRedistribution.hpp"
 
-#include "EigenExa/LocalLayout.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
+#include "SolverLayout.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -26,7 +26,7 @@ VectorRedistribution::VectorRedistribution(const ProcessGrid &grid, Index maxLen
     for (std::size_t row = 0; row < m_firstShared.size(); ++row)
     {
         m_firstShared[row] =
-            LocalLayout::firstDiagonal(grid.rows(), grid.cols(), static_cast<int>(row), grid.myCol());
+            SolverLayout::firstDiagonal(grid.rows(), grid.cols(), static_cast<int>(row), grid.myCol());
         if (m_firstShared[row] >= 0)
         {
             ++sources;
