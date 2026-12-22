@@ -67,7 +67,7 @@
  * that broadcasts its result does not give identical results.
  */
 #include "CommandLine.hpp"
-#include "EigenExa/Log.hpp"
+#include "Log.hpp"
 #include "ProcessGrid.hpp"
 #include "TestMatrix.hpp"
 

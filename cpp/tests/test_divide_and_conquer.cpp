@@ -76,9 +76,9 @@
  */
 #include "Checks.hpp"
 #include "EigenExa/LocalLayout.hpp"
-#include "EigenExa/Log.hpp"
 #include "DivideAndConquer.hpp"
 #include "Lapack.hpp"
+#include "Log.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"
 #include "Reference.hpp"

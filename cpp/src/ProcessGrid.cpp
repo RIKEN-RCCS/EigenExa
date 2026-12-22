@@ -4,8 +4,8 @@
  */
 #include "ProcessGrid.hpp"
 
-#include "EigenExa/Log.hpp"
 #include "IntegerWidth.hpp"
+#include "Log.hpp"
 
 #include <string>
 

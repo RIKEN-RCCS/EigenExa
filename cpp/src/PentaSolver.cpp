@@ -6,9 +6,9 @@
 
 #include "BackTransformation.hpp"
 #include "DivideAndConquer.hpp"
-#include "EigenExa/Log.hpp"
 #include "BisectAndInvIter.hpp"
 #include "Lapack.hpp"
+#include "Log.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
 #include "PentadiagonalReduction.hpp"

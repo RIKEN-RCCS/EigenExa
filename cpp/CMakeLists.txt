@@ -291,7 +291,6 @@ install(TARGETS EigenExaPenta ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
                               LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 set(EIGENEXA_PUBLIC_HEADERS
     "${PROJECT_SOURCE_DIR}/include/EigenExa/LocalLayout.hpp"
-    "${PROJECT_SOURCE_DIR}/include/EigenExa/Log.hpp"
     "${PROJECT_SOURCE_DIR}/include/EigenExa/PentaSolver.hpp"
     "${PROJECT_SOURCE_DIR}/include/EigenExa/Types.hpp"
     "${PROJECT_SOURCE_DIR}/include/EigenExa/Version.hpp"

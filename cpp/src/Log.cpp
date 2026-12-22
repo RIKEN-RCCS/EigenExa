@@ -1,8 +1,8 @@
 /**
  * @file Log.cpp
- * @brief Logging and fatal-error handling (see EigenExa/Log.hpp).
+ * @brief Logging and fatal-error handling (see Log.hpp).
  */
-#include "EigenExa/Log.hpp"
+#include "Log.hpp"
 
 #include <chrono>
 #include <cstdio>

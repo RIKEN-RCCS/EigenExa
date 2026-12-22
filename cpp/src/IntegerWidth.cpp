@@ -4,7 +4,7 @@
  */
 #include "IntegerWidth.hpp"
 
-#include "EigenExa/Log.hpp"
+#include "Log.hpp"
 
 #include <cstring>
 

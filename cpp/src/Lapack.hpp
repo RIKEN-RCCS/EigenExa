@@ -18,8 +18,8 @@
 #pragma once
 
 #include "EigenExa/Config.hpp"
-#include "EigenExa/Log.hpp"
 #include "EigenExa/Types.hpp"
+#include "Log.hpp"
 
 #include <mpi.h>
 

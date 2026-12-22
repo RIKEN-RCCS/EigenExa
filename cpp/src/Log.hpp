@@ -2,6 +2,11 @@
  * @file Log.hpp
  * @brief All output and all fatal errors of EigenExa::PentaSolver (doc/C++PORT.md, D13).
  *
+ * Internal: not installed (phase 9, P9b). The library prints only with
+ * PentaSolver::Options::logTimings, apart from a fatal error's message
+ * before MPI_Abort; a program that needs another output or error handling
+ * replaces this class.
+ *
  * Solver code never prints, never calls MPI_Abort and never exits by itself;
  * it goes through this class, so that the format and the error-handling
  * strategy can change in one place. The class is deliberately simple: a

@@ -1359,7 +1359,8 @@ the Fortran stages, bit-for-bit equal to `eigen_sx` and as fast; section 6,
 
 - 1.1 *(done)* `Index` (`include/EigenExa/Types.hpp`),
   checked narrowing `Lapack::toInt` (`src/Lapack.hpp`), `Log`
-  (`include/EigenExa/Log.hpp`, `src/Log.cpp`) as in D13. (`Lapack::Int` and the
+  (`include/EigenExa/Log.hpp`, since phase 9's P9b `src/Log.hpp`;
+  `src/Log.cpp`) as in D13. (`Lapack::Int` and the
   first declarations came with 0.4.) Test code switched from `std::int64_t`
   to `Index`. Tests: line format and rank/size on `MPI_COMM_WORLD` and on a
   split communicator, `info` only on rank 0, `Lapack::toInt` at the int range
@@ -3492,7 +3493,8 @@ Candidates enabled by this, collected as they are found:
 
 Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
 - *Rename (done)*: the short name "B&II" became "BI2" (D9).
-- **P9a** *(for Kon's review)*: `Config.hpp` split. The installed
+- **P9a** *(done; Kon: tests pass on macOS and Varuna, whose MPI has the
+  large-count functions)*: `Config.hpp` split. The installed
   `EigenExa/Config.hpp` keeps what a program may need: the version and
   `EIGENEXA_ILP64` (kept public, Kon: a program calling ScaLAPACK itself
   needs the same integers at compile time; `Version::ilp64()` tells it at
@@ -3504,10 +3506,13 @@ Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
   `src/MPI.cpp` and `benchmark_solver`. `EIGENEXA_REDUCTION_KERNEL_INTEL`
   was already gone (optimisation.md C2); `PentadiagonalReduction.hpp`
   no longer includes `Config.hpp`, a leftover of it.
-- **P9b**: `Log.hpp` from `include/EigenExa/` to `src/`, not installed.
-  No finer control of the output (Kon): the library prints only with
-  `Options::logTimings`, and a fatal error's message before `MPI_Abort`;
-  a program that needs more replaces `Log`.
+- **P9b** *(for Kon's review)*: `Log.hpp` from `include/EigenExa/` to
+  `src/`, not installed (no installed header included it). Its users (the
+  library's sources, `test_log`, `test_divide_and_conquer`, both
+  benchmarks) include `"Log.hpp"`. No finer control of the output (Kon):
+  the library prints only with `Options::logTimings`, and a fatal error's
+  message before `MPI_Abort`; a program that needs more replaces `Log`
+  (said in `Log.hpp`).
 - **P9c**: `LocalLayout`'s solver-only members (`localRowCount`,
   `localColCount`, `diagonalPeriod`, `firstDiagonal`, `firstOwnDiagonal`)
   to an internal helper in `src/`. The constructor stays public (Kon):

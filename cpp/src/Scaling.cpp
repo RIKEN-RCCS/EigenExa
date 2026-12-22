@@ -4,7 +4,7 @@
  */
 #include "Scaling.hpp"
 
-#include "EigenExa/Log.hpp"
+#include "Log.hpp"
 #include "MPI.hpp"
 #include "Math.hpp"
 #include "ProcessGrid.hpp"

@@ -22,8 +22,8 @@
  * function is undefined behaviour.
  */
 #include "Checks.hpp"
-#include "EigenExa/Log.hpp"
 #include "Lapack.hpp"
+#include "Log.hpp"
 
 #include <mpi.h>
 #include <unistd.h>

@@ -5,8 +5,8 @@
  */
 #include "BisectAndInvIter.hpp"
 
-#include "EigenExa/Log.hpp"
 #include "Lapack.hpp"
+#include "Log.hpp"
 #include "Math.hpp"
 #include "MPI.hpp"
 #include "ProcessGrid.hpp"
