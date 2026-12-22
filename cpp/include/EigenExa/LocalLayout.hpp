@@ -1,6 +1,6 @@
 /**
  * @file LocalLayout.hpp
- * @brief Where each process keeps its part of an n x n matrix (doc/C++PORT.md, D9).
+ * @brief Where each process keeps its part of an n x n matrix.
  *
  * The matrix is distributed element-cyclically over a gridRows x gridCols
  * process grid: global row i belongs to grid row i mod gridRows, as local row

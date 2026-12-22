@@ -19,8 +19,8 @@
 
 /**
  * @brief 1 if BLAS/LAPACK/ScaLAPACK are linked with 64-bit integers (ILP64),
- *        0 if with 32-bit integers (LP64).
- *
- * See doc/C++PORT.md, decision D5.
+ *        0 if with 32-bit integers (LP64). The library's own sizes and
+ *        indices are 64-bit either way (Index); a program that calls these
+ *        libraries itself passes integers of this width.
  */
 #cmakedefine01 EIGENEXA_ILP64

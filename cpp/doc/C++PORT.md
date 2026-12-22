@@ -3513,7 +3513,7 @@ Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
   the library prints only with `Options::logTimings`, and a fatal error's
   message before `MPI_Abort`; a program that needs more replaces `Log`
   (said in `Log.hpp`).
-- **P9c** *(for Kon's review)*: `LocalLayout`'s solver-only members
+- **P9c** *(done)*: `LocalLayout`'s solver-only members
   (`localRowCount`, `localColCount`, `diagonalPeriod`, `firstDiagonal`,
   `firstOwnDiagonal`) to `SolverLayout` (`src/SolverLayout.hpp/.cpp`), a
   class derived from `LocalLayout` with the same constructor: the
@@ -3525,9 +3525,19 @@ Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
   `rowOwner`/`colOwner`, `localRow`/`Col`) and its constructor, public
   (Kon), documented as the layout `solver.layout(n)` gives, for a grid
   the caller describes (to plan memory or input and output ahead).
-- **P9d**: the installed headers without references to this document,
-  optimisation.md and their decision numbers; each comment keeps its
-  substance.
+- **P9d** *(for Kon's review)*: the installed headers without references
+  to this document, optimisation.md and their decision numbers (24 in
+  `PentaSolver.hpp`, `Types.hpp`, `LocalLayout.hpp`, `Config.hpp.in`); each
+  comment keeps its substance, said in place where it matters to a user:
+  why the reduction block size is even (pairs of columns; D22), that the
+  padding rows are not part of the matrix (D31), that the other integer
+  width is a fatal error naming the library (D32), that BI2's unsupported
+  inputs were not met in any test or run (Q26). Also `Log` out of the
+  public comments (internal since P9b): "a fatal error", "writes ... to
+  stderr", and `logTimings` says that without it the solver writes
+  nothing but a fatal error's line. Comments only, ASCII only; the
+  headers' code is unchanged. The internal headers in `src/` keep their
+  references (the documents travel with the sources).
 - **P9e**: the README's status and performance sections after phase 8
   (BI2 the default, the memory estimate, S13's results).
 

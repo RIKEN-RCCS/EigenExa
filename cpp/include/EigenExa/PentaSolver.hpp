@@ -1,7 +1,7 @@
 /**
  * @file PentaSolver.hpp
  * @brief All eigenvalues and eigenvectors of a distributed dense symmetric
- *        matrix, via reduction to pentadiagonal form (doc/C++PORT.md, D9).
+ *        matrix, via reduction to pentadiagonal form.
  *
  * Replaces the reference's eigen_init / eigen_get_matdims / eigen_sx /
  * eigen_free (src/eigen_libs.F, src/eigen_sx.F) for mode 'A'.
@@ -20,7 +20,7 @@
  * MPI_THREAD_FUNNELED (the solver calls MPI only from the calling thread,
  * outside its OpenMP parallel regions); the same number of OpenMP threads
  * on every process; the solver destroyed before MPI_Finalize. Errors are
- * fatal: Log::fail prints one line and calls MPI_Abort.
+ * fatal: the solver writes one line to stderr and calls MPI_Abort.
  *
  * Sizes: every size, index and offset is 64-bit (Index). With LP64 BLAS,
  * LAPACK and ScaLAPACK (32-bit integers) every size passed to them must fit,
@@ -28,7 +28,9 @@
  * elements, which ScaLAPACK addresses with 32-bit offsets; solve() checks
  * this before it starts. With ILP64 libraries (EIGENEXA_ILP64) only memory
  * limits the size. Libraries of the other integer width than the build's
- * are detected when the solver is created (doc/C++PORT.md, D32).
+ * are detected when the solver is created (a fatal error naming the
+ * library, rather than a crash or wrong results; Version::ilp64() tells
+ * the build's width).
  */
 #pragma once
 
@@ -51,19 +53,18 @@ class PentaSolver
 {
 public:
     /**
-     * The method for the eigenproblem of the pentadiagonal matrix T
-     * (optimisation.md, route P, L1): the reference's divide-and-conquer
-     * (D&C), or bisection and inverse iteration (BI2), which needs memory
-     * independent of the input and gives the same bits on every grid. BI2
-     * is the default; the D&C is the user's choice, without an automatic
-     * switch between them (optimisation.md, Q36). BI2 suits all inputs:
-     * it is the faster above n of about 6000 for most spectra and about
-     * 15000 for tight clusters, with about half the D&C's memory. The D&C
-     * pays off only for spectra known to be highly degenerate (many equal
-     * eigenvalues), where it deflates nearly everything; there BI2 is
+     * The method for the eigenproblem of the pentadiagonal matrix T: the
+     * reference's divide-and-conquer (D&C), or bisection and inverse
+     * iteration (BI2), which needs memory independent of the input and
+     * gives the same bits on every grid. BI2 is the default; the D&C is the
+     * user's choice, without an automatic switch between them. BI2 suits
+     * all inputs: it is the faster above n of about 6000 for most spectra
+     * and about 15000 for tight clusters, with about half the D&C's memory.
+     * The D&C pays off only for spectra known to be highly degenerate (many
+     * equal eigenvalues), where it deflates nearly everything; there BI2 is
      * slower by a share that falls with n (2.6 times at n = 20000, a few
-     * per cent at n = 500000; optimisation.md, S13b). (The abbreviated
-     * BisectAndInvIter mirrors DivideAndConquer: doc/C++PORT.md, D11.)
+     * per cent at n = 500000). BI2 reads B I I = B I^2, named like MR^3; the
+     * identifier BisectAndInvIter is abbreviated to mirror DivideAndConquer.
      */
     enum class PentaEigensolver
     {
@@ -71,22 +72,23 @@ public:
         BisectAndInvIter
     };
 
-    /// Tuning parameters; the defaults are those of the reference, but for the method for T (BI2, Q36).
+    /// Tuning parameters; the defaults are those of the reference, but for the method for T (BI2).
     struct Options
     {
-        Index reductionBlockSize = 48;                 ///< Block size of the reduction (m_forward); even (D22).
+        /// Block size of the reduction (m_forward); even, as the reduction works on pairs of columns.
+        Index reductionBlockSize = 48;
         Index backTransformBlockSize = 128;            ///< Block size of the back-transformation (m_backward).
-        GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (D12).
+        GridOrder gridOrder = GridOrder::ColumnMajor;  ///< Rank order of the process grid (Types.hpp).
         PentaEigensolver pentaEigensolver = PentaEigensolver::BisectAndInvIter;  ///< The method for T.
-        /// Measure the times of the stages and their parts (lastTimings(); otherwise they are all 0, Q34)
-        /// and, after each solve(), Log::info the times and the statistics: the reduction's dependent pairs
-        /// (C12), with the divide-and-conquer its deflation per level of merges (N4), with BI2 its blocks,
-        /// paths and rounds.
+        /// Measure the times of the stages and their parts (lastTimings(); otherwise they are all 0) and,
+        /// after each solve(), write the times and the statistics to stderr on rank 0: the reduction's
+        /// dependent pairs of columns, with the divide-and-conquer its deflation per level of merges, with
+        /// BI2 its blocks, paths and rounds. Without it the solver writes nothing, but for a fatal error.
         bool logTimings = false;
         /// BI2 only: about the bytes of a process's vectors in one round of its exchange, a bound of its two
         /// buffers of the round (plus one item each). Below the default of 256 MiB only from n of about 262000
         /// on: then fewer vectors per round, more rounds (one MPI_Alltoallv each); the results do not depend on
-        /// it (optimisation.md, Q43).
+        /// it.
         std::size_t bisectAndInvIterRoundBytes = std::size_t{256} << 20;
     };
 
@@ -98,8 +100,7 @@ public:
      *
      * The compute parts are measured without their communication, so the
      * four add up to the reduction's own work (Timings::reduction adds its
-     * set-up); communication includes the waiting for slower processes
-     * (optimisation.md, Q34).
+     * set-up); communication includes the waiting for slower processes.
      */
     struct ReductionTimings
     {
@@ -117,7 +118,7 @@ public:
      *
      * Consecutive, so they add up to the back-transformation's own work
      * (Timings::backTransformation adds its set-up); the two communication
-     * parts include the waiting for slower processes (optimisation.md, Q34).
+     * parts include the waiting for slower processes.
      */
     struct BackTransformationTimings
     {
@@ -138,7 +139,7 @@ public:
      * Consecutive phases, each with its own communication (which is
      * interleaved with the computing there), so they add up to the
      * divide-and-conquer's own work (Timings::pentaEigenproblem adds its
-     * set-up); optimisation.md, Q34.
+     * set-up).
      */
     struct DivideAndConquerTimings
     {
@@ -170,7 +171,7 @@ public:
      * @brief Wall-clock times of the stages of one solve() on the calling
      *        process, in seconds (MPI_Wtime, no extra synchronisation);
      *        measured only with Options::logTimings, otherwise all zero
-     *        (the measuring is a service, not part of the solve; Q34).
+     *        (the measuring is a service, not part of the solve).
      *
      * The stages are collective, so the times of different processes are
      * similar but not equal; benchmarks take the maximum over the processes.
@@ -190,7 +191,7 @@ public:
 
     /**
      * @brief An estimate of the memory of one process in a solve(), in bytes
-     *        (memoryEstimate(); optimisation.md, S13a2).
+     *        (memoryEstimate()).
      *
      * The arrays the solver allocates, by stage; the stages run one after
      * another and free their memory, so the solver's peak is the band plus
@@ -213,7 +214,7 @@ public:
          * True with BI2: its estimate assumes that no group of close
          * eigenvalues needs more than its block path's 128 vectors at once
          * (a larger sub-group of its safety net adds n doubles per vector on
-         * one process; optimisation.md, Q30), and every thread on its
+         * one process), and every thread on its
          * dearest path at once. The D&C's sizes do not depend on the input.
          */
         bool inputDependent = false;
@@ -232,13 +233,13 @@ private:
     std::unique_ptr<ProcessGrid> m_grid;
     Timings m_timings;
 
-    /// Log::info of m_timings for a solve of size @p n (rank 0 only).
+    /// Writes m_timings for a solve of size @p n to stderr (rank 0 only).
     void logStageTimes(Index n) const;
 
     /// memoryEstimate() for the process at @p place.
     static MemoryEstimate memoryEstimateAt(Index n, const GridPlace &place, int threads, const Options &options);
 
-    /// Log::fail unless all processes run the same number of OpenMP threads. Collective.
+    /// A fatal error unless all processes run the same number of OpenMP threads. Collective.
     void checkThreads() const;
 
 public:
@@ -247,10 +248,10 @@ public:
      *
      * Duplicates @p comm (the solver's messages never mix with the caller's)
      * and builds the process grid: rows x cols processes, rows the largest
-     * divisor of the number of processes p with rows^2 <= p. Fails
-     * (Log::fail) if the options are invalid (a block size below 1, an odd
+     * divisor of the number of processes p with rows^2 <= p. Fails (a
+     * fatal error) if the options are invalid (a block size below 1, an odd
      * reduction block size) or if the linked BLAS/LAPACK/ScaLAPACK use the
-     * other integer width than this build (D32). One solver solves any number
+     * other integer width than this build. One solver solves any number
      * of matrices, of any sizes.
      *
      * @param comm    Communicator of the processes that solve together.
@@ -287,18 +288,18 @@ public:
     /**
      * @brief All eigenvalues and eigenvectors of the symmetric matrix A. Collective.
      *
-     * Fails (Log::fail) if A contains a NaN or an infinite element, if lda
+     * Fails (a fatal error) if A contains a NaN or an infinite element, if lda
      * or ldz is below layout(n).ld(), if the processes run different numbers
      * of OpenMP threads, if a size exceeds the integers of LP64 libraries,
      * or if the divide-and-conquer fails; with BI2 also on the rare inputs
      * it does not support (a sub-group of its safety net without a margin or
-     * wider than eps ||T||; optimisation.md, Q26).
+     * wider than eps ||T||; not met in any test or run so far).
      *
      * @param n   Matrix size (n >= 0; nothing is done for n = 0).
      * @param a   In: local part of A (full storage: both triangles).
      *            Out: destroyed. At least lda * layout(n).colCapacity() elements;
      *            the padding rows (local rows layout(n).localRows() .. lda - 1)
-     *            are not touched (D31).
+     *            are not touched (they are not part of the matrix).
      * @param lda Leading dimension of @p a, at least layout(n).ld().
      * @param w   Out: all n eigenvalues in ascending order, on every process.
      * @param z   Out: local part of the eigenvectors (column j belongs to w[j]),
@@ -313,13 +314,13 @@ public:
      * @brief The memory a solve() of size @p n would take per process, on
      *        @p processes processes with @p threads OpenMP threads each
      *        and these @p options: the estimate of the process with the
-     *        largest peak (MemoryEstimate; optimisation.md, S13a2).
+     *        largest peak (MemoryEstimate).
      *
      * Allocates and communicates nothing, so a job can be checked before
      * it runs, from one process (benchmark_solver --dryrun). The grid is the
      * one the constructor would build (rows the largest divisor of
      * @p processes with rows^2 <= processes); leading dimensions as
-     * layout(n).ld(). Fails (Log::fail on MPI_COMM_SELF) for n < 0,
+     * layout(n).ld(). Fails (a fatal error, on MPI_COMM_SELF) for n < 0,
      * processes < 1 or threads < 1.
      */
     static MemoryEstimate memoryEstimate(Index n, int processes, int threads, const Options &options);
