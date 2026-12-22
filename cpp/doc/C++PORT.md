@@ -3525,7 +3525,7 @@ Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
   `rowOwner`/`colOwner`, `localRow`/`Col`) and its constructor, public
   (Kon), documented as the layout `solver.layout(n)` gives, for a grid
   the caller describes (to plan memory or input and output ahead).
-- **P9d** *(for Kon's review)*: the installed headers without references
+- **P9d** *(done)*: the installed headers without references
   to this document, optimisation.md and their decision numbers (24 in
   `PentaSolver.hpp`, `Types.hpp`, `LocalLayout.hpp`, `Config.hpp.in`); each
   comment keeps its substance, said in place where it matters to a user:
@@ -3538,8 +3538,20 @@ Steps (agreed with Kon, 2026-12-21; each reviewed and tested on its own):
   nothing but a fatal error's line. Comments only, ASCII only; the
   headers' code is unchanged. The internal headers in `src/` keep their
   references (the documents travel with the sources).
-- **P9e**: the README's status and performance sections after phase 8
-  (BI2 the default, the memory estimate, S13's results).
+- **P9e** *(for Kon's review)*: the README after phase 8. The
+  introduction: the three stages with BI2 the default and the D&C the
+  option, the optimisations in short, the largest run (S13d), what the
+  tests compare now (the reduction within rounding since C2, the rest bit
+  for bit on the reference's inputs, the solver by eigenvalues, residual
+  and orthogonality), and a link to optimisation.md. Section 3.4: BI2's
+  unsupported inputs (Q26) among the failures; 3.5: the D&C's local
+  block limits LP64 only with the D&C. Section 5 rewritten from S13b, S13c
+  and S13d: processes and threads (at most a NUMA domain per process),
+  time (bandwidth-bound reduction, the stages' shares, a table of four
+  runs, about 2.5e-10 n^3 core-seconds, the workstation at 10000),
+  memory (BI2 2.2 to 2.3 local blocks, the D&C 4.3; `--dryrun` with
+  S13d's job), accuracy up to 575000. Section 10: a row for CfCA XD2000 (S13c,
+  S13d), the sandbox's row as it runs now.
 
 Phases 4, 5 and 8 are split into concrete steps when each phase starts, after
 reading the Fortran in detail.

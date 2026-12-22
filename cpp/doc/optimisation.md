@@ -4983,7 +4983,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     perfect scaling), peak RSS against `--dryrun`, residual,
     orthogonality, and BI2's parts and paths.
     *Ran on another cluster* (2026-12-17; the first was taken offline):
-    CFCA's test queue, Intel Xeon Platinum 8480+ (Sapphire Rapids), 112
+    CfCA XD2000's test queue, Intel Xeon Platinum 8480+ (Sapphire Rapids), 112
     cores and 256 GiB per node, up to 40 nodes, 30 minutes; Kon's
     adaptation (7 threads per process, 16 per node; C1c 100 x 1; C3 on
     16 nodes; `srun`), `EIGENEXA_ARCH=sapphirerapids`, a newer CMake
@@ -5057,7 +5057,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
     communication's share per stage, peak RSS against `--dryrun` and
     6.4.3, residual and orthogonality, BI2's path statistics.
     *Changed (2026-12-18):* the AMD cluster is offline; S13d runs on
-    CFCA's 512 GiB queue (Xeon 8480+, 459 GiB per job and node, 24 h;
+    CfCA XD2000's 512 GiB queue (Xeon 8480+, 459 GiB per job and node, 24 h;
     Kon checked the queue, so no step up first): n = 575000, BI2, 23
     nodes, 361 x 7 (19 x 19, 16 processes per node, 2527 cores),
     `--log-timings --check --check-samples 16 --bandwidth` after
@@ -5112,7 +5112,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
 
 ## 8. Resolved questions
 
-- **Q43** BI2's memory for n = 575000 on CFCA (S13c): Q40 again, now
+- **Q43** BI2's memory for n = 575000 on CfCA XD2000 (S13c): Q40 again, now
   binding. With 256 GiB and 112 cores per node, A and Z leave about
   1.9 GiB per process on 23 nodes (361 x 7). BI2 needs about 2 GiB
   there (its estimate, a bound, 6.7 GiB): the rounds' two buffers
@@ -5132,7 +5132,7 @@ for every input. The old S11 (large groups in Z) is no longer needed
   (or instead of) it: fewer, larger processes, 169 x 14 on 22 nodes
   (8 per node, if a NUMA domain has 14 cores; C3b's 28 threads
   spanned two): half the per-process costs per node. Kon?
-  *Update (2026-12-18):* not binding on CFCA after all. The queue for
+  *Update (2026-12-18):* not binding on CfCA XD2000 after all. The queue for
   S13d has 512 GiB installed per node (the documentation's "256 GB"
   is wrong in most places): Linux sees 503 GiB (540.2e9 bytes; the rest
   firmware and kernel), Slurm grants at most `--mem=470000` MiB (459

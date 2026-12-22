@@ -1,20 +1,28 @@
 # EigenExa::PentaSolver
 
-This is a C++ port of EigenExa's `eigen_sx` (reduction to pentadiagonal form,
-divide-and-conquer, back-transformation). It calculates all eigenvalues and
-eigenvectors of a dense real symmetric matrix that is distributed over the
-processes of an MPI communicator, with MPI between processes and OpenMP within
-them. Every size, index and offset is 64-bit, so the local arrays and the
+This is a C++ port of EigenExa's `eigen_sx`. It calculates all eigenvalues
+and eigenvectors of a dense real symmetric matrix that is distributed over
+the processes of an MPI communicator, with MPI between processes and OpenMP
+within them: reduction to pentadiagonal form, the eigenproblem of the
+pentadiagonal matrix by bisection and inverse iteration (BI2, the default)
+or by the reference's divide-and-conquer, and the back-transformation. Every size, index and offset is 64-bit, so the local arrays and the
 matrix are limited only by memory when the library is built for ILP64
 BLAS/LAPACK/ScaLAPACK (with LP64 ones, by their 32-bit integers; section 3.5).
 
-Version 1.0.0: all of `eigen_sx` for all eigenpairs (its mode 'A') is ported.
-In builds with the Fortran reference the tests compare the port with
-`eigen_sx` bit for bit, with the reference's floating-point settings (FMA
-contraction off, the reference's variant of the reduction's kernel; designs
-D18, D20), wherever the reference sums with `MPI_Allreduce` (D16), and by the
-eigenvalues elsewhere. Design decisions and the history of the port:
-[`doc/C++PORT.md`](doc/C++PORT.md); optimisations come next (its phase 8).
+Version 1.0.0: all of `eigen_sx` for all eigenpairs (its mode 'A') is
+ported and optimised for large runs, among others with a new kernel for the
+reduction's products (at the memory bandwidth) and with BI2. The largest
+run so far: `n = 575000` on 2527 cores (23 nodes) in 5.2 hours, residual
+1.1e-14, orthogonality 1.2e-17 (section 5). In builds with the Fortran
+reference the tests compare the port with `eigen_sx`: stage by stage, on
+the same inputs and with the reference's floating-point settings (FMA
+contraction off), the divide-and-conquer and the back-transformation bit
+for bit (where the reference sums with `MPI_Allreduce`; by the eigenvalues
+elsewhere), the reduction, whose kernel is no longer the reference's,
+within rounding; the whole solver by its eigenvalues, residual and
+orthogonality. Design decisions and the history of the port:
+[`doc/C++PORT.md`](doc/C++PORT.md); the optimisations and the large runs:
+[`doc/optimisation.md`](doc/optimisation.md).
 
 Contents: for users, sections 1-5 (requirements, build and install, usage,
 linking, performance); for developers, sections 6-10 (the Fortran
@@ -208,15 +216,17 @@ columns, enlarged because the solver also uses the arrays as workspace.
   library's (an ILP64 build with LP64 MKL or the other way round; checked
   when the solver is created, design D32); with LP64 libraries a size
   beyond their 32-bit integers (section 3.5); a failure of the
-  divide-and-conquer.
+  divide-and-conquer; with BI2, a rare input it does not support (a
+  sub-group of its safety net without a margin or wider than `eps ||T||`;
+  not met in any test or run so far).
 
 ### 3.5 LP64 and ILP64
 
 With LP64 BLAS/LAPACK/ScaLAPACK (32-bit integers), every size passed to
-them must fit into 32 bits, and so must the divide-and-conquer's local
-block of about `n^2 / p` doubles (ScaLAPACK addresses it with 32-bit
-offsets): roughly `n^2 / p < 2^31`, e.g. `n` up to about 46000 on one process
-or 65000 on two. `solve()` checks this before it starts and fails with a
+them must fit into 32 bits: `n` and the leading dimensions. With the
+divide-and-conquer so must its local block of about `n^2 / p` doubles
+(ScaLAPACK addresses it with 32-bit offsets): roughly `n^2 / p < 2^31`,
+e.g. `n` up to about 46000 on one process or 65000 on two. `solve()` checks this before it starts and fails with a
 message naming the size. With ILP64 libraries (`-DEIGENEXA_ILP64=ON`, MKL
 only) only memory limits the size; a program then links the ILP64 MKL
 libraries (section 4). With the same build settings otherwise, both give
@@ -288,33 +298,58 @@ LP64 library), `linux-generic` or `macos`, then `make run` (4 processes x
 ## 5. Performance and memory
 
 - **Processes and threads.** Use all cores, `processes x threads = cores`,
-  and the same number of threads everywhere. On an 8-core workstation, `4
-  processes x 2 threads` solved `n = 10000` in 42 s, 5 % faster than 4 x 4
-  with hyperthreads. Prefer process counts with a nearly square grid (4,
-  6, 8, 12, ...); a prime count gives a `1 x p` grid.
-- **Time** grows as `n^3`: `n = 33000` took 1465 s on `2 processes x 4
-  threads`, `n = 46500` 3233 s on `1 process x 8` threads (same workstation).
-  The reduction to pentadiagonal form takes 52-63 % of it, the
-  divide-and-conquer 20-34 %, the back-transformation 15-18 %. `Options::logTimings` or `lastTimings()`
-  give the stages of each solve.
-- **Memory** per process: about 4 to 4.3 local blocks of `n^2 / p` doubles,
-  `A` and `Z` included (e.g. 16.7 GiB per process for `n = 33000` on 2
-  processes, 65 GiB for `n = 46500` on one), with the divide-and-conquer;
-  BI2 up to two blocks less. Pages of the workspace that the solver
-  never touches cost no physical memory. `PentaSolver::memoryEstimate`
-  (section 3.2) or `benchmark_solver --dryrun` (section 8) give the
-  estimate for a job, e.g. `benchmark_solver --dryrun --n 575000
-  --processes 900 --threads 2 --memory-per-process 8` from one process.
+  the same number of threads everywhere, and at most a NUMA domain's cores
+  per process. On a node of two Xeon Platinum 8480+ (112 cores), 16
+  processes of 7 threads were right: 64 x 28 halved the reduction's
+  memory bandwidth (a process spanning NUMA domains), 100 x 1 spent 43 % of
+  the reduction communicating. On an 8-core workstation 4 processes x 2
+  threads. Prefer process counts with a square or nearly square grid (4,
+  16, 64, 256, 361, ...); a prime count gives a `1 x p` grid.
+- **Time** grows as `n^3` and is set by the memory bandwidth. The
+  reduction to pentadiagonal form takes about three quarters of it: its
+  products with the remaining matrix read that matrix once per pair of
+  columns, at the node's full memory bandwidth. The back-transformation
+  takes most of the rest, at about 60 % of the processor's FP64 peak. BI2
+  costs `O(n^2)`, about 1 % at large `n`; the divide-and-conquer grows as
+  `n^3 / p` (at `n = 100000` on 4 nodes 299 s against BI2's 25 s, a
+  third of the total). Measured with BI2, 16 processes x 7 threads per
+  node of two Xeon 8480+:
+
+  | `n` | nodes | cores | total | reduction | back-transformation |
+  |---|---|---|---|---|---|
+  | 50000 | 1 | 112 | 286 s | 205 s | 56 s |
+  | 100000 | 4 | 448 | 560 s | 424 s | 111 s |
+  | 120000 | 16 | 1792 | 260 s | 197 s | 53 s |
+  | 575000 | 23 | 2527 (361 x 7) | 18653 s (5.2 h) | 14263 s | 4233 s |
+
+  So about `2.5e-10 n^3` core-seconds on such nodes (`n = 575000`:
+  4.7e7, 12 % fewer per core than a 2024 run of the Fortran EigenExa at
+  the same size on Ice Lake nodes). On the 8-core workstation (4 x 2)
+  `n = 10000` takes 37.5 s with BI2 and 42.0 s with the
+  divide-and-conquer. `Options::logTimings` or `lastTimings()` give the
+  stages of each solve.
+- **Memory** per process, in local blocks of `n^2 / p` doubles, `A` and
+  `Z` included: with BI2 about 2.2 to 2.3 (`n = 575000` on 361 processes:
+  14.9 GiB peak resident), with the divide-and-conquer about 4.3. Pages of
+  the workspace that the solver never touches cost no physical memory.
+  `PentaSolver::memoryEstimate` (section 3.2) or `benchmark_solver
+  --dryrun` (section 8) give the estimate for a job, e.g.
+  `benchmark_solver --dryrun --n 575000 --processes 361 --threads 7
+  --memory-per-process 28.2` (17.5 GiB) from one process. It bounds the
+  resident memory (the measured peak was 0.55 to 0.93 of it in the runs
+  above) but leaves out MPI's own (about 300 MiB per process with 100
+  processes per node).
 - **Accuracy**: relative residual `||A Z - Z diag(w)||_F / ||A||_F` about
-  1e-14 and orthogonality `||Z^T Z - I||_F / n` about 1e-16, up to
-  `n = 46500`.
+  1e-14 and orthogonality `||Z^T Z - I||_F / n` 1e-17 to 1e-16, up to
+  `n = 575000` (on the clusters estimated from 16 sample vectors).
 - **Compiler flags**: the build is `Release` (`-O3`) by default.
   `EIGENEXA_ARCH` (section 9) sets the target architecture of the
   library's C++ code: `NONE` (the default, the compiler's portable
   baseline), `NATIVE` (the build host) or a `-march` value such as
-  `x86-64-v4` (AVX-512: Kon's workstation and both cluster queues) or
-  `x86-64-v3` (AVX2 and FMA). With a target that has FMA,
-  `EIGENEXA_FP_CONTRACT` (section 9) lets `a * b + c` be fused, and
+  `x86-64-v4` (AVX-512: Kon's workstation and the Xeon clusters; the
+  runs above used `sapphirerapids`) or `x86-64-v3` (AVX2 and FMA). With a
+  target that has FMA, `EIGENEXA_FP_CONTRACT` (section 9) lets `a * b + c`
+  be fused, and
   `std::fma` (the double-double arithmetic of BI2) is one instruction
   instead of a library call. All nodes of a run must execute the same
   binary on the same kind of processor.
@@ -618,7 +653,8 @@ numpy, configuring stops with an error. Point CMake to the right Python with
 | Debian 13 (Kon) | icpx (oneAPI) | Intel MPI | MKL 2026.1, ILP64 | without the reference: all tests; the example against the install (`make linux-mkl`); `n = 33000` on 2 processes and `n = 46500` on 1 (step 6.4) | passes |
 | macOS 14, Xcode 15.0, Intel (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | with the reference: the tests without the larger thread runs (`quicktest`); the example against the install (`make macos`) | passes (with `-Wl,-ld_classic`) |
 | macOS 27.2, Xcode 27.3, Apple M5 (Kon) | GCC 16 (g++, gfortran) | Open MPI | OpenBLAS + ScaLAPACK (Homebrew) | with the reference, built with `-ffp-contract=off` (section 7.1): the tests without the larger thread runs (`quicktest`) | passes |
-| Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | OpenBLAS + ScaLAPACK 2.2.1 | with and without the reference: single tests, mostly on one process; the example against the install (`make linux-generic`) | passes |
+| CfCA XD2000 cluster, 2 x Xeon Platinum 8480+ per node (Kon) | icpx (oneAPI) | Intel MPI | MKL, ILP64 | without the reference: `n = 50000` to 120000 on 1 to 16 nodes (S13c), `n = 575000` on 23 nodes (S13d), with `--check` | passes |
+| Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | OpenBLAS + ScaLAPACK 2.2.1 | with and without the reference: all tests but the reduction's invariants on 4 to 20 processes; the example against the install (`make linux-generic`) | passes |
 | Ubuntu 24.04 (Claude's sandbox) | GCC 13.3, gfortran 13.3 | Open MPI 4.1.6 | MKL 2026.1, LP64 and ILP64 | phases 0 and 1 only (MKL is no longer installed there) | passed |
 
 The reference's C++ part calls LAPACK's `dlanst`/`slanst` by their C names
