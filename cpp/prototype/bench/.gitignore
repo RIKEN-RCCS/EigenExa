@@ -1,0 +1,6 @@
+bench_kernels
+float128_diag
+float128_diag_O0
+float128_diag.optrpt
+*.s
+repro

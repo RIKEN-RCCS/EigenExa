@@ -1,0 +1,22 @@
+
+all: config build quicktest
+
+config:
+	CC=gcc-16 CXX=g++-16 FC=$(shell mpifort --showme:command) cmake -S . -B build -DEIGENEXA_ARCH=NATIVE -DCMAKE_PREFIX_PATH="$(shell brew --prefix openblas);$(shell brew --prefix scalapack)" -DPython3_EXECUTABLE="$(shell which python3)" -DCMAKE_EXE_LINKER_FLAGS=-Wl,-ld_classic
+
+build:
+	cmake --build build -j
+
+test:
+	ctest --test-dir build --output-on-failure
+
+quicktest:
+	ctest --test-dir build --output-on-failure -E "(\.np[^123]\.threads)|(\.np..\.threads)"
+
+install:
+	cmake --install build --prefix lib
+
+clean:
+	rm -rf build
+
+.PHONY: all config build test install clean

@@ -1,0 +1,44 @@
+
+all: config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 test-ilp64
+
+benchmark:
+	OMP_NUM_THREADS=2 mpiexec -n 4 build-lp64/benchmarks/benchmark_solver --impl penta --n 10000 --repeat 3
+	OMP_NUM_THREADS=2 mpiexec -n 4 build-lp64/benchmarks/benchmark_solver --impl reference --n 10000 --repeat 3
+	OMP_NUM_THREADS=2 mpiexec -n 4 build-lp64/benchmarks/benchmark_solver --impl penta --n 10000 --repeat 3
+	OMP_NUM_THREADS=2 mpiexec -n 4 build-lp64/benchmarks/benchmark_solver --impl reference --n 10000 --repeat 3
+
+benchmark10k:
+	I_MPI_PIN_CELL=core KMP_AFFINITY=compact,0,1 OMP_NUM_THREADS=2 mpiexec -n 4 ./build-ilp64/benchmarks/benchmark_solver --n 10000 --check --check-samples 16 --penta-eigensolver dc --log-timings --bandwidth
+	I_MPI_PIN_CELL=core KMP_AFFINITY=compact,0,1 OMP_NUM_THREADS=2 mpiexec -n 4 ./build-ilp64/benchmarks/benchmark_solver --n 10000 --check --check-samples 16 --penta-eigensolver bi2 --log-timings --bandwidth
+
+config-lp64:
+	CXX=icpx FC=ifx cmake -S . -B build-lp64 -DEIGENEXA_ARCH=NATIVE -DMPI_CXX_COMPILER=mpiicpx -DMPI_Fortran_COMPILER=mpiifx
+
+build-lp64:
+	cmake --build build-lp64 -j
+
+test-lp64:
+	ctest --test-dir build-lp64 --output-on-failure
+
+config-ilp64:
+	CXX=icpx cmake -S . -B build-ilp64 -DEIGENEXA_ARCH=NATIVE -DMPI_CXX_COMPILER=mpiicpx -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF
+
+build-ilp64:
+	cmake --build build-ilp64 -j
+
+test-ilp64:
+	ctest --test-dir build-ilp64 --output-on-failure
+
+build-ilp64-no-con:
+	CXX=icpx cmake -S . -B build-ilp64-no-con -DMPI_CXX_COMPILER=mpiicpx -DEIGENEXA_ILP64=ON -DEIGENEXA_WITH_REFERENCE=OFF -DEIGENEXA_FP_CONTRACT=OFF
+	cmake --build build-ilp64-no-con -j
+
+install:
+	cmake --install build-ilp64 --prefix lib
+
+clean:
+	rm -rf build-lp64
+	rm -rf build-ilp64
+	rm -rf build-ilp64-no-con
+
+.PHONY: all config-lp64 build-lp64 test-lp64 config-ilp64 build-ilp64 build-ilp64-no-con test-ilp64 benchmark install clean
